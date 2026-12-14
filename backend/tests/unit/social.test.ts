@@ -108,7 +108,7 @@ test("platform errors become readable SocialErrors; 401 means reconnect", async 
 test("authorizeUrl youtube: Google endpoint, read-only scope, offline access with consent, no PKCE", () => {
   const u = new URL(authorizeUrl("youtube", { clientId: "cid", redirectUri: "https://app.test/connectors/callback/youtube", state: "st" }));
   expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
-  expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/youtube.readonly");
+  expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload");
   expect(u.searchParams.get("access_type")).toBe("offline");
   expect(u.searchParams.get("prompt")).toContain("consent");
   expect(u.searchParams.get("client_id")).toBe("cid");

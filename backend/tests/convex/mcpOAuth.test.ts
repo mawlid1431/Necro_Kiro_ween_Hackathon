@@ -245,7 +245,7 @@ describe("MCP OAuth: grants are checked like API keys", () => {
     const read = await auth((await connect("read")).accessToken);
     if (!read.ok) throw new Error("auth");
     const k = { secret: SECRET, userId: aliceId, keyId: read.keyId };
-    expect((await t.query(api.mcpWrite.connections, k)).length).toBe(4);
+    expect((await t.query(api.mcpWrite.connections, k)).length).toBe(5);
     await expect(t.mutation(api.mcpWrite.compose, { ...k, text: "Hello", platforms: ["linkedin"] })).rejects.toThrow(/read only/);
     await expect(t.query(api.mcpWrite.assertWriteKey, k)).rejects.toThrow(/read only/);
 

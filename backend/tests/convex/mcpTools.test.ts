@@ -155,7 +155,7 @@ describe("MCP server: see everything", () => {
     for (const s of Object.values(a.series) as unknown[][]) expect(s).toHaveLength(7);
     expect(a.totals).toMatchObject({ newArticles: 3, articlesRead: 1 });
     expect(a.perFeed).toEqual([{ graveId: expect.any(String), feed: "Example", newArticles: 3 }]);
-    expect(Object.keys(a.perPlatform).sort()).toEqual(["instagram", "linkedin", "tiktok", "x"]);
+    expect(Object.keys(a.perPlatform).sort()).toEqual(["instagram", "linkedin", "tiktok", "x", "youtube"]);
     expect((await call("get_analytics", { range: "1y" })).isError).toBe(true); // zod: only 7d, 30d, 90d
   });
 

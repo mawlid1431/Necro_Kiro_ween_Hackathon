@@ -45,7 +45,7 @@ describe("MCP keys: scopes", () => {
     if (!who.ok) throw new Error("auth");
     const k = { secret: SECRET, userId: aliceId, keyId: who.keyId };
     const conns = await t.query(api.mcpWrite.connections, k);
-    expect(conns.map((c) => c.platform)).toEqual(["linkedin", "x", "instagram", "tiktok"]);
+    expect(conns.map((c) => c.platform)).toEqual(["linkedin", "x", "instagram", "tiktok", "youtube"]);
     expect(conns.every((c) => !c.connected && c.delivery === "reminder")).toBe(true);
     expect(await t.query(api.mcpWrite.posts, k)).toEqual([]);
     await expect(t.mutation(api.mcpWrite.compose, { ...k, text: "Hello", platforms: ["linkedin"] })).rejects.toThrow(/read only/);
