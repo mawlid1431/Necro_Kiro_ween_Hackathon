@@ -1,6 +1,6 @@
 "use node";
-// Seed (Final Draft 8.6): 8 feeds covering every format Necro supports, plus a broken one
-// for Feed Doctor. Idempotent: re-running reports duplicates instead of adding twice.
+// Seed: 8 feeds covering every format Necro supports (plus a broken one for Feed Doctor), a voice profile, and
+// sample Witching Hour posts (one shared, two scheduled reminders). Idempotent: re-running adds nothing twice.
 //
 //   bun run seed                                  -> built-in demo user
 //   bun run seed -- '{"email":"you@example.com"}' -> your account (sign in once first)
@@ -31,6 +31,7 @@ interface SeedReport {
   userCreated: boolean;
   feeds: { kind: string; url: string; result: string }[];
   graves: { title: string; status: string; format: string; unread: number; error: string | null }[];
+  posts: { created: number; total: number };
   mcpKey?: string;
   note?: string;
 }
@@ -58,6 +59,8 @@ export const run = internalAction({
       }
     }
 
+    const posts = await ctx.runMutation(internal.seed.seedPosts, { userId: who.userId });
+
     let key: string | undefined;
     if (apiKey) {
       key = "necro_sk_" + Array.from({ length: 43 }, () => BASE62[randomInt(62)]).join("");
@@ -74,6 +77,7 @@ export const run = internalAction({
       userCreated: who.created,
       feeds,
       graves: await ctx.runQuery(internal.seed.report, { userId: who.userId }),
+      posts,
       ...(key ? { mcpKey: key, note: "Shown once. Store it in your MCP client; only its hash is saved." } : {}),
     };
   },

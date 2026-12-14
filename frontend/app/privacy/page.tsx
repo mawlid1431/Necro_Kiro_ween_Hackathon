@@ -59,7 +59,10 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>YouTube (Google)</strong>: if you connect a channel, Necro reads its id, name, handle and picture through
-          the YouTube API Services, with read-only access, to show which channel is connected. Necro&apos;s use of
+          the YouTube API Services to show which channel is connected, and uploads to it only the videos you post or
+          schedule yourself (or approve in your AI assistant), with the title, description and privacy you chose. Necro
+          never edits or deletes your existing videos. A video you upload for a post is stored until you delete it or
+          your account. Necro&apos;s use of
           information received from Google APIs adheres to the{" "}
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
             Google API Services User Data Policy
