@@ -4,7 +4,7 @@ import { Compass } from "lucide-react";
 import { GraveyardGrid } from "@/components/graveyard/GraveyardGrid";
 import { GraveyardNotes } from "@/components/graveyard/GraveyardNotes";
 import { MineSection } from "@/components/graveyard/MineSection";
-import { SummonDialog } from "@/components/graveyard/SummonDialog";
+import { QuickSummon } from "@/components/graveyard/QuickSummon";
 import { DoctorList } from "@/components/doctor/DoctorList";
 import { Container } from "@/components/layout/Container";
 import { PageTabs } from "@/components/layout/PageTabs";
@@ -24,14 +24,11 @@ export default function GraveyardPage() {
         <PageTitle
           label="graveyard"
           actions={
-            <div className="flex flex-wrap gap-2">
-              <Button asChild variant="secondary">
-                <Link href="/discover">
-                  <Compass aria-hidden strokeWidth={1.75} /> {graveyard.findFeeds}
-                </Link>
-              </Button>
-              <SummonDialog />
-            </div>
+            <Button asChild variant="secondary">
+              <Link href="/discover">
+                <Compass aria-hidden strokeWidth={1.75} /> {graveyard.findFeeds}
+              </Link>
+            </Button>
           }
         />
         <PageTabs
@@ -42,6 +39,7 @@ export default function GraveyardPage() {
               label: tabs.feeds,
               content: (
                 <div className="flex flex-col gap-8">
+                  <QuickSummon />
                   <GraveyardNotes />
                   <GraveyardGrid />
                   <MineSection />

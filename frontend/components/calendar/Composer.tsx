@@ -7,6 +7,7 @@ import { ImagePlus, Loader2, Send, Sparkles, X as XIcon } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
 import type { Id } from "@backend/convex/_generated/dataModel";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
+import { CaptionStyles } from "@/components/calendar/CaptionStyles";
 import { suggestedTime, toLocalInput } from "@/components/crypt/ScheduleControl";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -34,6 +35,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const connections = useQuery(api.social.list, open ? {} : "skip");
 
   const fileInput = useRef<HTMLInputElement>(null);
+  const captionInput = useRef<HTMLTextAreaElement>(null);
   const [upload, setUpload] = useState<Upload | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -209,7 +211,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
               </Button>
             </div>
             {!upload ? <p className="text-meta text-subtle">{copy.aiNeedsImage}</p> : null}
-            <Textarea aria-label={copy.captionLabel} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder={copy.captionPlaceholder} className="min-h-36" />
+            <CaptionStyles textarea={captionInput} value={caption} onChange={setCaption} />
+            <Textarea ref={captionInput} aria-label={copy.captionLabel} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder={copy.captionPlaceholder} className="min-h-36" />
             {captionModel && upload ? (
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <ModelBadge model={captionModel} />

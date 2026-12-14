@@ -3,6 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Bot, Check, Code2, Copy, Eye, KeyRound, LifeBuoy, LogIn, MessageSquareText, PenLine, ShieldCheck, Terminal, Wrench } from "lucide-react";
+import { DocsToc } from "@/components/docs/DocsToc";
+import { TutorialVideo } from "@/components/docs/TutorialVideo";
 import { Button } from "@/components/ui/button";
 import { docs as copy, docsAgentPrompt, docsClients, MCP_URL } from "@/lib/copy";
 import { cn } from "@/lib/utils";
@@ -79,29 +81,18 @@ export function Docs() {
   const code = copy.build.langs.find((l) => l.id === lang) ?? copy.build.langs[0];
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14">
-      {/* Table of contents */}
-      <nav aria-label={copy.onThisPage} className="hidden lg:block">
-        <div className="sticky top-24">
-          <p className="text-overline font-bold text-subtle uppercase">{copy.onThisPage}</p>
-          <ul className="mt-3 flex flex-col gap-0.5 border-l border-line">
-            {copy.toc.map((t) => (
-              <li key={t.id}>
-                <a href={`#${t.id}`} className="-ml-px block border-l-2 border-transparent py-1.5 pl-4 text-meta font-medium text-subtle transition-colors hover:border-ecto-dim hover:text-ink">
-                  {t.label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </nav>
+    <div className="grid gap-10 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-14">
+      <DocsToc />
 
-      <div className="flex min-w-0 flex-col gap-16">
+      <div className="flex min-w-0 flex-col gap-16 pl-10 lg:pl-0">
         {/* Header */}
         <header id="start" className="scroll-mt-24">
           <p className="text-overline font-bold text-ecto-ink uppercase">{copy.overline}</p>
           <h1 className="mt-2 font-display text-[1.75rem] leading-9 font-bold sm:text-h1">{copy.title}</h1>
           <p className="mt-3 max-w-2xl text-body text-copy">{copy.lead}</p>
+          <div className="mt-6">
+            <TutorialVideo />
+          </div>
           <div className="mt-5 flex max-w-2xl flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-[var(--card-shadow)] sm:flex-row sm:items-center">
             <span className="shrink-0 text-meta font-semibold text-subtle">{copy.endpoint}</span>
             <code className="min-w-0 flex-1 truncate rounded-md bg-surface-muted px-2.5 py-1.5 font-mono text-meta text-ink">{url}</code>

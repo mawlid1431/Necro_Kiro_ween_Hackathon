@@ -13,7 +13,7 @@ import { errorMessage } from "@/lib/errors";
 type Result = { tone: "ok" | "error" | "info"; text: string } | null;
 
 /** Summon: add a feed by URL (discovery included) or import an OPML file. */
-export function SummonDialog() {
+export function SummonDialog({ variant = "button" }: { variant?: "button" | "link" }) {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [folder, setFolder] = useState("");
@@ -60,10 +60,16 @@ export function SummonDialog() {
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} className="w-full sm:w-auto">
-        <Plus aria-hidden strokeWidth={1.75} />
-        {labels.summon.themed}
-      </Button>
+      {variant === "link" ? (
+        <button type="button" onClick={() => setOpen(true)} className="font-semibold text-ecto-ink underline-offset-4 hover:underline">
+          {copy.quickMoreLink}
+        </button>
+      ) : (
+        <Button onClick={() => setOpen(true)} className="w-full sm:w-auto">
+          <Plus aria-hidden strokeWidth={1.75} />
+          {labels.summon.themed}
+        </Button>
+      )}
       <Dialog
         open={open}
         onOpenChange={(o) => {

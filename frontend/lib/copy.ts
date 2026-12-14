@@ -197,7 +197,7 @@ export const landing = {
 
 export const graveyard = {
   emptyTitle: "The graveyard is quiet",
-  emptyBody: "Summon your first feed to bring it to life.",
+  emptyBody: "Paste a link above to bring your first feed to life.",
   emptyDiscover: "Or start from a collection other readers trust",
   findFeeds: "Find feeds",
   risenToday: (n: number) => (n === 1 ? "1 post rose today" : `${n} posts rose today`),
@@ -209,7 +209,7 @@ export const mine = {
   subtitle: "Manage your feeds and the collections you published.",
   feedsTab: (n: number) => `Your feeds (${n})`,
   collectionsTab: (n: number) => `Your collections (${n})`,
-  noFeeds: "No feeds yet. Summon one above or start from Discover.",
+  noFeeds: "No feeds yet. Paste a link above or start from Discover.",
   noCollections: "You haven't published a collection yet. Share a few of your feeds so others can follow them.",
   feedName: "Feed name",
   folder: "Folder",
@@ -237,6 +237,10 @@ export const summon = {
   body: "Paste a website or a feed link. Necro finds the feed: RSS, Atom or JSON Feed.",
   urlLabel: "Website or feed URL",
   urlPlaceholder: "https://example.com",
+  quickPlaceholder: "Paste a website or feed link, like https://example.com",
+  quickSubmit: "Add feed",
+  quickMore: "Want a folder, or moving from another reader?",
+  quickMoreLink: "More options",
   folderLabel: "Folder (optional)",
   submit: "Summon",
   working: "Summoning…",
@@ -503,6 +507,18 @@ export const witching = {
   notifyBody: (title: string, platform: string) => `${title} — on ${platform}`,
   confirmCancel: "Cancel this scheduled post?",
   confirmCancelBody: "It will not be posted or reminded. You can schedule it again from Resurrect.",
+} as const;
+
+export const captionStyles = {
+  toolbar: "Text styles",
+  applyLabel: (name: string) => `Make it ${name.toLowerCase()}`,
+  clear: "Plain text",
+  more: "More styles",
+  fewer: "Fewer styles",
+  sample: "Your caption",
+  groups: { weight: "Bold and italic", fancy: "Fancy", shape: "Shapes", line: "Lines" },
+  hint: "Select words to style just them, or pick a style for the whole caption. Hashtags, @mentions and links stay plain so they keep working. Styled letters count more toward limits, and screen readers may skip them, so use them for a few words.",
+  hintSelected: "Your selection is styled. Pick another look to switch, or Plain text to undo.",
 } as const;
 
 export const composer = {
@@ -940,7 +956,21 @@ export const docs = {
   title: "Connect your AI assistant",
   lead: "Necro speaks MCP, the open standard AI assistants use to reach your tools. Connect Kiro, Claude, Cursor, ChatGPT or any MCP client, then ask it about your feeds or let it post for you.",
   endpoint: "MCP endpoint",
+  // Tutorial video at the top of Docs. Paste a YouTube, Vimeo or .mp4 link in NEXT_PUBLIC_TUTORIAL_VIDEO_URL.
+  video: {
+    url: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_URL ?? "",
+    overline: "Video tutorial",
+    title: "How to use Necro",
+    body: "Summon feeds, read in the Crypt, schedule posts and connect your AI, in one short walkthrough.",
+    duration: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_DURATION ?? "",
+    play: "Play the Necro tutorial video",
+    soon: "The video tutorial is coming soon.",
+  },
   onThisPage: "On this page",
+  tocCollapse: "Collapse to icons",
+  tocExpand: "Show section names",
+  tocOpen: "Open the page sections",
+  tocClose: "Close the page sections",
   toc: [
     { id: "start", label: "Quick start" },
     { id: "ways", label: "Two ways to connect" },
