@@ -87,7 +87,8 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
 
   async function shareNow() {
     // Your own uploaded image (composer posts), or the generated article image.
-    const image: ShareImage | undefined = e.imageUrl ? { url: e.imageUrl } : e.kind === "article" ? { title: e.itemTitle, source: e.source || hostOf(e.link) } : undefined;
+    // A video (YouTube) is never passed as an image: the user uploads it in YouTube Studio with the copied caption.
+    const image: ShareImage | undefined = e.mediaType === "video" ? undefined : e.imageUrl ? { url: e.imageUrl } : e.kind === "article" ? { title: e.itemTitle, source: e.source || hostOf(e.link) } : undefined;
     const visual = e.platform === "instagram" || e.platform === "tiktok" || !!e.imageUrl;
     // Phones: the share sheet (with the image). Desktop: the composer, or copy + saved image.
     if (await shareSheet({ title: e.itemTitle, text: e.post, url: e.link, image: visual ? image : undefined })) {

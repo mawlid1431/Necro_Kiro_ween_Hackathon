@@ -42,7 +42,9 @@ export function PostPreviewPage() {
                   <PostPreview
                     platform={platform}
                     post={p.text}
-                    image={p.imageUrl}
+                    image={p.mediaType === "video" ? null : p.imageUrl}
+                    video={p.mediaType === "video" ? p.imageUrl : null}
+                    youtube={p.youtube}
                     article={p.article ? { title: p.article.title, link: p.article.link ?? undefined, source: p.article.source } : { title: p.text.slice(0, 80), source: "" }}
                     author={{ name: p.author.name, handle: p.author.name.toLowerCase().replace(/\s+/g, "") }}
                   />

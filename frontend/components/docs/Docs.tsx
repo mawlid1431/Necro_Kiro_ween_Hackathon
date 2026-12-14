@@ -93,7 +93,7 @@ export function Docs() {
           <div className="mt-6">
             <TutorialVideo />
           </div>
-          <div className="mt-5 flex max-w-2xl flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-[var(--card-shadow)] sm:flex-row sm:items-center">
+          <div className="mt-5 flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 shadow-[var(--card-shadow)] sm:flex-row sm:items-center">
             <span className="shrink-0 text-meta font-semibold text-subtle">{copy.endpoint}</span>
             <code className="min-w-0 flex-1 truncate rounded-md bg-surface-muted px-2.5 py-1.5 font-mono text-meta text-ink">{url}</code>
             <CopyButton text={url} />

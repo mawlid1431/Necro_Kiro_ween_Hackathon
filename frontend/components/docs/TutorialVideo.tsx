@@ -49,7 +49,7 @@ export function TutorialVideo() {
         onClick={() => video && setOpen(true)}
         disabled={!video}
         aria-label={video ? copy.play : copy.soon}
-        className="group relative block aspect-video w-full max-w-2xl overflow-hidden rounded-2xl border border-line bg-midnight text-left shadow-[var(--card-shadow)] ring-ecto-dim transition-[transform,box-shadow] focus-visible:ring-2 focus-visible:outline-none enabled:hover:-translate-y-0.5 enabled:hover:shadow-xl disabled:cursor-default"
+        className="group relative block aspect-video w-full overflow-hidden sm:aspect-[2/1] lg:aspect-[21/9] rounded-2xl border border-line bg-midnight text-left shadow-[var(--card-shadow)] ring-ecto-dim transition-[transform,box-shadow] focus-visible:ring-2 focus-visible:outline-none enabled:hover:-translate-y-0.5 enabled:hover:shadow-xl disabled:cursor-default"
       >
         {video?.thumb ? (
           // eslint-disable-next-line @next/next/no-img-element -- remote video poster, no optimisation needed

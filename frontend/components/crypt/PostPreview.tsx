@@ -159,10 +159,56 @@ function LinkedInCard({ card, loading }: { card: LinkPreview | null; loading: bo
  * The post as it will appear, built from the exact text that is shared (`post`).
  * Link cards come from the article's own tags, the Instagram image is the PNG you download. Nothing is sent anywhere.
  */
-export function PostPreview({ platform, post, author, article, image }: { platform: SocialPlatform; post: string; author: Author; article: Article; image?: string | null }) {
+export type YouTubePreview = { title: string; short?: boolean };
+
+export function PostPreview({
+  platform,
+  post,
+  author,
+  article,
+  image,
+  video,
+  youtube,
+}: {
+  platform: SocialPlatform;
+  post: string;
+  author: Author;
+  article: Article;
+  image?: string | null;
+  video?: string | null; // the uploaded video (YouTube posts)
+  youtube?: YouTubePreview | null;
+}) {
   // `image`: the user's own uploaded image (composer and MCP posts), shown instead of the article card or image.
   const link = platform === "instagram" || platform === "tiktok" ? undefined : post.match(URL_RE)?.[0] ?? undefined;
   const { data: card, loading } = useLinkPreview(link);
+
+  if (platform === "youtube") {
+    // A watch page (or a Short's tall player): the video, its title, the channel, then the description.
+    const short = !!youtube?.short;
+    return (
+      <div className={cn("overflow-hidden rounded-lg border border-line bg-white text-[#0f0f0f] shadow-sm", short && "mx-auto w-full max-w-[19rem]")}>
+        {video ? (
+          <video src={video} controls preload="metadata" className={cn("w-full bg-black object-contain", short ? "aspect-[9/16]" : "aspect-video")} />
+        ) : (
+          <div className={cn("grid w-full place-items-center bg-black text-[0.8125rem] text-white/70", short ? "aspect-[9/16]" : "aspect-video")}>No video yet</div>
+        )}
+        <div className="flex flex-col gap-2 p-3">
+          <p className="line-clamp-2 text-[0.9375rem] font-semibold">
+            {short ? <span className="mr-1.5 rounded bg-[#FF0000] px-1 py-0.5 align-middle text-[0.6875rem] font-bold text-white">Shorts</span> : null}
+            {youtube?.title || "Untitled video"}
+          </p>
+          <div className="flex items-center gap-2">
+            <Avatar a={author} size="size-8" />
+            <span className="text-[0.8125rem] font-semibold">{author.name}</span>
+            <PlatformIcon platform="youtube" brand className="ml-auto size-5" />
+          </div>
+          <div className="rounded-lg bg-[#f2f2f2] p-2 text-[0.8125rem]">
+            <PostText text={short && !/#shorts\b/i.test(post) ? `${post.trimEnd()}\n\n#Shorts` : post} lines={3} linkClass="text-[#065fd4]" moreLabel={copy.more} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (platform === "linkedin") {
     return (

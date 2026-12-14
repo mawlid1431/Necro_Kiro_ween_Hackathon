@@ -11,6 +11,7 @@ export function shareUrl(p: SocialPlatform, text: string): string {
   if (p === "x") return `https://x.com/intent/post?text=${encodeURIComponent(text)}`; // the link is already in the text
   if (p === "linkedin") return `https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(text)}`;
   if (p === "tiktok") return "https://www.tiktok.com/upload";
+  if (p === "youtube") return "https://studio.youtube.com/"; // upload the video there, paste the caption as its description
   return "https://www.instagram.com/";
 }
 
