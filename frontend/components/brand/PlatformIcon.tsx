@@ -3,8 +3,17 @@ import type { SVGProps } from "react";
 
 export type Platform = "linkedin" | "x" | "instagram";
 export type SocialPlatform = Platform | "tiktok";
+export type IconPlatform = SocialPlatform | "youtube";
 
-export function PlatformIcon({ platform, brand = false, ...props }: { platform: SocialPlatform; brand?: boolean } & SVGProps<SVGSVGElement>) {
+export function PlatformIcon({ platform, brand = false, ...props }: { platform: IconPlatform; brand?: boolean } & SVGProps<SVGSVGElement>) {
+  if (platform === "youtube") {
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden data-brand-mark="" {...props}>
+        <rect width="24" height="24" rx="5" fill={brand ? "#FF0000" : "currentColor"} />
+        <path fill="#fff" d="M9.75 8.25v7.5L16 12 9.75 8.25Z" />
+      </svg>
+    );
+  }
   if (platform === "tiktok") {
     return (
       <svg viewBox="0 0 24 24" aria-hidden data-brand-mark="" {...props}>

@@ -6,7 +6,7 @@ import { finalPost, postLength, draftFor } from "../../lib/social/post";
 import { seal, unseal } from "../../lib/social/crypto";
 import { signedImageUrl, verifyImage } from "../../lib/social/imageSig";
 import { parseLinkCard } from "../../lib/social/og";
-import { authorizeUrl, credsFor, escapeLinkedIn, exchangeCode, publishX, SocialError } from "../../lib/social/providers";
+import { authorizeUrl, credsFor, escapeLinkedIn, exchangeCode, fetchProfile, publishX, refreshTokens, SocialError } from "../../lib/social/providers";
 
 beforeEach(() => {
   process.env.SOCIAL_TOKEN_KEY = randomBytes(32).toString("base64");
@@ -101,4 +101,48 @@ test("platform errors become readable SocialErrors; 401 means reconnect", async 
   const e = await publishX("t", "me", "hi").catch((x) => x);
   expect(e).toBeInstanceOf(SocialError);
   expect(e.message).toBe("duplicate content");
+});
+
+// ---------- YouTube (Google OAuth, same flow as LinkedIn) ----------
+
+test("authorizeUrl youtube: Google endpoint, read-only scope, offline access with consent, no PKCE", () => {
+  const u = new URL(authorizeUrl("youtube", { clientId: "cid", redirectUri: "https://app.test/connectors/callback/youtube", state: "st" }));
+  expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+  expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/youtube.readonly");
+  expect(u.searchParams.get("access_type")).toBe("offline");
+  expect(u.searchParams.get("prompt")).toContain("consent");
+  expect(u.searchParams.get("client_id")).toBe("cid");
+  expect(u.searchParams.get("code_challenge")).toBeNull();
+});
+
+test("credsFor youtube reads YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET", () => {
+  expect(credsFor("youtube", {})).toBeNull();
+  expect(credsFor("youtube", { YOUTUBE_CLIENT_ID: " id ", YOUTUBE_CLIENT_SECRET: "sec" })).toEqual({ clientId: "id", clientSecret: "sec" });
+});
+
+test("youtube: code exchange posts to Google's token endpoint; refresh keeps the refresh token", async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ access_token: "at", refresh_token: "rt", expires_in: 3599 }), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const t = await exchangeCode("youtube", { clientId: "c", clientSecret: "s" }, { code: "code", redirectUri: "https://app.test/cb" }, 1000);
+  expect(t).toMatchObject({ accessToken: "at", refreshToken: "rt", expiresAt: 1000 + 3599_000 });
+  const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("https://oauth2.googleapis.com/token");
+  expect(String(init.body)).toContain("grant_type=authorization_code");
+
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ access_token: "at2", expires_in: 3599 }), { status: 200 })));
+  const n = await refreshTokens("youtube", { clientId: "c", clientSecret: "s" }, { accessToken: "at", refreshToken: "rt" });
+  expect(n).toMatchObject({ accessToken: "at2", refreshToken: "rt" });
+  expect(await refreshTokens("youtube", { clientId: "c", clientSecret: "s" }, { accessToken: "at" })).toBeNull();
+});
+
+test("youtube profile: channel id, title, @handle and picture; a Google account without a channel is refused", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(JSON.stringify({ items: [{ id: "UC123", snippet: { title: "Necro Lab", customUrl: "@necrolab", thumbnails: { default: { url: "https://yt/d.jpg" }, medium: { url: "https://yt/m.jpg" } } } }] }), { status: 200 }),
+    ),
+  );
+  expect(await fetchProfile("youtube", "at")).toEqual({ accountId: "UC123", name: "Necro Lab", username: "necrolab", avatarUrl: "https://yt/m.jpg" });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 })));
+  await expect(fetchProfile("youtube", "at")).rejects.toThrow(/no YouTube channel/);
 });

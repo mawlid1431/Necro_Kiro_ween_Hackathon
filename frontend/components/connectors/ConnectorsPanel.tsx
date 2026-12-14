@@ -101,7 +101,7 @@ function Card({ c }: { c: ConnectionView }) {
   );
 }
 
-/** The four platforms with their live connection state (Convex pushes every change). */
+/** Every connectable account (LinkedIn, X, Instagram, TikTok, YouTube) with its live state (Convex pushes every change). */
 export function ConnectorsPanel() {
   const rows = useQuery(api.social.list, {});
   const params = useSearchParams();
@@ -112,7 +112,7 @@ export function ConnectorsPanel() {
       <p className="text-meta text-subtle">{copy.privacy}</p>
       {rows === undefined ? (
         <ul className="grid gap-4 sm:grid-cols-2" aria-busy>
-          {[0, 1, 2, 3].map((i) => (
+          {[0, 1, 2, 3, 4].map((i) => (
             <li key={i} className="h-48 animate-pulse rounded-lg border border-line bg-surface-muted" />
           ))}
         </ul>

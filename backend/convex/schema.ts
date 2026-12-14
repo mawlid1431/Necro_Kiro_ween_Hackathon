@@ -15,7 +15,16 @@ export const collectionTopic = v.union(
   v.literal("ai"), v.literal("security"), v.literal("dev"), v.literal("tech"), v.literal("design"), v.literal("science"),
   v.literal("business"), v.literal("news"), v.literal("creators"), v.literal("other"),
 );
-export const socialPlatform = v.union(v.literal("linkedin"), v.literal("x"), v.literal("instagram"), v.literal("tiktok"));
+export const socialPlatform = v.union(v.literal("linkedin"), v.literal("x"), v.literal("instagram"), v.literal("tiktok"), v.literal("youtube"));
+// Accounts that can be connected (Settings → Connected accounts): the same list as the posting platforms.
+export const connectPlatform = socialPlatform;
+// YouTube video details for a post that goes to YouTube (title; the caption is the description).
+export const youtubeOptions = v.object({
+  title: v.string(),
+  privacy: v.union(v.literal("public"), v.literal("unlisted"), v.literal("private")),
+  madeForKids: v.boolean(),
+  short: v.optional(v.boolean()), // post as a YouTube Short (vertical or square video, up to 3 minutes)
+});
 export const draftStatus =v.union(v.literal("draft"), v.literal("copied"), v.literal("shared"));
 
 export default defineSchema({
@@ -375,7 +384,8 @@ export default defineSchema({
     keyId: v.union(v.id("apiKeys"), v.id("mcpGrants")),
     text: v.string(),
     platforms: v.array(socialPlatform),
-    imageId: v.optional(v.id("_storage")),
+    imageId: v.optional(v.id("_storage")), // an image, or a video for YouTube
+    youtube: v.optional(youtubeOptions),
     itemId: v.optional(v.id("items")),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -456,7 +466,7 @@ export default defineSchema({
   // Tokens are sealed with AES-256-GCM (SOCIAL_TOKEN_KEY) and never leave Convex actions.
   connections: defineTable({
     userId: v.id("users"),
-    platform: socialPlatform,
+    platform: connectPlatform,
     accountId: v.string(),
     username: v.optional(v.string()),
     name: v.optional(v.string()),
@@ -473,7 +483,7 @@ export default defineSchema({
     .index("by_user_platform", ["userId", "platform"])
     .index("by_platform", ["platform"]),
 
-  // Images uploaded in the Witching Hour composer (owner check before use; deleted with the account).
+  // Images (and YouTube videos) uploaded in the Witching Hour composer or over MCP (owner check before use; deleted with the account).
   uploads: defineTable({
     userId: v.id("users"),
     storageId: v.id("_storage"),
@@ -490,7 +500,7 @@ export default defineSchema({
   // One-time OAuth `state` (+ PKCE verifier), deleted on use, valid 15 minutes.
   oauthStates: defineTable({
     userId: v.id("users"),
-    platform: socialPlatform,
+    platform: connectPlatform,
     state: v.string(),
     verifier: v.optional(v.string()),
     createdAt: v.number(),
@@ -504,7 +514,8 @@ export default defineSchema({
     itemId: v.optional(v.id("items")), // absent for a manual post from the Witching Hour composer
     draftId: v.optional(v.id("drafts")),
     kind: v.optional(v.union(v.literal("article"), v.literal("manual"))),
-    imageId: v.optional(v.id("_storage")), // manual post image
+    imageId: v.optional(v.id("_storage")), // manual post media: an image, or a video for YouTube (see uploads.contentType)
+    youtube: v.optional(youtubeOptions), // YouTube rows: title, privacy, made for kids
     platform: socialPlatform,
     // posting/posted/failed: Post now. scheduled -> (auto) posting -> posted/failed, or (reminder) due -> posted.
     status: v.union(

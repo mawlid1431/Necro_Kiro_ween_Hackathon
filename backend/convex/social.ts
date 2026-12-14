@@ -1,14 +1,31 @@
-// Connectors: the user's own LinkedIn, X, Instagram and TikTok accounts.
+// Connectors: the user's own LinkedIn, X, Instagram, TikTok and YouTube accounts.
 // Queries and mutations only (default runtime). OAuth and posting live in socialNode.ts.
 // Nothing here returns a token: the browser sees account names and status, never credentials.
 
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { socialPlatform } from "./schema";
+import { connectPlatform, socialPlatform, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
-import { credsFor } from "../lib/social/providers";
-import { draftFor, finalPost, POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform } from "../lib/social/post";
+import { credsFor, youtubeCanUpload } from "../lib/social/providers";
+import {
+  ARTICLE_PLATFORMS,
+  CONNECT_PLATFORMS,
+  draftFor,
+  finalPost,
+  IMAGE_TYPES,
+  isArticlePlatform,
+  isVideoType,
+  MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
+  POST_LIMITS,
+  postLength,
+  VIDEO_TYPES,
+  youtubeOptionsError,
+  type ConnectPlatform,
+  type SocialPlatform,
+  type YouTubeOptions,
+} from "../lib/social/post";
 import { internal } from "./_generated/api";
 import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/social/dedupe";
 import { recordShared } from "./circle";
@@ -21,7 +38,7 @@ export const PUBLISH_ROWS_PER_HOUR_PER_USER = 60;
 /** A post still "posting" after this long lost its job (server restart): it is marked failed, never retried. */
 export const STUCK_POSTING_MS = 15 * 60 * 1000;
 
-const PLATFORM_NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok" };
+const PLATFORM_NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 const fmtWhen = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 
 /** A row with the same content that is going out, waiting or posted (cancelled and failed rows do not count). */
@@ -48,7 +65,7 @@ async function checkHourlyCap(ctx: { db: import("./_generated/server").QueryCtx[
 }
 
 export type ConnectionView = {
-  platform: SocialPlatform;
+  platform: ConnectPlatform;
   configured: boolean; // the app's keys for this platform are set on the server
   connected: boolean;
   name?: string;
@@ -58,9 +75,10 @@ export type ConnectionView = {
   expiresAt?: number;
   canRefresh: boolean;
   connectedAt?: number;
+  needsReconnect?: boolean; // connected, but with too little access to post (a YouTube channel linked read-only)
 };
 
-export const byUserPlatform = (ctx: { db: import("./_generated/server").QueryCtx["db"] }, userId: Id<"users">, platform: SocialPlatform) =>
+export const byUserPlatform = (ctx: { db: import("./_generated/server").QueryCtx["db"] }, userId: Id<"users">, platform: ConnectPlatform) =>
   ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", userId).eq("platform", platform)).unique();
 
 /** One row per platform, live: the Connectors page and the Resurrect dialog both read this. */
@@ -70,7 +88,7 @@ export const list = query({
     const user = await getCurrentUser(ctx);
     const rows = user ? await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect() : [];
     const now = Date.now();
-    return SOCIAL_PLATFORMS.map((platform) => {
+    return CONNECT_PLATFORMS.map((platform) => {
       const c = rows.find((r) => r.platform === platform);
       const canRefresh = !!c && (platform === "instagram" || !!c.refreshToken);
       const lapsed = !!c && !canRefresh && !!c.expiresAt && c.expiresAt < now;
@@ -85,13 +103,14 @@ export const list = query({
         expiresAt: c?.expiresAt,
         canRefresh,
         connectedAt: c?.connectedAt,
+        needsReconnect: !!c && platform === "youtube" && !youtubeCanUpload(c.scope),
       };
     });
   },
 });
 
 export const disconnect = mutation({
-  args: { platform: socialPlatform },
+  args: { platform: connectPlatform },
   handler: async (ctx, { platform }) => {
     const user = await requireUser(ctx);
     const c = await byUserPlatform(ctx, user._id, platform);
@@ -108,7 +127,7 @@ export const publishesForItem = query({
     const item = await ctx.db.get(itemId);
     if (!item || item.userId !== user._id) return [];
     const out: (Pick<Doc<"publishes">, "_id" | "platform" | "url" | "note" | "error" | "createdAt"> & { status: "posting" | "posted" | "failed" })[] = [];
-    for (const platform of SOCIAL_PLATFORMS) {
+    for (const platform of ARTICLE_PLATFORMS) {
       // Post now results only: scheduled posts and reminders live in Witching Hour.
       const recent = await ctx.db
         .query("publishes")
@@ -125,7 +144,7 @@ export const publishesForItem = query({
 // ---------- internal: OAuth state ----------
 
 export const saveState = internalMutation({
-  args: { userId: v.id("users"), platform: socialPlatform, state: v.string(), verifier: v.optional(v.string()) },
+  args: { userId: v.id("users"), platform: connectPlatform, state: v.string(), verifier: v.optional(v.string()) },
   handler: async (ctx, a) => {
     // Old unfinished attempts by this user are dropped.
     const old = await ctx.db.query("oauthStates").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect();
@@ -136,7 +155,7 @@ export const saveState = internalMutation({
 
 /** Returns the state once (then it is gone), only for the same user and platform, within 15 minutes. */
 export const takeState = internalMutation({
-  args: { userId: v.id("users"), platform: socialPlatform, state: v.string() },
+  args: { userId: v.id("users"), platform: connectPlatform, state: v.string() },
   handler: async (ctx, { userId, platform, state }) => {
     const row = await ctx.db.query("oauthStates").withIndex("by_state", (q) => q.eq("state", state)).unique();
     if (!row) return null;
@@ -159,7 +178,7 @@ const sealedFields = {
 export const saveConnection = internalMutation({
   args: {
     userId: v.id("users"),
-    platform: socialPlatform,
+    platform: connectPlatform,
     accountId: v.string(),
     username: v.optional(v.string()),
     name: v.optional(v.string()),
@@ -175,7 +194,7 @@ export const saveConnection = internalMutation({
 });
 
 export const getConnection = internalQuery({
-  args: { userId: v.id("users"), platform: socialPlatform },
+  args: { userId: v.id("users"), platform: connectPlatform },
   handler: (ctx, { userId, platform }) => byUserPlatform(ctx, userId, platform),
 });
 
@@ -275,7 +294,7 @@ export const finishPublish = internalMutation({
 export const SCHEDULE_MIN_LEAD_MS = 60 * 1000;
 export const SCHEDULE_MAX_AHEAD_MS = 90 * 86_400_000;
 export const MAX_PENDING_SCHEDULED = 100;
-export const NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok" };
+export const NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 
 /**
  * Auto-post needs a working direct connection. TikTok is always a reminder: its sharing rules require the
@@ -283,6 +302,7 @@ export const NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: 
  */
 export function modeFor(platform: SocialPlatform, conn: Doc<"connections"> | null): "auto" | "reminder" {
   if (platform === "tiktok") return "reminder";
+  if (platform === "youtube" && conn && !youtubeCanUpload(conn.scope)) return "reminder"; // linked read-only: reconnect to auto-post
   return conn && conn.status === "active" && credsFor(platform) !== null ? "auto" : "reminder";
 }
 
@@ -297,6 +317,7 @@ export const schedule = mutation({
   handler: async (ctx, { draftId, platform, text, at }) => {
     const user = await requireUser(ctx);
     const draft = await requireOwned(ctx, user._id, draftId);
+    if (!isArticlePlatform(platform)) fail("INVALID_INPUT", "YouTube posts need a video: use New post in Witching Hour.");
     if (draft.platform !== draftFor(platform)) fail("INVALID_INPUT", "That draft is for another platform.");
     const item = await ctx.db.get(draft.itemId);
     if (!item || item.userId !== user._id) fail("NOT_FOUND", "That could not be found.");
@@ -372,6 +393,28 @@ export const reschedule = mutation({
   },
 });
 
+/**
+ * Edit a scheduled post from Witching Hour: caption, media, accounts, time and YouTube details. The whole post (every
+ * account it goes to) is rebuilt through editScheduledFor, the same path MCP's update_post uses, so it passes the
+ * same checks as a new post and keeps its id.
+ */
+export const editScheduled = mutation({
+  args: {
+    publishId: v.id("publishes"),
+    text: v.optional(v.string()),
+    storageId: v.optional(v.id("_storage")),
+    platforms: v.optional(v.array(socialPlatform)),
+    at: v.optional(v.number()),
+    youtube: v.optional(youtubeOptions),
+  },
+  handler: async (ctx, { publishId, ...changes }) => {
+    const user = await requireUser(ctx);
+    const p = await ownedPublish(ctx, user._id, publishId);
+    const rows = await groupRows(ctx, user._id, p.groupId ?? p._id);
+    await editScheduledFor(ctx, user, rows, changes);
+  },
+});
+
 /** A reminder was shared by hand: record it as posted. */
 export const markShared = mutation({
   args: { publishId: v.id("publishes") },
@@ -389,7 +432,11 @@ export const markShared = mutation({
 export type TimelineEntry = {
   _id: Id<"publishes">;
   kind: "article" | "manual";
-  imageUrl?: string; // manual post image
+  imageUrl?: string; // manual post media URL (an image, or a video for YouTube)
+  mediaId?: Id<"_storage">; // manual post media (kept when the post is edited)
+  mediaType?: "image" | "video";
+  text?: string; // manual post: the caption as written (what Edit starts from)
+  youtube?: { title: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean };
   platform: SocialPlatform;
   status: Doc<"publishes">["status"];
   mode: "auto" | "reminder";
@@ -424,12 +471,18 @@ export const timeline = query({
       const base = { _id: r._id, platform: r.platform, status: r.status, mode: r.mode ?? "auto", at: r.at ?? r.createdAt, url: r.url, error: r.error, note: r.note };
       if (r.kind === "manual" || !r.itemId || !r.draftId) {
         const text = r.text ?? "";
+        const media = r.imageId ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", r.imageId!)).unique() : null;
+        const mediaType = r.imageId ? (isVideoType(media?.contentType) ? "video" : "image") : undefined;
         out.push({
           ...base,
           kind: "manual",
           imageUrl: r.imageId ? ((await ctx.storage.getUrl(r.imageId)) ?? undefined) : undefined,
+          mediaId: r.imageId,
+          mediaType,
+          text,
+          youtube: r.youtube,
           post: text,
-          itemTitle: firstLine(text) || "Image post",
+          itemTitle: r.youtube?.title || firstLine(text) || (mediaType === "video" ? "Video post" : "Image post"),
           source: "",
         });
         continue;
@@ -496,8 +549,7 @@ export const claimScheduled = internalMutation({
 
 // ---------- Witching Hour composer: your own image + caption, to the accounts you pick ----------
 
-export const IMAGE_TYPES = ["image/jpeg", "image/png"] as const;
-export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+export { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, VIDEO_TYPES };
 export const MAX_UPLOADS_PER_DAY = 50;
 
 /** Step 1 of an upload: a short-lived URL the browser posts the file to. */
@@ -514,7 +566,7 @@ export const generateUploadUrl = mutation({
   },
 });
 
-/** Step 2: check the file really is a JPEG or PNG under 8 MB, and record who owns it. */
+/** Step 2: check the file really is a JPEG or PNG under 8 MB (or, for YouTube, an MP4/MOV/WebM video under 200 MB), and record who owns it. */
 export const registerUpload = mutation({
   args: { storageId: v.id("_storage") },
   handler: async (ctx, { storageId }) => {
@@ -522,9 +574,11 @@ export const registerUpload = mutation({
     const meta = await ctx.db.system.get(storageId);
     if (!meta) fail("NOT_FOUND", "The upload did not arrive. Try again.");
     const type = (meta.contentType ?? "").toLowerCase();
-    if (!(IMAGE_TYPES as readonly string[]).includes(type) || meta.size > MAX_IMAGE_BYTES) {
+    const okImage = (IMAGE_TYPES as readonly string[]).includes(type) && meta.size <= MAX_IMAGE_BYTES;
+    const okVideo = isVideoType(type) && meta.size <= MAX_VIDEO_BYTES;
+    if (!okImage && !okVideo) {
       await ctx.storage.delete(storageId);
-      fail("INVALID_INPUT", "Use a JPG or PNG image up to 8 MB.");
+      fail("INVALID_INPUT", isVideoType(type) ? "Videos can be up to 200 MB (MP4, MOV or WebM)." : "Use a JPG or PNG image up to 8 MB, or an MP4, MOV or WebM video up to 200 MB.");
     }
     if (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique()) fail("DUPLICATE", "Already uploaded.");
     await ctx.db.insert("uploads", { userId: user._id, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
@@ -550,6 +604,7 @@ export const composePost = mutation({
     platforms: v.array(socialPlatform),
     storageId: v.optional(v.id("_storage")),
     at: v.optional(v.number()),
+    youtube: v.optional(youtubeOptions),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -565,7 +620,7 @@ export const composePost = mutation({
 export async function composeFor(
   ctx: MutationCtx,
   user: Doc<"users">,
-  { caption, platforms, storageId, at }: { caption: string; platforms: SocialPlatform[]; storageId?: Id<"_storage">; at?: number },
+  { caption, platforms, storageId, at, youtube }: { caption: string; platforms: SocialPlatform[]; storageId?: Id<"_storage">; at?: number; youtube?: YouTubeOptions },
   via?: string,
   // MCP posting: join an existing post (update_post adding a platform), carry the idempotency key, and say which
   // Necro article the post is about. The app's composer passes none of these.
@@ -579,14 +634,24 @@ export async function composeFor(
     let upload: Doc<"uploads"> | null = null;
     if (storageId) {
       upload = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
-      if (!upload || upload.userId !== user._id) fail("NOT_FOUND", "That image could not be found. Upload it again.");
+      if (!upload || upload.userId !== user._id) fail("NOT_FOUND", "That image or video could not be found. Upload it again.");
     }
+    const video = isVideoType(upload?.contentType);
     const now = Date.now();
     if (at !== undefined) checkTime(at, now);
     for (const p of chosen) {
       if (postLength(p, text) > POST_LIMITS[p]) fail("INVALID_INPUT", `The caption is too long for ${NAMES[p]} (${POST_LIMITS[p]} characters).`);
+      if (p === "youtube") {
+        if (!video) fail("INVALID_INPUT", "YouTube needs a video. Upload an MP4, MOV or WebM file.");
+        if (/[<>]/.test(text)) fail("INVALID_INPUT", "YouTube descriptions cannot contain < or >.");
+        const bad = youtubeOptionsError(youtube);
+        if (bad) fail("INVALID_INPUT", bad);
+      } else if (video) {
+        fail("INVALID_INPUT", `Videos post to YouTube only for now. Remove ${NAMES[p]}, or use an image for it in a separate post.`);
+      }
       if ((p === "instagram" || p === "tiktok") && !upload) fail("INVALID_INPUT", `${NAMES[p]} needs an image.`);
     }
+    const yt = chosen.includes("youtube") && youtube ? { title: youtube.title.trim(), privacy: youtube.privacy, madeForKids: youtube.madeForKids, ...(youtube.short ? { short: true } : {}) } : undefined;
     const pending = await ctx.db
       .query("publishes")
       .withIndex("by_user_status", (q) => q.eq("userId", user._id).eq("status", "scheduled"))
@@ -616,6 +681,7 @@ export async function composeFor(
         mode,
         text,
         imageId: upload?.storageId,
+        ...(platform === "youtube" && yt ? { youtube: yt } : {}),
         contentKey: keys.get(platform),
         ...(via ? { via } : {}),
         ...(extra.idemKey ? { idemKey: extra.idemKey } : {}),
@@ -659,7 +725,7 @@ export async function editScheduledFor(
   ctx: MutationCtx,
   user: Doc<"users">,
   rows: Doc<"publishes">[],
-  changes: { text?: string; storageId?: Id<"_storage">; platforms?: SocialPlatform[]; at?: number },
+  changes: { text?: string; storageId?: Id<"_storage">; platforms?: SocialPlatform[]; at?: number; youtube?: YouTubeOptions },
   via?: string,
 ) {
   const blocked = editableError(statusesOf(rows), "edit");
@@ -669,7 +735,7 @@ export async function editScheduledFor(
   const groupId = first.groupId ?? first._id;
 
   if (live.some((r) => r.kind !== "manual")) {
-    if (changes.text !== undefined || changes.storageId !== undefined || changes.platforms !== undefined) {
+    if (changes.text !== undefined || changes.storageId !== undefined || changes.platforms !== undefined || changes.youtube !== undefined) {
       fail("INVALID_INPUT", "This post was scheduled from an article draft. Only its time can be changed here; edit the text in Witching Hour.");
     }
     if (changes.at === undefined) fail("INVALID_INPUT", "Nothing to change.");
@@ -687,6 +753,7 @@ export async function editScheduledFor(
     storageId: changes.storageId ?? first.imageId,
     platforms: changes.platforms ?? live.map((r) => r.platform),
     at: changes.at ?? first.at ?? Date.now(),
+    youtube: changes.youtube ?? live.find((r) => r.youtube)?.youtube,
   };
   for (const r of live) {
     if (r.jobId) await ctx.scheduler.cancel(r.jobId);
@@ -757,7 +824,7 @@ export const postStateForItem = query({
     const item = await ctx.db.get(itemId);
     if (!item || item.userId !== user._id) return [];
     const out: PostState[] = [];
-    for (const platform of SOCIAL_PLATFORMS) {
+    for (const platform of ARTICLE_PLATFORMS) {
       const rows = await ctx.db
         .query("publishes")
         .withIndex("by_user_key", (q) => q.eq("userId", user._id).eq("contentKey", articleKey(itemId, platform)))

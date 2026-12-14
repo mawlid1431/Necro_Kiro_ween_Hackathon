@@ -430,12 +430,13 @@ export const resurrect = {
 } as const;
 
 export const connectors = {
-  names: { linkedin: "LinkedIn", x: "X (Twitter)", instagram: "Instagram", tiktok: "TikTok" },
+  names: { linkedin: "LinkedIn", x: "X (Twitter)", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" },
   blurb: {
     linkedin: "Posts to your personal feed, with the article card.",
     x: "Posts on your timeline. The article link shows as a card.",
     instagram: "Posts the image and caption. Needs a Business or Creator account.",
     tiktok: "Posts the image as a photo post with your caption.",
+    youtube: "Links your channel to Necro: its name, handle and picture. Video posting comes next.",
   },
   connect: "Connect",
   reconnect: "Reconnect",

@@ -24,7 +24,7 @@ import {
   MAX_UPLOADS_PER_DAY,
 } from "./social";
 import { socialPlatform } from "./schema";
-import { POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform } from "../lib/social/post";
+import { isVideoType, MAX_VIDEO_BYTES, POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
@@ -103,7 +103,7 @@ export async function ownedImage(ctx: MutationCtx, userId: Id<"users">, imageId:
   if (imageId === undefined) return undefined;
   const id = ctx.db.system.normalizeId("_storage", imageId);
   const up = id ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique() : null;
-  if (!id || !up || up.userId !== userId) fail("NOT_FOUND", "Unknown imageId. Upload the image with upload_post_image first.");
+  if (!id || !up || up.userId !== userId) fail("NOT_FOUND", "Unknown imageId/videoId. Upload it with upload_post_image or upload_post_video first.");
   return id;
 }
 
@@ -133,6 +133,12 @@ const DELIVERY_NOTE = {
   reminder: "Not posted automatically: Necro shows the user a reminder to share it at that time (account not connected, PNG on Instagram, or TikTok).",
 };
 
+/** "video" for a YouTube upload, "image" otherwise. */
+export async function mediaKind(ctx: QueryCtx | MutationCtx, storageId: Id<"_storage">): Promise<"image" | "video"> {
+  const up = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
+  return isVideoType(up?.contentType) ? "video" : "image";
+}
+
 /** One post as the assistant sees it: current state from the database, never cached. No tokens, no internal fields. */
 export async function postView(ctx: QueryCtx | MutationCtx, rows: Doc<"publishes">[]) {
   const live = rows.filter((r) => r.status !== "canceled");
@@ -142,7 +148,8 @@ export async function postView(ctx: QueryCtx | MutationCtx, rows: Doc<"publishes
   return {
     postId: first.groupId ?? first._id,
     text: first.text ?? "",
-    image: first.imageId ? { imageId: first.imageId, previewUrl: await ctx.storage.getUrl(first.imageId) } : null,
+    image: first.imageId ? { imageId: first.imageId, previewUrl: await ctx.storage.getUrl(first.imageId), kind: await mediaKind(ctx, first.imageId) } : null,
+    youtube: rows.find((r) => r.youtube)?.youtube ?? null,
     sourceItemId: first.itemId ?? null,
     createdBy: first.via ? "ai-assistant" : "app",
     status: overallStatus(rows.map((r) => r.status)),
@@ -269,7 +276,7 @@ export const compose = mutation({
 export async function updateQueuedFor(
   ctx: MutationCtx,
   k: { userId: Id<"users">; keyId: KeyId; keyLabel: string },
-  a: { postId: string; text?: string; imageId?: string; platforms?: SocialPlatform[]; atIso?: string },
+  a: { postId: string; text?: string; imageId?: string; platforms?: SocialPlatform[]; atIso?: string; youtube?: YouTubeOptions },
 ) {
   const rows = await groupRows(ctx, k.userId, a.postId);
   const blocked = editableError(rows.map((r) => r.status), "edit"); // status first: the clearest reason wins
@@ -284,7 +291,7 @@ export async function updateQueuedFor(
   if (added) await countPosts(ctx, k.keyId, added);
   const user = await ctx.db.get(k.userId);
   if (!user) fail("NOT_FOUND", "Unknown user.");
-  await editScheduledFor(ctx, user, rows, { text: a.text, storageId, platforms: a.platforms, at }, `mcp:${k.keyLabel}`);
+  await editScheduledFor(ctx, user, rows, { text: a.text, storageId, platforms: a.platforms, at, youtube: a.youtube }, `mcp:${k.keyLabel}`);
   return await postView(ctx, await groupRows(ctx, k.userId, live[0]?.groupId ?? live[0]?._id ?? a.postId));
 }
 
@@ -380,6 +387,38 @@ export const assertWriteKey = query({
   handler: async (ctx, { secret, userId, keyId }) => {
     await liveKey(ctx, secret, userId, keyId, true);
     return true;
+  },
+});
+
+/**
+ * upload_post_video, step 2: the assistant POSTed the raw video to uploadUrl (with its Content-Type) and got a storageId.
+ * Checked like the app's uploads (MP4, MOV or WebM up to 200 MB), registered for this user, and returned as a videoId.
+ */
+export const registerVideo = mutation({
+  args: { ...keyed, storageId: v.string() },
+  handler: async (ctx, { secret, userId, keyId, storageId }) => {
+    const key = await writeKey(ctx, secret, userId, keyId);
+    const id = ctx.db.system.normalizeId("_storage", storageId);
+    const meta = id ? await ctx.db.system.get(id) : null;
+    if (!id || !meta) fail("NOT_FOUND", "No uploaded file with that storageId. Call upload_post_video with no arguments and upload again.");
+    const owner = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
+    if (owner) {
+      if (owner.userId !== userId) fail("NOT_FOUND", "No uploaded file with that storageId.");
+      return { videoId: id, previewUrl: await ctx.storage.getUrl(id), contentType: owner.contentType, bytes: owner.size };
+    }
+    const type = (meta.contentType ?? "").toLowerCase();
+    if (!isVideoType(type) || meta.size > MAX_VIDEO_BYTES) {
+      await ctx.storage.delete(id);
+      fail(
+        "INVALID_INPUT",
+        isVideoType(type)
+          ? "The video is over 200 MB."
+          : `That file is not an MP4, MOV or WebM video (it arrived as ${type || "no Content-Type"}). Upload again with -H 'Content-Type: video/mp4'.`,
+      );
+    }
+    await ctx.db.insert("uploads", { userId, storageId: id, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await audit(ctx, { userId, keyId, keyLabel: key.prefix, tool: "upload_post_video", status: "ok" });
+    return { videoId: id, previewUrl: await ctx.storage.getUrl(id), contentType: type, bytes: meta.size };
   },
 });
 

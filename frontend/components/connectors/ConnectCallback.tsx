@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAction } from "convex/react";
 import { useConvexAuth } from "convex/react";
 import { api } from "@backend/convex/_generated/api";
-import type { SocialPlatform } from "@backend/lib/social/post";
+import type { ConnectPlatform } from "@backend/lib/social/post";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/field";
@@ -14,7 +14,7 @@ import { connectors as copy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 
 /** Where each platform sends the browser back. Hands `code` + `state` to Convex once, then returns to Connectors. */
-export function ConnectCallback({ platform }: { platform: SocialPlatform }) {
+export function ConnectCallback({ platform }: { platform: ConnectPlatform }) {
   const params = useSearchParams();
   const router = useRouter();
   const complete = useAction(api.socialNode.complete);

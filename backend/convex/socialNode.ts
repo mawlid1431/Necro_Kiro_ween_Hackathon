@@ -8,12 +8,12 @@ import { v } from "convex/values";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { socialPlatform } from "./schema";
+import { connectPlatform, socialPlatform } from "./schema";
 import { fail } from "./lib/auth";
 import { randomToken, seal, unseal } from "../lib/social/crypto";
 import { signedImageUrl } from "../lib/social/imageSig";
 import { parseLinkCard } from "../lib/social/og";
-import { draftFor, finalPost, POST_LIMITS, postLength, type SocialPlatform } from "../lib/social/post";
+import { draftFor, finalPost, isArticlePlatform, isVideoType, POST_LIMITS, postLength, type ConnectPlatform, type SocialPlatform, type YouTubeOptions } from "../lib/social/post";
 import {
   authorizeUrl,
   credsFor,
@@ -24,6 +24,7 @@ import {
   publishLinkedInImagePost,
   publishTikTok,
   publishX,
+  publishYouTube,
   refreshTokens,
   SocialError,
   tiktokCreatorInfo,
@@ -34,10 +35,11 @@ import {
   type ImageBytes,
   type TikTokOptions,
   type Tokens,
+  type VideoFile,
 } from "../lib/social/providers";
 import { safeFetch } from "../lib/security/ssrf";
 
-const NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok" };
+const NAMES: Record<ConnectPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 
 function appUrl(): string {
   const u = process.env.APP_URL?.replace(/\/$/, "");
@@ -45,9 +47,9 @@ function appUrl(): string {
   return u;
 }
 
-const redirectUri = (p: SocialPlatform) => `${appUrl()}/connectors/callback/${p}`;
+const redirectUri = (p: ConnectPlatform) => `${appUrl()}/connectors/callback/${p}`;
 
-function requireCreds(p: SocialPlatform): Creds {
+function requireCreds(p: ConnectPlatform): Creds {
   const c = credsFor(p);
   if (!c) fail("FORBIDDEN", `${NAMES[p]} is not set up on this Necro server yet.`);
   return c;
@@ -55,7 +57,7 @@ function requireCreds(p: SocialPlatform): Creds {
 
 /** Step 1: where to send the browser. The state and PKCE verifier are stored for the callback. */
 export const begin = action({
-  args: { platform: socialPlatform },
+  args: { platform: connectPlatform },
   handler: async (ctx, { platform }): Promise<{ url: string }> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
     const creds = requireCreds(platform);
@@ -69,7 +71,7 @@ export const begin = action({
 
 /** Step 2: the callback page hands over `code` and `state`; tokens are exchanged, sealed and stored. */
 export const complete = action({
-  args: { platform: socialPlatform, code: v.string(), state: v.string() },
+  args: { platform: connectPlatform, code: v.string(), state: v.string() },
   handler: async (ctx, { platform, code, state }): Promise<{ name: string }> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
     if (code.length > 2048 || state.length > 200) fail("INVALID_INPUT", "That sign-in link is not valid.");
@@ -148,6 +150,7 @@ export const publish = action({
   handler: async (ctx, { draftId, platform, text, tiktok }): Promise<{ url?: string; note?: string }> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
     const { draft, item, source } = await ctx.runQuery(internal.social.draftForPublish, { userId, draftId });
+    if (!isArticlePlatform(platform)) fail("INVALID_INPUT", "YouTube posts need a video: use New post in Witching Hour.");
     if (draft.platform !== draftFor(platform)) fail("INVALID_INPUT", "That draft is for another platform.");
     const post = finalPost(platform, text, draft.hashtags, item.link);
     if (!post.trim()) fail("INVALID_INPUT", "The post is empty.");
@@ -170,7 +173,9 @@ export const publish = action({
 type PostItem = { title: string; link?: string };
 
 /** What goes with the text: the article (link card / generated image), or your own uploaded image. */
-type Attachment = { kind: "article"; item: PostItem; source: string } | { kind: "manual"; image?: ImageBytes & { url: string } };
+type Attachment =
+  | { kind: "article"; item: PostItem; source: string }
+  | { kind: "manual"; image?: ImageBytes & { url: string }; video?: VideoFile; youtube?: YouTubeOptions };
 
 /** Sends one post through the platform API and records the result on its `publishes` row (Post now and scheduled). */
 async function sendAndRecord(
@@ -192,13 +197,19 @@ async function sendAndRecord(
       } else if (platform === "instagram") {
         if (!img) throw new SocialError("INVALID_INPUT", "Instagram needs an image.");
         out = await publishInstagram(token, conn.accountId, post, img.url);
+      } else if (platform === "youtube") {
+        if (!attach.video) throw new SocialError("INVALID_INPUT", "YouTube needs a video.");
+        if (!attach.youtube?.title.trim()) throw new SocialError("INVALID_INPUT", "YouTube needs a video title.");
+        out = await publishYouTube(token, attach.video, { title: attach.youtube.title, description: post, privacy: attach.youtube.privacy, madeForKids: attach.youtube.madeForKids, short: attach.youtube.short });
       } else {
         throw new SocialError("INVALID_INPUT", "TikTok posts are shared by you, from the reminder.");
       }
     } else {
       const { item, source } = attach;
       const image = () => signedImageUrl(appUrl(), item.title, source || hostOf(item.link));
-      if (platform === "linkedin") {
+      if (platform === "youtube") {
+        throw new SocialError("INVALID_INPUT", "YouTube posts need a video: use New post in Witching Hour.");
+      } else if (platform === "linkedin") {
         out = await publishLinkedIn(token, conn.accountId, post, item.link ? await linkedInArticle(item.link, item.title) : undefined);
       } else if (platform === "x") {
         out = await publishX(token, conn.username, post);
@@ -236,17 +247,26 @@ export const runScheduled = internalAction({
 
     if (row.kind === "manual" || !row.draftId) {
       let image: (ImageBytes & { url: string }) | undefined;
+      let video: VideoFile | undefined;
       if (row.imageId) {
-        const [blob, url] = await Promise.all([ctx.storage.get(row.imageId), ctx.storage.getUrl(row.imageId)]);
-        if (!blob || !url) return void (await failRow("The image for this post no longer exists."));
-        image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type || "image/jpeg", url };
+        const [blob, url, upload] = await Promise.all([
+          ctx.storage.get(row.imageId),
+          ctx.storage.getUrl(row.imageId),
+          ctx.runQuery(internal.social.ownedUpload, { userId: row.userId, storageId: row.imageId }),
+        ]);
+        if (!blob || !url) return void (await failRow("The image or video for this post no longer exists."));
+        const type = upload?.contentType || blob.type;
+        if (isVideoType(type)) video = { blob, type }; // streamed to YouTube as is, never copied
+        else image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: type || "image/jpeg", url };
       }
-      await sendAndRecord(ctx, { publishId, platform: row.platform, post: row.text ?? "", conn, attach: { kind: "manual", image } });
+      await sendAndRecord(ctx, { publishId, platform: row.platform, post: row.text ?? "", conn, attach: { kind: "manual", image, video, youtube: row.youtube } });
       return;
     }
+    if (!isArticlePlatform(row.platform)) return void (await failRow("YouTube posts need a video."));
+    const articlePlatform = row.platform;
     try {
       const { draft, item, source } = await ctx.runQuery(internal.social.draftForPublish, { userId: row.userId, draftId: row.draftId });
-      const post = finalPost(row.platform, row.text ?? draft.text, draft.hashtags, item.link);
+      const post = finalPost(articlePlatform, row.text ?? draft.text, draft.hashtags, item.link);
       if (postLength(row.platform, post) > POST_LIMITS[row.platform]) return void (await failRow(`Too long for ${NAMES[row.platform]}.`));
       await sendAndRecord(ctx, { publishId, platform: row.platform, post, conn, attach: { kind: "article", item, source } });
     } catch {

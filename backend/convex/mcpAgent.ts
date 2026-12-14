@@ -9,7 +9,7 @@ import { action, mutation, query, type MutationCtx, type QueryCtx } from "./_gen
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, getCurrentUser, requireOwned, utcDay } from "./lib/auth";
-import { audit, checkText, countPosts, liveKey, mcpKeyId, ownedImage, ownedItem, postView, scheduleMs, updateQueuedFor, writeKey } from "./mcpWrite";
+import { audit, checkText, countPosts, liveKey, mcpKeyId, mediaKind, ownedImage, ownedItem, postView, scheduleMs, updateQueuedFor, writeKey } from "./mcpWrite";
 import { byUserPlatform, cancelGroupFor, composeFor, groupRows, modeFor, NAMES, publishNowFor, PUBLISHES_PER_HOUR_PER_USER } from "./social";
 import { overviewFor } from "./dashboard";
 import { usageToday } from "./aiUsage";
@@ -18,10 +18,10 @@ import { layToRestFor, moveFor, renameFor } from "./graves";
 import { createOmenFor, removeOmenFor } from "./omens";
 import { saveVoiceFor } from "./voice";
 import { setDisplayNameFor, setInterestsFor, setPreferencesFor } from "./users";
-import { socialPlatform } from "./schema";
+import { socialPlatform, youtubeOptions } from "./schema";
 import { DAILY_AI_LIMITS, mcpWriteLimits } from "../lib/limits";
-import { credsFor } from "../lib/social/providers";
-import { POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform } from "../lib/social/post";
+import { credsFor, youtubeCanUpload } from "../lib/social/providers";
+import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
@@ -496,7 +496,11 @@ async function deliveryFor(ctx: QueryCtx | MutationCtx, userId: Id<"users">, pla
   if (platform === "instagram" && mode === "auto" && imageType !== "image/jpeg") mode = "reminder";
   const comingSoon = !credsFor(platform);
   const note =
-    mode === "auto"
+    platform === "youtube" && mode === "auto"
+      ? "Necro uploads this video to the user's YouTube channel on its own. Until Necro's Google project passes YouTube's API audit, YouTube keeps API uploads private, whatever privacy is chosen; the user can make it public in YouTube Studio."
+      : platform === "youtube" && conn && !youtubeCanUpload(conn.scope)
+        ? "The YouTube channel was linked before posting existed (read-only), so this is a reminder: the user reconnects YouTube in Settings to let Necro upload."
+        : mode === "auto"
       ? `Necro posts this to ${NAMES[platform]} on its own.`
       : comingSoon
         ? `${NAMES[platform]} posting is coming soon in Necro. This will NOT be posted automatically: the user gets a reminder to share it themselves.`
@@ -520,7 +524,8 @@ async function draftView(ctx: QueryCtx | MutationCtx, d: Doc<"postDrafts">) {
     postId: d._id,
     status: "draft" as const,
     text: d.text,
-    image: d.imageId ? { imageId: d.imageId, previewUrl: await ctx.storage.getUrl(d.imageId) } : null,
+    image: d.imageId ? { imageId: d.imageId, previewUrl: await ctx.storage.getUrl(d.imageId), kind: isVideoType(up?.contentType) ? "video" : "image" } : null,
+    youtube: d.youtube ?? null,
     sourceItem: item ? { id: item._id, title: item.title, link: item.link ?? null, source: UNTRUSTED } : null,
     perPlatform,
     updatedAt: zonedFor(d.updatedAt, safeZone(user.timezone)),
@@ -547,15 +552,25 @@ async function draftOrQueued(ctx: QueryCtx | MutationCtx, userId: Id<"users">, i
 }
 
 /** Text and image rules for a draft, with the same messages the queue would give (so nothing fails later). */
-async function checkDraft(ctx: MutationCtx, userId: Id<"users">, text: string, platforms: SocialPlatform[], imageId?: Id<"_storage">) {
-  if (!platforms.length) fail("INVALID_INPUT", "Pick at least one platform: linkedin, x, instagram or tiktok.");
+async function checkDraft(ctx: MutationCtx, userId: Id<"users">, text: string, platforms: SocialPlatform[], imageId?: Id<"_storage">, youtube?: YouTubeOptions) {
+  if (!platforms.length) fail("INVALID_INPUT", "Pick at least one platform: linkedin, x, instagram, tiktok or youtube.");
   checkText(text, platforms);
-  for (const p of platforms) if ((p === "instagram" || p === "tiktok") && !imageId) fail("INVALID_INPUT", `${NAMES[p]} needs an image. Upload one with upload_post_image.`);
+  const video = imageId ? (await mediaKind(ctx, imageId)) === "video" : false;
+  for (const p of platforms) {
+    if ((p === "instagram" || p === "tiktok") && !imageId) fail("INVALID_INPUT", `${NAMES[p]} needs an image. Upload one with upload_post_image.`);
+    if (p === "youtube") {
+      if (!video) fail("INVALID_INPUT", "YouTube needs a video. Upload one with upload_post_video and pass its videoId.");
+      const bad = youtubeOptionsError(youtube);
+      if (bad) fail("INVALID_INPUT", `${bad} Pass youtubeTitle (and youtubePrivacy, madeForKids).`);
+    } else if (video) {
+      fail("INVALID_INPUT", `Videos post to YouTube only for now. Remove ${NAMES[p]}, or make a separate post with an image for it.`);
+    }
+  }
   void userId;
 }
 
 export const draftPost = mutation({
-  args: { ...keyed, text: v.string(), platforms: v.array(socialPlatform), imageId: v.optional(v.string()), sourceItemId: v.optional(v.string()) },
+  args: { ...keyed, text: v.string(), platforms: v.array(socialPlatform), imageId: v.optional(v.string()), sourceItemId: v.optional(v.string()), youtube: v.optional(youtubeOptions) },
   handler: (ctx, a) =>
     write(
       ctx,
@@ -564,12 +579,13 @@ export const draftPost = mutation({
       async () => {
         const platforms = [...new Set(a.platforms)];
         const imageId = await ownedImage(ctx, a.userId, a.imageId);
-        await checkDraft(ctx, a.userId, a.text, platforms, imageId);
+        const youtube = platforms.includes("youtube") ? a.youtube : undefined;
+        await checkDraft(ctx, a.userId, a.text, platforms, imageId, youtube);
         const itemId = await ownedItem(ctx, a.userId, a.sourceItemId);
         const recent = await ctx.db.query("postDrafts").withIndex("by_user", (q) => q.eq("userId", a.userId).gte("createdAt", Date.now() - DAY)).take(101);
         if (recent.length > 100) fail("LIMIT", "Up to 100 drafts a day.");
         const now = Date.now();
-        const id = await ctx.db.insert("postDrafts", { userId: a.userId, keyId: a.keyId, text: a.text.trim(), platforms, imageId, itemId, createdAt: now, updatedAt: now });
+        const id = await ctx.db.insert("postDrafts", { userId: a.userId, keyId: a.keyId, text: a.text.trim(), platforms, imageId, ...(youtube ? { youtube } : {}), itemId, createdAt: now, updatedAt: now });
         return await draftView(ctx, (await ctx.db.get(id))!);
       },
       (r) => r.postId,
@@ -586,7 +602,7 @@ async function queueDraft(ctx: MutationCtx, k: K, keyLabel: string, id: Id<"post
   const d = found.draft;
   await countPosts(ctx, k.keyId, d.platforms.length);
   const user = await userOf(ctx, k.userId);
-  const res = await composeFor(ctx, user, { caption: d.text, platforms: d.platforms, storageId: d.imageId, at }, `mcp:${keyLabel}`, { itemId: d.itemId, idemKey: `draft:${d._id}` });
+  const res = await composeFor(ctx, user, { caption: d.text, platforms: d.platforms, storageId: d.imageId, at, youtube: d.youtube }, `mcp:${keyLabel}`, { itemId: d.itemId, idemKey: `draft:${d._id}` });
   await ctx.db.delete(d._id);
   return await postView(ctx, await groupRows(ctx, k.userId, res[0].publishId));
 }
@@ -632,10 +648,10 @@ export const publishPost = mutation({
 
 /** update_post for a draft (any field) or a queued post (only while scheduled). */
 export const updatePost = mutation({
-  args: { ...keyed, postId: v.string(), text: v.optional(v.string()), imageId: v.optional(v.string()), platforms: v.optional(v.array(socialPlatform)), atIso: v.optional(v.string()), confirm: v.optional(v.boolean()) },
+  args: { ...keyed, postId: v.string(), text: v.optional(v.string()), imageId: v.optional(v.string()), platforms: v.optional(v.array(socialPlatform)), atIso: v.optional(v.string()), confirm: v.optional(v.boolean()), youtube: v.optional(youtubeOptions) },
   handler: async (ctx, a) => {
     const key = await writeKey(ctx, a.secret, a.userId, a.keyId);
-    if (a.text === undefined && a.imageId === undefined && a.platforms === undefined && a.atIso === undefined) fail("INVALID_INPUT", "Nothing to change: give text, imageId, platforms or scheduleAt.");
+    if (a.text === undefined && a.imageId === undefined && a.platforms === undefined && a.atIso === undefined && a.youtube === undefined) fail("INVALID_INPUT", "Nothing to change: give text, imageId/videoId, platforms, YouTube details or scheduleAt.");
     const draftId = draftIdOf(ctx, a.postId);
     const found = draftId ? await draftOrQueued(ctx, a.userId, draftId) : { postId: a.postId };
     let view;
@@ -645,13 +661,14 @@ export const updatePost = mutation({
       const platforms = a.platforms ? [...new Set(a.platforms)] : d.platforms;
       const imageId = a.imageId !== undefined ? await ownedImage(ctx, a.userId, a.imageId) : d.imageId;
       const text = a.text?.trim() ?? d.text;
-      await checkDraft(ctx, a.userId, text, platforms, imageId);
-      await ctx.db.patch(d._id, { text, platforms, imageId, updatedAt: Date.now() });
+      const youtube = platforms.includes("youtube") ? (a.youtube ?? d.youtube) : undefined;
+      await checkDraft(ctx, a.userId, text, platforms, imageId, youtube);
+      await ctx.db.patch(d._id, { text, platforms, imageId, youtube, updatedAt: Date.now() });
       view = await draftView(ctx, (await ctx.db.get(d._id))!);
     } else {
       // A queued post is on its way to the user's real accounts: changing its text, image, accounts or time needs their yes.
       await groupRows(ctx, a.userId, found.postId);
-      needConfirm(a.confirm, a.atIso && a.text === undefined && a.imageId === undefined && a.platforms === undefined ? `move this scheduled post to ${a.atIso.slice(0, 40)}` : "change this scheduled post (show them the new version first)");
+      needConfirm(a.confirm, a.atIso && a.text === undefined && a.imageId === undefined && a.platforms === undefined && a.youtube === undefined ? `move this scheduled post to ${a.atIso.slice(0, 40)}` : "change this scheduled post (show them the new version first)");
       view = await updateQueuedFor(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix }, { ...a, postId: found.postId });
     }
     await audit(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix, tool: a.atIso && !a.text && !a.platforms && !a.imageId ? "reschedule_post" : "update_post", postId: view.postId, status: "ok" });
@@ -691,7 +708,7 @@ export const retryPost = mutation({
     if (!failed.length) fail("INVALID_INPUT", "Only failed posts can be retried. This post has no failed account.");
     if (failed.some((r) => r.kind !== "manual")) fail("INVALID_INPUT", "This post came from an article draft: retry it from Witching Hour in Necro.");
     await countPosts(ctx, a.keyId, failed.length);
-    const res = await composeFor(ctx, await userOf(ctx, a.userId), { caption: failed[0].text ?? "", platforms: failed.map((r) => r.platform), storageId: failed[0].imageId }, `mcp:${key.prefix}`, { itemId: failed[0].itemId });
+    const res = await composeFor(ctx, await userOf(ctx, a.userId), { caption: failed[0].text ?? "", platforms: failed.map((r) => r.platform), storageId: failed[0].imageId, youtube: failed.find((r) => r.youtube)?.youtube }, `mcp:${key.prefix}`, { itemId: failed[0].itemId });
     const view = await postView(ctx, await groupRows(ctx, a.userId, res[0].publishId));
     await audit(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix, tool: "retry_post", postId: view.postId, status: "ok", message: `retry of ${a.postId}`.slice(0, 200) });
     return { ...view, retriedFrom: a.postId, note: "Sending again now. Call get_post in a few seconds for the result." };

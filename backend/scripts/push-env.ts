@@ -38,6 +38,8 @@ const PUSH = [
   "INSTAGRAM_APP_SECRET",
   "TIKTOK_CLIENT_KEY",
   "TIKTOK_CLIENT_SECRET",
+  "YOUTUBE_CLIENT_ID", // Google Cloud OAuth client (Web application), YouTube Data API v3 enabled
+  "YOUTUBE_CLIENT_SECRET",
 ];
 
 const prod = process.argv.includes("--prod");

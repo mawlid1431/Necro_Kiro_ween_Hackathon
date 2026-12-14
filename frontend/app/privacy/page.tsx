@@ -27,7 +27,7 @@ export default function PrivacyPage() {
         </li>
         <li><strong>Posts made by an AI assistant</strong> are marked as such, with the key or connection that made them, so you can always see who posted what.</li>
         <li>
-          <strong>Connected social accounts</strong> (LinkedIn, X, Instagram, TikTok), only if you connect them: the account
+          <strong>Connected social accounts</strong> (LinkedIn, X, Instagram, TikTok, YouTube), only if you connect them: the account
           id, name and picture, and the access tokens the platform gives us, which are stored encrypted (AES-256-GCM) and
           never sent to your browser. We keep a record of each post you publish from Necro (status and link).
         </li>
@@ -56,6 +56,28 @@ export default function PrivacyPage() {
         <li>
           <strong>LinkedIn, X, Instagram and TikTok</strong> receive the post you publish, through their official APIs,
           under their own privacy policies.
+        </li>
+        <li>
+          <strong>YouTube (Google)</strong>: if you connect a channel, Necro reads its id, name, handle and picture through
+          the YouTube API Services, with read-only access, to show which channel is connected. Necro&apos;s use of
+          information received from Google APIs adheres to the{" "}
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
+            Google API Services User Data Policy
+          </a>
+          , including the Limited Use requirements. You can disconnect in Settings at any time, which deletes the stored
+          tokens, and you can also remove Necro&apos;s access from your{" "}
+          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">
+            Google account permissions
+          </a>
+          . YouTube&apos;s own terms apply:{" "}
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">
+            YouTube Terms of Service
+          </a>{" "}
+          and{" "}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">
+            Google Privacy Policy
+          </a>
+          .
         </li>
         <li>
           <strong>Your AI assistant&apos;s provider</strong> (for example Kiro, Anthropic, OpenAI or Cursor) receives what

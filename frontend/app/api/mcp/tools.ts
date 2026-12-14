@@ -31,7 +31,7 @@ export const WRITE_TOOLS = new Set([
   "add_grave", "update_grave", "move_grave", "create_folder", "refresh_grave", "remove_grave",
   "mark_read", "mark_unread", "star", "unstar", "mark_all_read",
   "set_omens", "set_interests", "set_voice", "update_settings", "set_briefing_time",
-  "upload_post_image", "draft_post", "generate_post_from_item", "schedule_post", "reschedule_post",
+  "upload_post_image", "upload_post_video", "draft_post", "generate_post_from_item", "schedule_post", "reschedule_post",
   "update_post", "publish_post", "cancel_post", "retry_post",
 ]);
 
@@ -100,7 +100,21 @@ const bad = (message: string) => new ConvexError({ code: "INVALID_INPUT", messag
 const id = (what: string) => z.string().min(1).max(64).describe(`A ${what} id returned by another Necro tool`);
 const isoDate = z.string().max(40).refine((s) => Number.isFinite(Date.parse(s)), "Use an ISO 8601 date, e.g. 2026-11-01 or 2026-11-01T00:00:00+08:00");
 const ms = (s?: string) => (s === undefined ? undefined : Date.parse(s));
-const platforms = z.enum(["linkedin", "x", "instagram", "tiktok"]);
+const platforms = z.enum(["linkedin", "x", "instagram", "tiktok", "youtube"]);
+const articlePlatforms = z.enum(["linkedin", "x", "instagram", "tiktok"]);
+// YouTube details: the post text is the video's description.
+const youtubeFields = {
+  youtubeTitle: z.string().min(1).max(100).optional().describe("YouTube only, required for it: the video title (up to 100 characters, no < or >)"),
+  youtubePrivacy: z.enum(["public", "unlisted", "private"]).optional().describe("YouTube only: who can watch it. Default: public"),
+  madeForKids: z.boolean().optional().describe("YouTube only: is the video made for children? Ask the user. Default: false"),
+  youtubeShort: z.boolean().optional().describe("YouTube only: post as a Short (the video must be vertical or square and up to 3 minutes). Default: false"),
+};
+type YouTubeArgs = { youtubeTitle?: string; youtubePrivacy?: "public" | "unlisted" | "private"; madeForKids?: boolean; youtubeShort?: boolean };
+/** The YouTube details for the backend (a title is what makes them complete), or undefined when no title was given. */
+const youtubeOf = (a: YouTubeArgs) =>
+  a.youtubeTitle === undefined
+    ? undefined
+    : { title: a.youtubeTitle, privacy: a.youtubePrivacy ?? "public", madeForKids: a.madeForKids ?? false, ...(a.youtubeShort ? { short: true } : {}) };
 const confirm = z.boolean().optional().describe("Must be true, and only after the user said yes to this exact action");
 
 // MCP tool annotations: clients use them to decide when to ask the user first.
@@ -744,6 +758,30 @@ export function buildServer(ctx: ToolContext): McpServer {
   );
 
   server.registerTool(
+    "upload_post_video",
+    {
+      title: "Add a video for a YouTube post",
+      description:
+        "Gets a video into Necro for a YouTube post and returns its videoId (pass it as imageId to draft_post / update_post). " +
+        "MP4, MOV or WebM, up to 200 MB. Nothing is posted. 1. Call with no arguments for a one-time uploadUrl. 2. POST the raw file " +
+        "with its type: curl -s -X POST -H 'Content-Type: video/mp4' --data-binary @video.mp4 '<uploadUrl>'. 3. Call again with the " +
+        "storageId it answers. For a YouTube Short, the video must be vertical (9:16) or square and up to 3 minutes. Videos post to " +
+        "YouTube only.",
+      inputSchema: { storageId: z.string().min(1).max(64).optional().describe("The storageId the upload answered") },
+      annotations: { ...WRITE, openWorldHint: true },
+    },
+    ({ storageId }) =>
+      wr("upload_post_video", async () => {
+        if (!storageId) {
+          const { uploadUrl } = await c.mutation(api.mcpWrite.uploadUrl, k);
+          return { uploadUrl, next: "POST the raw video bytes (with -H 'Content-Type: video/mp4') to uploadUrl, then call upload_post_video with the storageId it answers." };
+        }
+        const r = await c.mutation(api.mcpWrite.registerVideo, { ...k, storageId });
+        return { videoId: r.videoId, imageId: r.videoId, previewUrl: r.previewUrl, contentType: r.contentType, bytes: r.bytes, next: "Pass videoId as imageId to draft_post with platforms ['youtube'] and youtubeTitle." };
+      }),
+  );
+
+  server.registerTool(
     "draft_post",
     {
       title: "Draft a post (nothing is published)",
@@ -751,21 +789,25 @@ export function buildServer(ctx: ToolContext): McpServer {
         "Makes a DRAFT: returns a postId with status 'draft', each platform's character count and delivery ('auto' or 'reminder', said " +
         "plainly), and nothing is sent. Then show the user the final text and image (get_page_image page 'post-preview' + postId), and " +
         "after their yes call schedule_post or publish_post. Platforms: only the ones the user named; for 'my accounts' use " +
-        "list_connections. Limits: LinkedIn 3,000, X 280, Instagram 2,200, TikTok 4,000 characters; Instagram and TikTok need an image.",
+        "list_connections. Limits: LinkedIn 3,000, X 280, Instagram 2,200, TikTok 4,000, YouTube 5,000 (description) characters; " +
+        "Instagram and TikTok need an image. YouTube needs a video (upload_post_video, its videoId as imageId) and youtubeTitle; " +
+        "set youtubeShort for a Short. A video goes to YouTube only, so post it to LinkedIn etc. in a separate post with an image. " +
+        "The same post (same media and text) cannot go to the same account twice: Necro refuses duplicates.",
       inputSchema: {
-        text: z.string().min(1).max(4000).describe("The post text exactly as it should appear, with hashtags and links"),
-        platforms: z.array(platforms).min(1).max(4),
-        imageId: z.string().min(1).max(64).optional().describe("An imageId from upload_post_image"),
+        text: z.string().min(1).max(5000).describe("The post text exactly as it should appear, with hashtags and links (for YouTube: the description)"),
+        platforms: z.array(platforms).min(1).max(5),
+        imageId: z.string().min(1).max(64).optional().describe("An imageId from upload_post_image, or a videoId from upload_post_video"),
         imageUrl: z.string().url().max(2000).optional().describe("Or a public image URL: it is uploaded for you"),
         sourceItemId: id("item").optional().describe("The Necro article this post is about"),
+        ...youtubeFields,
       },
       annotations: WRITE_ONCE,
     },
-    ({ text, platforms: chosen, imageId, imageUrl, sourceItemId }) =>
+    ({ text, platforms: chosen, imageId, imageUrl, sourceItemId, ...yt }) =>
       wr("draft_post", async () => {
         let image = imageId;
         if (!image && imageUrl) image = (await c.action(api.mcpWriteNode.storeImage, { ...k, imageUrl })).imageId;
-        return await c.mutation(api.mcpAgent.draftPost, { ...k, text, platforms: chosen, imageId: image, sourceItemId });
+        return await c.mutation(api.mcpAgent.draftPost, { ...k, text, platforms: chosen, imageId: image, sourceItemId, youtube: youtubeOf(yt) });
       }),
   );
 
@@ -774,7 +816,7 @@ export function buildServer(ctx: ToolContext): McpServer {
     {
       title: "Write a post about an article (draft only)",
       description: "Necro's AI writes a post about one article in the user's saved voice and returns it as a DRAFT (nothing is published). Counts as one Resurrect.",
-      inputSchema: { itemId: id("item"), platform: platforms.default("linkedin") },
+      inputSchema: { itemId: id("item"), platform: articlePlatforms.default("linkedin") },
       annotations: WRITE_ONCE,
     },
     ({ itemId, platform }) => wr("generate_post_from_item", () => c.action(api.mcpAgent.generatePostFromItem, { ...k, itemId, platform })),
@@ -787,7 +829,7 @@ export function buildServer(ctx: ToolContext): McpServer {
         title: name === "schedule_post" ? "Schedule a post" : "Move a scheduled post",
         description:
           `${REAL} ${name === "schedule_post" ? "Schedules a draft (or moves an already scheduled post)" : "Moves a scheduled post"} to an exact minute. ` +
-          "Necro's scheduler publishes it then (LinkedIn) or reminds the user (reminder platforms). Returns status 'scheduled'. " +
+          "Necro's scheduler publishes it then (LinkedIn, YouTube) or reminds the user (reminder platforms). Returns status 'scheduled'. " +
           "First ASK the user, e.g. \"Schedule this to LinkedIn for Thu 27 Nov, 9:00 AM?\", showing the final text, image and time; " +
           "only after their yes call it with confirm: true.",
         inputSchema: { postId: id("post"), scheduleAt, confirm },
@@ -826,20 +868,21 @@ export function buildServer(ctx: ToolContext): McpServer {
     {
       title: "Edit a draft or a scheduled post",
       description:
-        `${REAL} Changes a draft, or a post that is still scheduled: text, image, platforms and/or time. Same rules as draft_post. ` +
+        `${REAL} Changes a draft, or a post that is still scheduled: text, image or video, platforms, YouTube details and/or time. Same rules as draft_post. ` +
         "A draft needs no confirm. A SCHEDULED post does: show the user the new version first and send confirm: true only after their yes.",
       inputSchema: {
         postId: id("post"),
-        text: z.string().min(1).max(4000).optional(),
-        imageId: z.string().min(1).max(64).optional(),
-        platforms: z.array(platforms).min(1).max(4).optional(),
+        text: z.string().min(1).max(5000).optional(),
+        imageId: z.string().min(1).max(64).optional().describe("An imageId, or a videoId for YouTube"),
+        platforms: z.array(platforms).min(1).max(5).optional(),
         scheduleAt: scheduleAt.optional(),
+        ...youtubeFields,
         confirm,
       },
       annotations: PUBLISHING,
     },
-    ({ postId, text, imageId, platforms: chosen, scheduleAt: at, confirm: ok }) =>
-      wr("update_post", () => c.mutation(api.mcpAgent.updatePost, { ...k, postId, text, imageId, platforms: chosen, atIso: at ? withZone(at).iso : undefined, confirm: ok }), postId),
+    ({ postId, text, imageId, platforms: chosen, scheduleAt: at, confirm: ok, ...yt }) =>
+      wr("update_post", () => c.mutation(api.mcpAgent.updatePost, { ...k, postId, text, imageId, platforms: chosen, atIso: at ? withZone(at).iso : undefined, confirm: ok, youtube: youtubeOf(yt) }), postId),
   );
 
   server.registerTool(

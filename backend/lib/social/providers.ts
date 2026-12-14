@@ -1,8 +1,8 @@
-// OAuth and posting for LinkedIn, X, Instagram (Instagram Login) and TikTok, from each platform's
+// OAuth and posting for LinkedIn, X, Instagram (Instagram Login) and TikTok, plus OAuth for YouTube (Google), from each platform's
 // official API docs (checked 2026-11-22; see docs/specs/connectors.md). Plain fetch, no SDKs.
 // Every function takes the credentials it needs, so this file holds no secrets and is easy to test.
 
-import type { SocialPlatform } from "./post";
+import { withShortsTag, type ConnectPlatform } from "./post";
 
 export type Creds = { clientId: string; clientSecret: string };
 export type Tokens = {
@@ -23,33 +23,36 @@ export class SocialError extends Error {
   }
 }
 
-export const CRED_VARS: Record<SocialPlatform, [string, string]> = {
+export const CRED_VARS: Record<ConnectPlatform, [string, string]> = {
   linkedin: ["LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET"],
   x: ["X_CLIENT_ID", "X_CLIENT_SECRET"],
   instagram: ["INSTAGRAM_APP_ID", "INSTAGRAM_APP_SECRET"],
   tiktok: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"],
+  youtube: ["YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"], // a Google Cloud OAuth client (Web application)
 };
 
-export function credsFor(p: SocialPlatform, env: Record<string, string | undefined> = process.env): Creds | null {
+export function credsFor(p: ConnectPlatform, env: Record<string, string | undefined> = process.env): Creds | null {
   const [id, secret] = CRED_VARS[p];
   const clientId = env[id]?.trim();
   const clientSecret = env[secret]?.trim();
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
-export const USES_PKCE: Record<SocialPlatform, boolean> = { linkedin: false, x: true, instagram: false, tiktok: false };
+export const USES_PKCE: Record<ConnectPlatform, boolean> = { linkedin: false, x: true, instagram: false, tiktok: false, youtube: false };
 
-const SCOPES: Record<SocialPlatform, string> = {
+const SCOPES: Record<ConnectPlatform, string> = {
   linkedin: "openid profile w_member_social",
   x: "tweet.read tweet.write users.read offline.access media.write",
   instagram: "instagram_business_basic,instagram_business_content_publish",
   tiktok: "user.info.basic,video.publish",
+  // readonly: the channel's name, handle and picture. upload: post videos you schedule or send from Necro.
+  youtube: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload",
 };
 
 const LINKEDIN_VERSION = () => process.env.LINKEDIN_API_VERSION || "202611";
 const IG_GRAPH = () => `https://graph.instagram.com${process.env.INSTAGRAM_GRAPH_VERSION ? `/${process.env.INSTAGRAM_GRAPH_VERSION}` : ""}`;
 
-export function authorizeUrl(p: SocialPlatform, o: { clientId: string; redirectUri: string; state: string; codeChallenge?: string }): string {
+export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirectUri: string; state: string; codeChallenge?: string }): string {
   const q = new URLSearchParams();
   if (p === "tiktok") q.set("client_key", o.clientId);
   else q.set("client_id", o.clientId);
@@ -57,6 +60,11 @@ export function authorizeUrl(p: SocialPlatform, o: { clientId: string; redirectU
   q.set("redirect_uri", o.redirectUri);
   q.set("scope", SCOPES[p]);
   q.set("state", o.state);
+  if (p === "youtube") {
+    q.set("access_type", "offline"); // a refresh token, so the connection renews like LinkedIn's
+    q.set("prompt", "consent select_account"); // Google only re-sends a refresh token on consent; lets you pick the channel's account
+    q.set("include_granted_scopes", "true");
+  }
   if (USES_PKCE[p] && o.codeChallenge) {
     q.set("code_challenge", o.codeChallenge);
     q.set("code_challenge_method", "S256");
@@ -66,6 +74,7 @@ export function authorizeUrl(p: SocialPlatform, o: { clientId: string; redirectU
     x: "https://x.com/i/oauth2/authorize",
     instagram: "https://www.instagram.com/oauth/authorize",
     tiktok: "https://www.tiktok.com/v2/auth/authorize/",
+    youtube: "https://accounts.google.com/o/oauth2/v2/auth",
   }[p];
   return `${base}?${q}`;
 }
@@ -92,7 +101,7 @@ function platformMessage(body: unknown, status: number): string {
 }
 
 async function call(url: string, init: RequestInit & { expect?: number[] } = {}): Promise<{ body: Json; res: Response }> {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+  const res = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(20_000) });
   const text = await res.text();
   let body: Json = {};
   try {
@@ -135,7 +144,16 @@ function toTokens(b: Json, now: number): Tokens {
 
 // ---------- token exchange and refresh ----------
 
-export async function exchangeCode(p: SocialPlatform, c: Creds, o: { code: string; redirectUri: string; codeVerifier?: string }, now = Date.now()): Promise<Tokens> {
+const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
+export const YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+/** A YouTube connection made before posting existed has read-only access: it must be reconnected to post. */
+export const youtubeCanUpload = (scope?: string) => !scope || scope.split(/[\s,]+/).includes(YOUTUBE_UPLOAD_SCOPE);
+
+export async function exchangeCode(p: ConnectPlatform, c: Creds, o: { code: string; redirectUri: string; codeVerifier?: string }, now = Date.now()): Promise<Tokens> {
+  if (p === "youtube") {
+    const { body } = await call(GOOGLE_TOKEN, form({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, client_id: c.clientId, client_secret: c.clientSecret }));
+    return toTokens(body, now);
+  }
   if (p === "linkedin") {
     const { body } = await call("https://www.linkedin.com/oauth/v2/accessToken", form({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, client_id: c.clientId, client_secret: c.clientSecret }));
     return toTokens(body, now);
@@ -161,7 +179,13 @@ export async function exchangeCode(p: SocialPlatform, c: Creds, o: { code: strin
 }
 
 /** New tokens, or null when the platform gives this app no way to refresh (LinkedIn: reconnect). */
-export async function refreshTokens(p: SocialPlatform, c: Creds, t: Tokens, now = Date.now()): Promise<Tokens | null> {
+export async function refreshTokens(p: ConnectPlatform, c: Creds, t: Tokens, now = Date.now()): Promise<Tokens | null> {
+  if (p === "youtube") {
+    if (!t.refreshToken) return null;
+    const { body } = await call(GOOGLE_TOKEN, form({ grant_type: "refresh_token", refresh_token: t.refreshToken, client_id: c.clientId, client_secret: c.clientSecret }));
+    const n = toTokens(body, now);
+    return { ...n, refreshToken: n.refreshToken ?? t.refreshToken }; // Google keeps the same refresh token
+  }
   if (p === "linkedin") {
     if (!t.refreshToken) return null;
     const { body } = await call("https://www.linkedin.com/oauth/v2/accessToken", form({ grant_type: "refresh_token", refresh_token: t.refreshToken, client_id: c.clientId, client_secret: c.clientSecret }));
@@ -189,8 +213,22 @@ export async function refreshTokens(p: SocialPlatform, c: Creds, t: Tokens, now 
 
 // ---------- profile ----------
 
-export async function fetchProfile(p: SocialPlatform, accessToken: string, hintId?: string): Promise<Profile> {
+export async function fetchProfile(p: ConnectPlatform, accessToken: string, hintId?: string): Promise<Profile> {
   const bearer = { authorization: `Bearer ${accessToken}` };
+  if (p === "youtube") {
+    const { body } = await call("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", { headers: bearer });
+    const ch = (body.items as Json[] | undefined)?.[0];
+    if (!ch) throw new SocialError("INVALID_INPUT", "This Google account has no YouTube channel. Create one on YouTube, or pick the account that has it.");
+    const sn = (ch.snippet ?? {}) as Json;
+    const thumbs = (sn.thumbnails ?? {}) as Record<string, Json | undefined>;
+    const handle = typeof sn.customUrl === "string" ? sn.customUrl.replace(/^@/, "") : undefined;
+    return {
+      accountId: String(ch.id),
+      username: handle,
+      name: sn.title as string | undefined,
+      avatarUrl: (thumbs.medium?.url ?? thumbs.default?.url) as string | undefined,
+    };
+  }
   if (p === "linkedin") {
     const { body } = await call("https://api.linkedin.com/v2/userinfo", { headers: bearer });
     return { accountId: String(body.sub), name: body.name as string | undefined, avatarUrl: body.picture as string | undefined };
@@ -421,4 +459,62 @@ export async function publishTikTok(accessToken: string, title: string, descript
   }
   // Still processing: TikTok finishes on its side (it can take a few minutes).
   return { postId: publishId, note: "processing" };
+}
+
+// ---------- YouTube ----------
+
+export type VideoFile = { blob: Blob; type: string };
+export type YouTubeVideo = { title: string; description: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean };
+
+/**
+ * Uploads a video with YouTube's resumable protocol (videos.insert): 1) start a session with the metadata,
+ * 2) PUT the bytes to the session URL. Costs 1,600 of the project's 10,000 daily quota units.
+ * Note: until the Google Cloud project passes YouTube's API audit, YouTube keeps API uploads private.
+ */
+export async function publishYouTube(accessToken: string, video: VideoFile, meta: YouTubeVideo): Promise<Published> {
+  const size = video.blob.size;
+  const start = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json; charset=UTF-8",
+      "x-upload-content-type": video.type,
+      "x-upload-content-length": String(size),
+    },
+    body: JSON.stringify({
+      snippet: { title: meta.title.trim().slice(0, 100), description: withShortsTag(meta.description, meta.short).slice(0, 5000), categoryId: "22" },
+      status: { privacyStatus: meta.privacy, selfDeclaredMadeForKids: meta.madeForKids, embeddable: true },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!start.ok) {
+    let body: unknown = {};
+    try {
+      body = await start.json();
+    } catch {
+      body = {};
+    }
+    const msg = platformMessage(body, start.status);
+    if (start.status === 401) throw new SocialError("AUTH_EXPIRED", msg);
+    if (/quota/i.test(msg)) throw new SocialError("PLATFORM", "YouTube's daily upload quota for this app is used up. Try again tomorrow.");
+    throw new SocialError("PLATFORM", msg);
+  }
+  const session = start.headers.get("location");
+  if (!session) throw new SocialError("PLATFORM", "YouTube did not open an upload session.");
+  const { body } = await call(session, {
+    method: "PUT",
+    headers: { "content-type": video.type, "content-length": String(size) },
+    body: video.blob,
+    signal: AbortSignal.timeout(9 * 60_000),
+    expect: [200, 201],
+  });
+  const id = String(body.id ?? "");
+  if (!id) throw new SocialError("PLATFORM", "YouTube did not return the new video's id.");
+  const status = (body.status ?? {}) as Json;
+  const lockedPrivate = meta.privacy !== "private" && status.privacyStatus === "private";
+  return {
+    postId: id,
+    url: meta.short ? `https://www.youtube.com/shorts/${id}` : `https://www.youtube.com/watch?v=${id}`,
+    note: lockedPrivate ? "YouTube kept the video private: apps that have not passed YouTube's API audit can only upload private videos." : undefined,
+  };
 }
