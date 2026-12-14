@@ -6,7 +6,7 @@ import { api } from "@backend/convex/_generated/api";
 import { Container } from "@/components/layout/Container";
 import { PostPreview } from "@/components/crypt/PostPreview";
 
-const NAMES = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok" } as const;
+const NAMES = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" } as const;
 
 /**
  * /calendar/preview?post=<id>: how a draft (from an AI assistant's draft_post) or a scheduled post will look on each

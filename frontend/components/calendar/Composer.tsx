@@ -8,20 +8,44 @@ import { api } from "@backend/convex/_generated/api";
 import type { Id } from "@backend/convex/_generated/dataModel";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { CaptionStyles } from "@/components/calendar/CaptionStyles";
+import { emptyYouTube, YouTubeFields } from "@/components/calendar/YouTubeFields";
 import { suggestedTime, toLocalInput } from "@/components/crypt/ScheduleControl";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Notice, Textarea } from "@/components/ui/field";
 import { composer as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
-import { POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform } from "@/lib/post";
+import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "@/lib/post";
 import { cn } from "@/lib/utils";
 import { ModelBadge } from "@/components/ui/model-badge";
 
 type Upload = { storageId: Id<"_storage">; url: string; contentType: string; name: string };
 
-const ACCEPT = "image/jpeg,image/png";
-const MAX_BYTES = 8 * 1024 * 1024;
+const IMAGE_ACCEPT = ["image/jpeg", "image/png"];
+const VIDEO_ACCEPT = ["video/mp4", "video/quicktime", "video/webm"];
+const ACCEPT = [...IMAGE_ACCEPT, ...VIDEO_ACCEPT].join(",");
+const MAX_IMAGE = 8 * 1024 * 1024;
+const MAX_VIDEO = 200 * 1024 * 1024;
+
+/** POSTs a file to a Convex upload URL, reporting progress (a video can take a while). */
+function uploadFile(url: string, file: File, onProgress: (pct: number) => void): Promise<{ storageId: Id<"_storage"> }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.setRequestHeader("Content-Type", file.type);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) return reject(new Error(copy.uploadFailed));
+      try {
+        resolve(JSON.parse(xhr.responseText) as { storageId: Id<"_storage"> });
+      } catch {
+        reject(new Error(copy.uploadFailed));
+      }
+    };
+    xhr.onerror = () => reject(new Error(copy.uploadFailed));
+    xhr.send(file);
+  });
+}
 
 /**
  * Witching Hour's composer: your own image and caption (typed, or written by AI from the image in your voice),
@@ -38,6 +62,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const captionInput = useRef<HTMLTextAreaElement>(null);
   const [upload, setUpload] = useState<Upload | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [youtube, setYouTube] = useState<YouTubeOptions>(emptyYouTube);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState("");
   const [caption, setCaption] = useState("");
@@ -53,6 +79,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
 
   function reset() {
     setUpload(null);
+    setYouTube(emptyYouTube());
     setNote("");
     setCaption("");
     setChosen([]);
@@ -64,15 +91,20 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   async function onFile(file: File | undefined) {
     if (!file) return;
     setError(null);
-    if (!ACCEPT.split(",").includes(file.type) || file.size > MAX_BYTES) return setError(copy.badFile);
+    const video = VIDEO_ACCEPT.includes(file.type);
+    if (!(video || IMAGE_ACCEPT.includes(file.type)) || file.size > (video ? MAX_VIDEO : MAX_IMAGE)) return setError(copy.badFile);
     setUploading(true);
+    setProgress(0);
     try {
       const url = await generateUploadUrl({});
-      const res = await fetch(url, { method: "POST", headers: { "Content-Type": file.type }, body: file });
-      if (!res.ok) throw new Error(copy.uploadFailed);
-      const { storageId } = (await res.json()) as { storageId: Id<"_storage"> };
+      const { storageId } = await uploadFile(url, file, setProgress);
       const r = await registerUpload({ storageId });
       setUpload({ storageId, url: r.url ?? URL.createObjectURL(file), contentType: r.contentType, name: file.name });
+      // A video goes to YouTube: pick it for the user, and start the title from the file name.
+      if (video) {
+        setChosen((s) => (s.includes("youtube") ? s : [...s, "youtube"]));
+        setYouTube((y) => (y.title ? y : { ...y, title: file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").slice(0, 100) }));
+      }
     } catch (e) {
       setError(errorMessage(e, copy.uploadFailed));
     } finally {
@@ -81,8 +113,10 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     }
   }
 
+  const isVideo = isVideoType(upload?.contentType);
+
   async function ai() {
-    if (!upload) return;
+    if (!upload || isVideo) return;
     setWriting(true);
     setError(null);
     try {
@@ -100,19 +134,32 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const conn = (p: SocialPlatform) => connections?.find((c) => c.platform === p);
   const autoFor = (p: SocialPlatform) => {
     const c = conn(p);
-    if (p === "tiktok" || !c?.connected || c.status === "expired" || !c.configured) return false;
+    if (p === "tiktok" || !c?.connected || c.status === "expired" || !c.configured || c.needsReconnect) return false;
     return !(p === "instagram" && upload && upload.contentType !== "image/jpeg");
   };
   const tooLong = chosen.filter((p) => postLength(p, caption.trim()) > POST_LIMITS[p]);
   const needImage = chosen.filter((p) => (p === "instagram" || p === "tiktok") && !upload);
-  const canSend = chosen.length > 0 && (caption.trim() || upload) && !tooLong.length && !needImage.length && !uploading && !writing;
+  const wantsYouTube = chosen.includes("youtube");
+  const needVideo = wantsYouTube && !isVideo;
+  const videoElsewhere = isVideo ? chosen.filter((p) => p !== "youtube") : [];
+  const youtubeError = wantsYouTube && isVideo ? youtubeOptionsError(youtube) : null;
+  const canSend =
+    chosen.length > 0 &&
+    (caption.trim() || upload) &&
+    !tooLong.length &&
+    !needImage.length &&
+    !needVideo &&
+    !videoElsewhere.length &&
+    !youtubeError &&
+    !uploading &&
+    !writing;
 
   async function send() {
     setSending(true);
     setError(null);
     try {
       const at = later ? new Date(when).getTime() : undefined;
-      const r = await composePost({ caption, platforms: chosen, storageId: upload?.storageId, at });
+      const r = await composePost({ caption, platforms: chosen, storageId: upload?.storageId, at, youtube: wantsYouTube ? youtube : undefined });
       setDone(r.map(({ platform, mode }) => ({ platform, mode })));
     } catch (e) {
       setError(errorMessage(e));
@@ -158,8 +205,12 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
             <h3 className="text-meta font-bold">{copy.step1}</h3>
             {upload ? (
               <div className="flex items-start gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element -- your own uploaded image */}
-                <img src={upload.url} alt={upload.name} className="max-h-48 w-auto max-w-[60%] rounded-md border border-line object-contain" />
+                {isVideo ? (
+                  <video src={upload.url} controls preload="metadata" className="max-h-56 w-auto max-w-[60%] rounded-md border border-line bg-black" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element -- your own uploaded image
+                  <img src={upload.url} alt={upload.name} className="max-h-48 w-auto max-w-[60%] rounded-md border border-line object-contain" />
+                )}
                 <Button size="sm" variant="ghost" onClick={() => setUpload(null)}>
                   <XIcon aria-hidden /> {copy.removeImage}
                 </Button>
@@ -184,7 +235,12 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 )}
               >
                 {uploading ? <Loader2 aria-hidden className="size-6 animate-spin" /> : <ImagePlus aria-hidden className="size-6" />}
-                <span className="font-semibold text-ink">{uploading ? copy.uploading : copy.pickImage}</span>
+                <span className="font-semibold text-ink">{uploading ? (progress > 0 && progress < 100 ? copy.uploadingVideo(progress) : copy.uploading) : copy.pickImage}</span>
+                {uploading && progress > 0 ? (
+                  <span className="h-1.5 w-48 overflow-hidden rounded-full bg-surface-muted" aria-hidden>
+                    <span className="block h-full bg-ecto transition-[width]" style={{ width: `${progress}%` }} />
+                  </span>
+                ) : null}
                 <span>{copy.imageRules}</span>
               </button>
             )}
@@ -205,12 +261,12 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
                   className="rounded-md border border-line bg-surface px-2 py-2 text-body"
                 />
               </label>
-              <Button variant="secondary" onClick={() => void ai()} disabled={!upload || writing}>
+              <Button variant="secondary" onClick={() => void ai()} disabled={!upload || isVideo || writing}>
                 {writing ? <Loader2 aria-hidden className="animate-spin" /> : <Sparkles aria-hidden strokeWidth={1.75} />}
                 {writing ? copy.writing : copy.writeWithAi}
               </Button>
             </div>
-            {!upload ? <p className="text-meta text-subtle">{copy.aiNeedsImage}</p> : null}
+            {!upload ? <p className="text-meta text-subtle">{copy.aiNeedsImage}</p> : isVideo ? <p className="text-meta text-subtle">{copy.aiNeedsPicture}</p> : null}
             <CaptionStyles textarea={captionInput} value={caption} onChange={setCaption} />
             <Textarea ref={captionInput} aria-label={copy.captionLabel} value={caption} onChange={(e) => setCaption(e.target.value)} placeholder={copy.captionPlaceholder} className="min-h-36" />
             {captionModel && upload ? (
@@ -254,7 +310,9 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
                         {names.names[p]}
                         {c?.connected && (c.username || c.name) ? <span className="ml-1 font-normal text-subtle">{c.username ? `@${c.username}` : c.name}</span> : null}
                       </span>
-                      <span className="text-subtle">{autoFor(p) ? copy.autoTag : p === "tiktok" ? copy.tiktokTag : copy.reminderTag}</span>
+                      <span className="text-subtle">
+                        {autoFor(p) ? copy.autoTag : p === "tiktok" ? copy.tiktokTag : p === "youtube" && c?.needsReconnect ? copy.reconnectTag : copy.reminderTag}
+                      </span>
                     </span>
                   </label>
                 );
@@ -267,6 +325,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
               </Link>
             </p>
           </section>
+
+          {wantsYouTube && isVideo ? <YouTubeFields value={youtube} onChange={setYouTube} /> : null}
 
           {/* 4. When */}
           <section className="flex flex-col gap-2">
@@ -291,6 +351,9 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
           </section>
 
           {needImage.length ? <Notice>{copy.needsImage(needImage.map((p) => names.names[p]).join(", "))}</Notice> : null}
+          {needVideo ? <Notice>{copy.needsVideo}</Notice> : null}
+          {videoElsewhere.length ? <Notice>{copy.videoOnlyYouTube(videoElsewhere.map((p) => names.names[p]).join(", "))}</Notice> : null}
+          {youtubeError ? <Notice>{youtube.title.trim() ? youtubeError : copy.needsTitle}</Notice> : null}
           {tooLong.length ? <Notice tone="error">{copy.tooLong(tooLong.map((p) => names.names[p]).join(", "))}</Notice> : null}
           {error ? <Notice tone="error">{error}</Notice> : null}
 

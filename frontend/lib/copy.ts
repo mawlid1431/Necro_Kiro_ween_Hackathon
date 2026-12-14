@@ -510,6 +510,33 @@ export const witching = {
   confirmCancelBody: "It will not be posted or reminded. You can schedule it again from Resurrect.",
 } as const;
 
+export const youtubeFields = {
+  heading: "YouTube details",
+  title: "Video title",
+  titlePlaceholder: "What is the video about?",
+  privacy: "Who can watch",
+  privacyOptions: { public: "Public", unlisted: "Unlisted (only people with the link)", private: "Private (only you)" },
+  madeForKids: "Made for kids",
+  madeForKidsHint: "YouTube requires this answer. Choose yes only if the video is made for children.",
+  short: "Post as a YouTube Short",
+  shortHint: "For vertical or square videos up to 3 minutes. Necro adds #Shorts to the description.",
+  descriptionNote: "The caption becomes the video description.",
+  auditNote: "Until Necro passes YouTube's app review, YouTube keeps uploads private. You can make them public in YouTube Studio.",
+} as const;
+
+export const editPost = {
+  edit: "Edit",
+  title: "Edit scheduled post",
+  body: "Change the caption, the YouTube details or the time. Every account this post goes to is updated.",
+  caption: "Caption",
+  when: "When",
+  save: "Save changes",
+  saving: "Saving…",
+  saved: "Saved. The post goes out with your changes.",
+  close: "Close",
+  tooLong: (p: string) => `The caption is too long for ${p}.`,
+} as const;
+
 export const captionStyles = {
   toolbar: "Text styles",
   applyLabel: (name: string) => `Make it ${name.toLowerCase()}`,
@@ -525,13 +552,15 @@ export const captionStyles = {
 export const composer = {
   open: "New post",
   title: "Conjure a post",
-  body: "Your own image and caption, to the accounts you choose: now, or at the hour you pick.",
-  step1: "1. Image",
-  pickImage: "Upload an image",
-  imageRules: "JPG or PNG, up to 8 MB. Click or drop it here.",
+  body: "Your own image or video and caption, to the accounts you choose: now, or at the hour you pick.",
+  step1: "1. Image or video",
+  pickImage: "Upload an image or a video",
+  imageRules: "JPG or PNG up to 8 MB, or a video for YouTube (MP4, MOV or WebM, up to 200 MB). Click or drop it here.",
   uploading: "Uploading…",
   removeImage: "Remove",
-  badFile: "Use a JPG or PNG image up to 8 MB.",
+  badFile: "Use a JPG or PNG image up to 8 MB, or an MP4, MOV or WebM video up to 200 MB.",
+  uploadingVideo: (pct: number) => `Uploading video… ${pct}%`,
+  aiNeedsPicture: "The AI writes from a picture. For a video, write the caption yourself: it becomes the YouTube description.",
   uploadFailed: "The upload did not work. Try again.",
   step2: "2. Caption",
   noteLabel: "Note for the AI (optional)",
@@ -554,6 +583,10 @@ export const composer = {
   postNowBtn: "Post now",
   scheduleBtn: "Schedule",
   needsImage: (p: string) => `${p} needs an image.`,
+  needsVideo: "YouTube needs a video. Upload an MP4, MOV or WebM file.",
+  videoOnlyYouTube: (p: string) => `Videos post to YouTube only for now. Untick ${p}, or post an image to it separately.`,
+  needsTitle: "Give the YouTube video a title.",
+  reconnectTag: "Reconnect YouTube in Settings to post automatically",
   tooLong: (p: string) => `The caption is too long for ${p}.`,
   doneNow: "Sent. Connected accounts are posting now; reminders are waiting in Up next.",
   doneScheduled: (d: Date) => `Scheduled for ${d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`,

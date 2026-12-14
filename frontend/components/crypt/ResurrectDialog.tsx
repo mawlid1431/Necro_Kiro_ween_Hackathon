@@ -10,21 +10,21 @@ import { api } from "@backend/convex/_generated/api";
 import type { Id } from "@backend/convex/_generated/dataModel";
 import type { ConnectionView } from "@backend/convex/social";
 import type { TikTokCreator } from "@backend/lib/social/providers";
-import { PlatformIcon, type Platform, type SocialPlatform } from "@/components/brand/PlatformIcon";
+import { PlatformIcon, type Platform, type SocialPlatform as AnyPlatform } from "@/components/brand/PlatformIcon";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Notice, Textarea } from "@/components/ui/field";
 import { connectors as names, resurrect as copy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { draftFor, finalPost, POST_LIMITS, postLength } from "@/lib/post";
+import { draftFor, finalPost, POST_LIMITS, postLength, type ArticlePlatform as SocialPlatform } from "@/lib/post";
 import { copyText, shareByHand, shareSheet } from "@/lib/share";
 import { PostPreview, type Article } from "./PostPreview";
 import { ScheduleControl } from "./ScheduleControl";
 import { ModelBadge } from "@/components/ui/model-badge";
 
 type Draft = { _id: Id<"drafts">; platform: Platform; text: string; hashtags: string[]; status: string; ghost: boolean; model?: string };
-type PublishRow = { platform: SocialPlatform; status: "posting" | "posted" | "failed"; url?: string; note?: string; error?: string };
+type PublishRow = { platform: AnyPlatform; status: "posting" | "posted" | "failed"; url?: string; note?: string; error?: string };
 
 const LIMITS: Record<SocialPlatform, number> = { linkedin: 1300, x: 280, instagram: 2200, tiktok: POST_LIMITS.tiktok };
 const ORDER: SocialPlatform[] = ["linkedin", "x", "instagram", "tiktok"];

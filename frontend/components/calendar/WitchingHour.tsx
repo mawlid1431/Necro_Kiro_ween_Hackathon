@@ -3,16 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
-import { ChevronLeft, ChevronRight, ExternalLink, Plus, Share2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, Share2 } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
 import type { TimelineEntry } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { toLocalInput } from "@/components/crypt/ScheduleControl";
 import { Composer } from "./Composer";
+import { EditPost } from "./EditPost";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { Notice } from "@/components/ui/field";
-import { composer, connectors as names, witching as copy } from "@/lib/copy";
+import { composer, connectors as names, editPost, witching as copy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 import { shareByHand, shareSheet, type ShareImage } from "@/lib/share";
 import { cn } from "@/lib/utils";
@@ -70,7 +71,9 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
   const [when, setWhen] = useState(() => toLocalInput(Math.max(e.at, now + 10 * 60_000)));
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const pending = e.status === "scheduled" || e.status === "due";
+  const editable = e.kind === "manual" && e.status === "scheduled";
   const minutes = Math.round((e.at - now) / 60_000);
 
   const run = async (f: () => Promise<unknown>) => {
@@ -99,7 +102,9 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
     <li className={cn("rounded-lg border bg-surface p-3", e.status === "due" ? "border-amber-400" : "border-line")}>
       <div className="flex items-start gap-3">
         <PlatformIcon platform={e.platform} brand className="mt-0.5 size-6 shrink-0" />
-        {e.imageUrl ? (
+        {e.imageUrl && e.mediaType === "video" ? (
+          <video src={e.imageUrl} muted preload="metadata" className="size-14 shrink-0 rounded-md border border-line bg-black object-cover" aria-hidden />
+        ) : e.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- the user's own uploaded image
           <img src={e.imageUrl} alt="" className="size-14 shrink-0 rounded-md border border-line object-cover" />
         ) : null}
@@ -130,6 +135,11 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
                   {copy.markDone}
                 </Button>
               </>
+            ) : null}
+            {editable ? (
+              <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
+                <Pencil aria-hidden strokeWidth={1.75} /> {editPost.edit}
+              </Button>
             ) : null}
             {pending ? (
               <>
@@ -177,6 +187,7 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
               </Button>
             </div>
           ) : null}
+          {editing ? <EditPost entry={e} open={editing} onOpenChange={setEditing} /> : null}
           {msg ? (
             <div className="mt-2">
               <Notice tone={msg.ok ? "ok" : "error"}>{msg.text}</Notice>

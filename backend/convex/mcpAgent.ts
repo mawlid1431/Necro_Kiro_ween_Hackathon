@@ -822,11 +822,12 @@ export const previewForPage = query({
     if (!user) return null;
     const draftId = draftIdOf(ctx, postId);
     let text: string, platforms: SocialPlatform[], imageId: Id<"_storage"> | undefined, itemId: Id<"items"> | undefined, status: string;
+    let youtube: YouTubeOptions | undefined;
     const d = draftId ? await ctx.db.get(draftId) : null;
     const queued = draftId && !d ? await ctx.db.query("publishes").withIndex("by_user_idem", (q) => q.eq("userId", user._id).eq("idemKey", `draft:${draftId}`)).first() : null;
     if (d) {
       if (d.userId !== user._id) return null;
-      ({ text, platforms, imageId, itemId } = d);
+      ({ text, platforms, imageId, itemId, youtube } = d);
       status = "draft";
     } else {
       const groupId = queued ? (queued.groupId ?? queued._id) : postId;
@@ -839,6 +840,7 @@ export const previewForPage = query({
       platforms = all.map((r) => r.platform);
       imageId = all[0].imageId;
       itemId = all[0].itemId;
+      youtube = all.find((r) => r.youtube)?.youtube;
       status = all[0].status;
     }
     const item = itemId ? await ctx.db.get(itemId) : null;
@@ -850,6 +852,8 @@ export const previewForPage = query({
       text,
       platforms,
       imageUrl: imageId ? await ctx.storage.getUrl(imageId) : null,
+      mediaType: imageId ? await mediaKind(ctx, imageId) : null,
+      youtube: youtube ?? null,
       article: item ? { title: item.title, link: item.link, source: grave ? (grave.customTitle ?? grave.title) : "" } : null,
       author: { name: user.displayName ?? user.name ?? "You" },
       delivery,

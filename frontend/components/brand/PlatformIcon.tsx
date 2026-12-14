@@ -2,8 +2,8 @@
 import type { SVGProps } from "react";
 
 export type Platform = "linkedin" | "x" | "instagram";
-export type SocialPlatform = Platform | "tiktok";
-export type IconPlatform = SocialPlatform | "youtube";
+export type SocialPlatform = Platform | "tiktok" | "youtube";
+export type IconPlatform = SocialPlatform;
 
 export function PlatformIcon({ platform, brand = false, ...props }: { platform: IconPlatform; brand?: boolean } & SVGProps<SVGSVGElement>) {
   if (platform === "youtube") {
