@@ -27,6 +27,50 @@ export const isVideoType = (t?: string | null) => !!t && (VIDEO_TYPES as readonl
 export type YouTubePrivacy = "public" | "unlisted" | "private";
 export type YouTubeOptions = { title: string; privacy: YouTubePrivacy; madeForKids: boolean; short?: boolean };
 
+// ---------- TikTok video details (TikTok's Content Sharing Guidelines) ----------
+
+export const TIKTOK_PRIVACY = ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"] as const;
+export type TikTokPrivacy = (typeof TIKTOK_PRIVACY)[number];
+/**
+ * What TikTok makes the creator choose for every post, saved with the post (so a scheduled post goes out exactly as
+ * chosen): who can see it (no default), comments/duet/stitch (off unless turned on), the commercial disclosure,
+ * whether the video is AI-generated, and the moment they agreed to TikTok's Music Usage Confirmation.
+ */
+export type TikTokVideoOptions = {
+  privacyLevel: TikTokPrivacy;
+  allowComments: boolean;
+  allowDuet: boolean;
+  allowStitch: boolean;
+  yourBrand: boolean;
+  brandedContent: boolean;
+  aiGenerated: boolean;
+  consentAt: number;
+};
+
+/** Why these TikTok choices cannot be used, or null. */
+export function tiktokOptionsError(o: TikTokVideoOptions | undefined): string | null {
+  if (!o || !(TIKTOK_PRIVACY as readonly string[]).includes(o.privacyLevel)) return "Choose who can see the TikTok post.";
+  if (o.brandedContent && o.privacyLevel === "SELF_ONLY") return "Branded content cannot be private on TikTok: choose another audience.";
+  if (!o.consentAt) return "Agree to TikTok's Music Usage Confirmation to post.";
+  return null;
+}
+
+/** The consent line TikTok requires above the post button. */
+export const tiktokConsentText = (brandedContent: boolean) =>
+  brandedContent
+    ? "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation."
+    : "By posting, you agree to TikTok's Music Usage Confirmation.";
+
+/** Platforms a video can be posted to (LinkedIn: MP4 only). */
+export const VIDEO_PLATFORMS: SocialPlatform[] = ["youtube", "tiktok", "linkedin"];
+
+/** Why this video cannot go to this platform, or null. */
+export function videoPlatformError(platform: SocialPlatform, contentType: string | undefined, name: string): string | null {
+  if (!VIDEO_PLATFORMS.includes(platform)) return `Videos post to YouTube, TikTok and LinkedIn only. Remove ${name}, or post an image to it separately.`;
+  if (platform === "linkedin" && contentType !== "video/mp4") return "LinkedIn takes MP4 videos only. Upload an MP4, or remove LinkedIn.";
+  return null;
+}
+
 /** A Short: YouTube makes any vertical or square video up to 3 minutes a Short; #Shorts in the description helps it. */
 export function withShortsTag(description: string, short?: boolean): string {
   if (!short || /(^|\s)#shorts\b/i.test(description)) return description;
@@ -48,7 +92,7 @@ export function youtubeOptionsError(o: YouTubeOptions | undefined): string | nul
 export const draftFor = (p: ArticlePlatform): DraftPlatform => (p === "tiktok" ? "instagram" : p);
 
 /** Characters each platform accepts in the post body. */
-export const POST_LIMITS: Record<SocialPlatform, number> = { linkedin: 3000, x: 280, instagram: 2200, tiktok: 4000, youtube: 5000 }; // YouTube: the description
+export const POST_LIMITS: Record<SocialPlatform, number> = { linkedin: 3000, x: 280, instagram: 2200, tiktok: 2200, youtube: 5000 }; // YouTube: the description; TikTok: the video caption
 
 export const URL_RE = /https?:\/\/[^\s]+/g;
 

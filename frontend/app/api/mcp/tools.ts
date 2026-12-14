@@ -115,6 +115,49 @@ const youtubeOf = (a: YouTubeArgs) =>
   a.youtubeTitle === undefined
     ? undefined
     : { title: a.youtubeTitle, privacy: a.youtubePrivacy ?? "public", madeForKids: a.madeForKids ?? false, ...(a.youtubeShort ? { short: true } : {}) };
+// TikTok video details (TikTok's Content Sharing Guidelines): the user chooses each one for every post. Never guess them.
+const tiktokFields = {
+  tiktokPrivacy: z
+    .enum(["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"])
+    .optional()
+    .describe("TikTok video only, required for it: who can see it. ASK the user (there is no default); offer only the options get_tiktok_creator_info returns"),
+  tiktokAllowComments: z.boolean().optional().describe("TikTok only: allow comments. Off unless the user turns it on"),
+  tiktokAllowDuet: z.boolean().optional().describe("TikTok only: allow Duet. Off unless the user turns it on"),
+  tiktokAllowStitch: z.boolean().optional().describe("TikTok only: allow Stitch. Off unless the user turns it on"),
+  tiktokYourBrand: z.boolean().optional().describe("TikTok only: the video promotes the user's own business ('Promotional content' label)"),
+  tiktokBrandedContent: z.boolean().optional().describe("TikTok only: paid partnership for a third party ('Paid partnership' label; cannot be private)"),
+  tiktokAiGenerated: z.boolean().optional().describe("TikTok only: label the video as AI-generated. Set true when you (or another AI) made the video"),
+  tiktokConsent: z
+    .boolean()
+    .optional()
+    .describe("TikTok only: true ONLY after showing the user TikTok's line 'By posting, you agree to TikTok's Music Usage Confirmation' (with Branded content: 'By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation') and they agreed"),
+};
+type TikTokArgs = {
+  tiktokPrivacy?: "PUBLIC_TO_EVERYONE" | "MUTUAL_FOLLOW_FRIENDS" | "FOLLOWER_OF_CREATOR" | "SELF_ONLY";
+  tiktokAllowComments?: boolean;
+  tiktokAllowDuet?: boolean;
+  tiktokAllowStitch?: boolean;
+  tiktokYourBrand?: boolean;
+  tiktokBrandedContent?: boolean;
+  tiktokAiGenerated?: boolean;
+  tiktokConsent?: boolean;
+};
+/** The TikTok choices for the backend, or undefined when the user has not chosen an audience. No consent, no consentAt. */
+const tiktokOf = (a: TikTokArgs) =>
+  a.tiktokPrivacy === undefined
+    ? undefined
+    : {
+        privacyLevel: a.tiktokPrivacy,
+        allowComments: a.tiktokAllowComments ?? false,
+        allowDuet: a.tiktokAllowDuet ?? false,
+        allowStitch: a.tiktokAllowStitch ?? false,
+        yourBrand: a.tiktokYourBrand ?? false,
+        brandedContent: a.tiktokBrandedContent ?? false,
+        aiGenerated: a.tiktokAiGenerated ?? false,
+        consentAt: a.tiktokConsent ? Date.now() : 0,
+      };
+/** Splits a tool's arguments into the YouTube and TikTok details. */
+const mediaOptions = (a: YouTubeArgs & TikTokArgs) => ({ youtube: youtubeOf(a), tiktok: tiktokOf(a) });
 const confirm = z.boolean().optional().describe("Must be true, and only after the user said yes to this exact action");
 
 // MCP tool annotations: clients use them to decide when to ask the user first.
@@ -551,6 +594,22 @@ export function buildServer(ctx: ToolContext): McpServer {
     },
   );
 
+  server.registerTool(
+    "get_tiktok_creator_info",
+    {
+      title: "TikTok account rules before a video post",
+      description:
+        "What TikTok requires the user to see before posting a video: their TikTok name, the audiences their account allows " +
+        "(privacyOptions), which interactions are switched off, and the longest video it accepts (seconds). Call it before " +
+        "draft_post / update_post with TikTok, then ASK the user: who can see it (no default, only these options), whether to allow " +
+        "comments / Duet / Stitch (all off unless they turn them on, and never one their account disabled), and whether the video " +
+        "promotes their own brand or is a paid partnership. Then show TikTok's consent line and pass tiktokConsent: true after their yes.",
+      inputSchema: {},
+      annotations: READ,
+    },
+    () => run("get_tiktok_creator_info", ctx, () => c.action(api.socialNode.tiktokCreatorForKey, k)),
+  );
+
   if (!canWrite) return server;
 
   // ================================================================ WRITE tools ("read and write" keys only)
@@ -760,13 +819,13 @@ export function buildServer(ctx: ToolContext): McpServer {
   server.registerTool(
     "upload_post_video",
     {
-      title: "Add a video for a YouTube post",
+      title: "Add a video for a YouTube, TikTok or LinkedIn post",
       description:
-        "Gets a video into Necro for a YouTube post and returns its videoId (pass it as imageId to draft_post / update_post). " +
+        "Gets a video into Necro for a YouTube, TikTok or LinkedIn post and returns its videoId (pass it as imageId to draft_post / update_post). " +
         "MP4, MOV or WebM, up to 200 MB. Nothing is posted. 1. Call with no arguments for a one-time uploadUrl. 2. POST the raw file " +
         "with its type: curl -s -X POST -H 'Content-Type: video/mp4' --data-binary @video.mp4 '<uploadUrl>'. 3. Call again with the " +
         "storageId it answers. For a YouTube Short, the video must be vertical (9:16) or square and up to 3 minutes. Videos post to " +
-        "YouTube only.",
+        "YouTube, TikTok and LinkedIn only (LinkedIn: MP4 only; TikTok: 23-60 fps, at least 360 px, usually up to 3 minutes; check get_tiktok_creator_info).",
       inputSchema: { storageId: z.string().min(1).max(64).optional().describe("The storageId the upload answered") },
       annotations: { ...WRITE, openWorldHint: true },
     },
@@ -777,9 +836,10 @@ export function buildServer(ctx: ToolContext): McpServer {
           return { uploadUrl, next: "POST the raw video bytes (with -H 'Content-Type: video/mp4') to uploadUrl, then call upload_post_video with the storageId it answers." };
         }
         const r = await c.mutation(api.mcpWrite.registerVideo, { ...k, storageId });
-        return { videoId: r.videoId, imageId: r.videoId, previewUrl: r.previewUrl, contentType: r.contentType, bytes: r.bytes, next: "Pass videoId as imageId to draft_post with platforms ['youtube'] and youtubeTitle." };
+        return { videoId: r.videoId, imageId: r.videoId, previewUrl: r.previewUrl, contentType: r.contentType, bytes: r.bytes, next: "Pass videoId as imageId to draft_post: for YouTube add youtubeTitle; for TikTok call get_tiktok_creator_info and ask the user for the TikTok choices; LinkedIn needs nothing extra (MP4 only)." };
       }),
   );
+
 
   server.registerTool(
     "draft_post",
@@ -789,9 +849,11 @@ export function buildServer(ctx: ToolContext): McpServer {
         "Makes a DRAFT: returns a postId with status 'draft', each platform's character count and delivery ('auto' or 'reminder', said " +
         "plainly), and nothing is sent. Then show the user the final text and image (get_page_image page 'post-preview' + postId), and " +
         "after their yes call schedule_post or publish_post. Platforms: only the ones the user named; for 'my accounts' use " +
-        "list_connections. Limits: LinkedIn 3,000, X 280, Instagram 2,200, TikTok 4,000, YouTube 5,000 (description) characters; " +
-        "Instagram and TikTok need an image. YouTube needs a video (upload_post_video, its videoId as imageId) and youtubeTitle; " +
-        "set youtubeShort for a Short. A video goes to YouTube only, so post it to LinkedIn etc. in a separate post with an image. " +
+        "list_connections. Limits: LinkedIn 3,000, X 280, Instagram 2,200, TikTok 2,200, YouTube 5,000 (description) characters; " +
+        "Instagram needs an image. YouTube needs a video (upload_post_video, its videoId as imageId) and youtubeTitle; set " +
+        "youtubeShort for a Short. TikTok: a VIDEO posts on its own once the user chose tiktokPrivacy and the other TikTok choices " +
+        "and agreed to TikTok's consent line (tiktokConsent: true); call get_tiktok_creator_info first. A TikTok image is a reminder. " +
+        "One video can go to YouTube, TikTok and LinkedIn (MP4) together; for X or Instagram make a separate post with an image. " +
         "The same post (same media and text) cannot go to the same account twice: Necro refuses duplicates.",
       inputSchema: {
         text: z.string().min(1).max(5000).describe("The post text exactly as it should appear, with hashtags and links (for YouTube: the description)"),
@@ -800,14 +862,15 @@ export function buildServer(ctx: ToolContext): McpServer {
         imageUrl: z.string().url().max(2000).optional().describe("Or a public image URL: it is uploaded for you"),
         sourceItemId: id("item").optional().describe("The Necro article this post is about"),
         ...youtubeFields,
+        ...tiktokFields,
       },
       annotations: WRITE_ONCE,
     },
-    ({ text, platforms: chosen, imageId, imageUrl, sourceItemId, ...yt }) =>
+    ({ text, platforms: chosen, imageId, imageUrl, sourceItemId, ...media }) =>
       wr("draft_post", async () => {
         let image = imageId;
         if (!image && imageUrl) image = (await c.action(api.mcpWriteNode.storeImage, { ...k, imageUrl })).imageId;
-        return await c.mutation(api.mcpAgent.draftPost, { ...k, text, platforms: chosen, imageId: image, sourceItemId, youtube: youtubeOf(yt) });
+        return await c.mutation(api.mcpAgent.draftPost, { ...k, text, platforms: chosen, imageId: image, sourceItemId, ...mediaOptions(media) });
       }),
   );
 
@@ -829,7 +892,7 @@ export function buildServer(ctx: ToolContext): McpServer {
         title: name === "schedule_post" ? "Schedule a post" : "Move a scheduled post",
         description:
           `${REAL} ${name === "schedule_post" ? "Schedules a draft (or moves an already scheduled post)" : "Moves a scheduled post"} to an exact minute. ` +
-          "Necro's scheduler publishes it then (LinkedIn, YouTube) or reminds the user (reminder platforms). Returns status 'scheduled'. " +
+          "Necro's scheduler publishes it then (LinkedIn posts, images and MP4 videos, YouTube, TikTok videos) or reminds the user (reminder platforms). Returns status 'scheduled'. " +
           "First ASK the user, e.g. \"Schedule this to LinkedIn for Thu 27 Nov, 9:00 AM?\", showing the final text, image and time; " +
           "only after their yes call it with confirm: true.",
         inputSchema: { postId: id("post"), scheduleAt, confirm },
@@ -868,21 +931,23 @@ export function buildServer(ctx: ToolContext): McpServer {
     {
       title: "Edit a draft or a scheduled post",
       description:
-        `${REAL} Changes a draft, or a post that is still scheduled: text, image or video, platforms, YouTube details and/or time. Same rules as draft_post. ` +
+        `${REAL} Changes a draft, or a post that is still scheduled: text, image or video, platforms, YouTube or TikTok details and/or time. Same rules as draft_post. ` +
+        "Changing a TikTok post's text or video needs the TikTok choices and the user's consent again. " +
         "A draft needs no confirm. A SCHEDULED post does: show the user the new version first and send confirm: true only after their yes.",
       inputSchema: {
         postId: id("post"),
         text: z.string().min(1).max(5000).optional(),
-        imageId: z.string().min(1).max(64).optional().describe("An imageId, or a videoId for YouTube"),
+        imageId: z.string().min(1).max(64).optional().describe("An imageId, or a videoId for YouTube or TikTok"),
         platforms: z.array(platforms).min(1).max(5).optional(),
         scheduleAt: scheduleAt.optional(),
         ...youtubeFields,
+        ...tiktokFields,
         confirm,
       },
       annotations: PUBLISHING,
     },
-    ({ postId, text, imageId, platforms: chosen, scheduleAt: at, confirm: ok, ...yt }) =>
-      wr("update_post", () => c.mutation(api.mcpAgent.updatePost, { ...k, postId, text, imageId, platforms: chosen, atIso: at ? withZone(at).iso : undefined, confirm: ok, youtube: youtubeOf(yt) }), postId),
+    ({ postId, text, imageId, platforms: chosen, scheduleAt: at, confirm: ok, ...media }) =>
+      wr("update_post", () => c.mutation(api.mcpAgent.updatePost, { ...k, postId, text, imageId, platforms: chosen, atIso: at ? withZone(at).iso : undefined, confirm: ok, ...mediaOptions(media) }), postId),
   );
 
   server.registerTool(

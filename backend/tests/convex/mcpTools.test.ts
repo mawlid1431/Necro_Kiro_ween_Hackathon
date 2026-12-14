@@ -18,7 +18,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwA
 
 const READ_TOOLS = [
   "list_graves", "get_grave", "list_folders", "list_items", "get_item", "search_items", "get_seance", "hold_seance", "get_stats",
-  "get_briefing", "ask_crypt", "list_kindred", "get_omens", "get_dashboard", "get_analytics", "get_profile", "get_settings",
+  "get_briefing", "ask_crypt", "list_kindred", "get_omens", "get_dashboard", "get_analytics", "get_profile", "get_tiktok_creator_info", "get_settings",
   "get_voice", "get_interests", "list_mcp_access", "list_connections", "list_posts", "get_post", "list_pages", "get_page_image",
   "screenshot_page", "get_all_page_images",
 ];

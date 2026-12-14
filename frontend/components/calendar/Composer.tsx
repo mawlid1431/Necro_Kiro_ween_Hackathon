@@ -9,6 +9,7 @@ import type { Id } from "@backend/convex/_generated/dataModel";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { CaptionStyles } from "@/components/calendar/CaptionStyles";
 import { emptyYouTube, YouTubeFields } from "@/components/calendar/YouTubeFields";
+import { emptyTikTok, TikTokFields, tiktokChoiceError, toTikTok, type TikTokChoice } from "@/components/calendar/TikTokFields";
 import { suggestedTime, toLocalInput } from "@/components/crypt/ScheduleControl";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -64,6 +65,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [youtube, setYouTube] = useState<YouTubeOptions>(emptyYouTube);
+  const [tiktok, setTikTok] = useState<TikTokChoice>(emptyTikTok);
+  const [videoSeconds, setVideoSeconds] = useState<number | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState("");
   const [caption, setCaption] = useState("");
@@ -80,6 +83,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   function reset() {
     setUpload(null);
     setYouTube(emptyYouTube());
+    setTikTok(emptyTikTok());
+    setVideoSeconds(undefined);
     setNote("");
     setCaption("");
     setChosen([]);
@@ -134,15 +139,18 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const conn = (p: SocialPlatform) => connections?.find((c) => c.platform === p);
   const autoFor = (p: SocialPlatform) => {
     const c = conn(p);
-    if (p === "tiktok" || !c?.connected || c.status === "expired" || !c.configured || c.needsReconnect) return false;
+    if (!c?.connected || c.status === "expired" || !c.configured || c.needsReconnect) return false;
+    if (p === "tiktok") return isVideo; // TikTok videos post on their own; TikTok images are reminders
     return !(p === "instagram" && upload && upload.contentType !== "image/jpeg");
   };
   const tooLong = chosen.filter((p) => postLength(p, caption.trim()) > POST_LIMITS[p]);
   const needImage = chosen.filter((p) => (p === "instagram" || p === "tiktok") && !upload);
   const wantsYouTube = chosen.includes("youtube");
   const needVideo = wantsYouTube && !isVideo;
-  const videoElsewhere = isVideo ? chosen.filter((p) => p !== "youtube") : [];
+  const videoElsewhere = isVideo ? chosen.filter((p) => !(p === "youtube" || p === "tiktok" || (p === "linkedin" && upload?.contentType === "video/mp4"))) : [];
   const youtubeError = wantsYouTube && isVideo ? youtubeOptionsError(youtube) : null;
+  const tiktokVideo = chosen.includes("tiktok") && isVideo && autoFor("tiktok");
+  const tiktokError = tiktokVideo ? tiktokChoiceError(tiktok) : null;
   const canSend =
     chosen.length > 0 &&
     (caption.trim() || upload) &&
@@ -151,6 +159,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     !needVideo &&
     !videoElsewhere.length &&
     !youtubeError &&
+    !tiktokError &&
     !uploading &&
     !writing;
 
@@ -159,7 +168,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setError(null);
     try {
       const at = later ? new Date(when).getTime() : undefined;
-      const r = await composePost({ caption, platforms: chosen, storageId: upload?.storageId, at, youtube: wantsYouTube ? youtube : undefined });
+      const r = await composePost({ caption, platforms: chosen, storageId: upload?.storageId, at, youtube: wantsYouTube ? youtube : undefined, tiktok: tiktokVideo ? toTikTok(tiktok) : undefined });
       setDone(r.map(({ platform, mode }) => ({ platform, mode })));
     } catch (e) {
       setError(errorMessage(e));
@@ -206,7 +215,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
             {upload ? (
               <div className="flex items-start gap-3">
                 {isVideo ? (
-                  <video src={upload.url} controls preload="metadata" className="max-h-56 w-auto max-w-[60%] rounded-md border border-line bg-black" />
+                  <video src={upload.url} controls preload="metadata" onLoadedMetadata={(e) => setVideoSeconds(e.currentTarget.duration || undefined)} className="max-h-56 w-auto max-w-[60%] rounded-md border border-line bg-black" />
                 ) : (
                   // eslint-disable-next-line @next/next/no-img-element -- your own uploaded image
                   <img src={upload.url} alt={upload.name} className="max-h-48 w-auto max-w-[60%] rounded-md border border-line object-contain" />
@@ -311,7 +320,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
                         {c?.connected && (c.username || c.name) ? <span className="ml-1 font-normal text-subtle">{c.username ? `@${c.username}` : c.name}</span> : null}
                       </span>
                       <span className="text-subtle">
-                        {autoFor(p) ? copy.autoTag : p === "tiktok" ? copy.tiktokTag : p === "youtube" && c?.needsReconnect ? copy.reconnectTag : copy.reminderTag}
+                        {p === "tiktok" && autoFor(p) ? copy.tiktokVideoTag : autoFor(p) ? copy.autoTag : p === "tiktok" ? copy.tiktokTag : p === "youtube" && c?.needsReconnect ? copy.reconnectTag : copy.reminderTag}
                       </span>
                     </span>
                   </label>
@@ -327,6 +336,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
           </section>
 
           {wantsYouTube && isVideo ? <YouTubeFields value={youtube} onChange={setYouTube} /> : null}
+          {chosen.includes("tiktok") && isVideo ? <TikTokFields value={tiktok} onChange={setTikTok} videoSeconds={videoSeconds} /> : null}
 
           {/* 4. When */}
           <section className="flex flex-col gap-2">
@@ -354,6 +364,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
           {needVideo ? <Notice>{copy.needsVideo}</Notice> : null}
           {videoElsewhere.length ? <Notice>{copy.videoOnlyYouTube(videoElsewhere.map((p) => names.names[p]).join(", "))}</Notice> : null}
           {youtubeError ? <Notice>{youtube.title.trim() ? youtubeError : copy.needsTitle}</Notice> : null}
+          {tiktokError ? <Notice>{tiktok.privacyLevel ? tiktokError : copy.needsTikTokChoices}</Notice> : null}
           {tooLong.length ? <Notice tone="error">{copy.tooLong(tooLong.map((p) => names.names[p]).join(", "))}</Notice> : null}
           {error ? <Notice tone="error">{error}</Notice> : null}
 

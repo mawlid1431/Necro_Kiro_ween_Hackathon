@@ -1,6 +1,6 @@
 "use node";
 // Seed: 8 feeds covering every format Necro supports (plus a broken one for Feed Doctor), a voice profile, and
-// sample Witching Hour posts (one shared, two scheduled reminders). Idempotent: re-running adds nothing twice.
+// sample Witching Hour posts (one shared, three scheduled reminders, one of them a video to YouTube, TikTok and LinkedIn). Idempotent: re-running adds nothing twice.
 //
 //   bun run seed                                  -> built-in demo user
 //   bun run seed -- '{"email":"you@example.com"}' -> your account (sign in once first)
@@ -8,6 +8,7 @@
 //   bun run seed -- '{"userId":"<id>"}'          -> a signed-in account by id (when the sign-in token carries no email)
 import { createHash, randomInt } from "node:crypto";
 import { ConvexError, v } from "convex/values";
+import { SAMPLE_VIDEO_BASE64, SAMPLE_VIDEO_TYPE } from "../lib/seed/sampleVideo";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -59,7 +60,14 @@ export const run = internalAction({
       }
     }
 
-    const posts = await ctx.runMutation(internal.seed.seedPosts, { userId: who.userId });
+    // The sample video for the video post: stored once per user, then reused.
+    let videoId = await ctx.runQuery(internal.seed.sampleVideoFor, { userId: who.userId });
+    if (!videoId) {
+      const bytes = Buffer.from(SAMPLE_VIDEO_BASE64, "base64");
+      videoId = await ctx.storage.store(new Blob([bytes], { type: SAMPLE_VIDEO_TYPE }));
+      await ctx.runMutation(internal.seed.registerSampleVideo, { userId: who.userId, storageId: videoId, size: bytes.length });
+    }
+    const posts = await ctx.runMutation(internal.seed.seedPosts, { userId: who.userId, videoId });
 
     let key: string | undefined;
     if (apiKey) {

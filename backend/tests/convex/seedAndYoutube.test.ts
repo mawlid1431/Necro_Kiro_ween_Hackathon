@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import schema from "../../convex/schema";
 import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { createHash } from "node:crypto";
+import { SAMPLE_VIDEO_BASE64, SAMPLE_VIDEO_SHA256 } from "../../lib/seed/sampleVideo";
 
 const modules = import.meta.glob("../../convex/**/*.*s");
 const HOUR = 3_600_000;
@@ -30,8 +32,9 @@ const yt = { title: "How I read 100 feeds a day", privacy: "public" as const, ma
 describe("seed: Witching Hour sample posts", () => {
   it("adds one shared post and two scheduled reminders, never auto posts, and a second run adds nothing", async () => {
     const { t, aliceId } = await setup();
-    expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId })).toEqual({ created: 3, total: 3 });
-    expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId })).toEqual({ created: 0, total: 3 });
+    // Without the stored sample video, the video post waits; the other three are made.
+    expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId })).toEqual({ created: 3, total: 4 });
+    expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId })).toEqual({ created: 0, total: 4 });
 
     const rows = await t.run((ctx) => ctx.db.query("publishes").withIndex("by_user_at", (q) => q.eq("userId", aliceId)).collect());
     expect(rows).toHaveLength(4); // the LinkedIn + X post is one group of two rows
@@ -43,6 +46,31 @@ describe("seed: Witching Hour sample posts", () => {
     const pair = scheduled.filter((r) => r.idemKey === "seed:scheduled-linkedin-x");
     expect(pair.map((r) => r.platform).sort()).toEqual(["linkedin", "x"]);
     expect(new Set(pair.map((r) => r.groupId)).size).toBe(1);
+  });
+
+  it("the sample video is a real MP4, and the video post goes to YouTube, TikTok and LinkedIn as reminders", async () => {
+    const { t, alice, aliceId } = await setup();
+    const bytes = Buffer.from(SAMPLE_VIDEO_BASE64, "base64");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(SAMPLE_VIDEO_SHA256);
+    expect(bytes.subarray(4, 8).toString("ascii")).toBe("ftyp"); // MP4 header
+
+    const videoId = await t.run((ctx) => ctx.storage.store(new Blob([bytes], { type: "video/mp4" })));
+    await t.mutation(internal.seed.registerSampleVideo, { userId: aliceId, storageId: videoId, size: bytes.length });
+    expect(await t.query(internal.seed.sampleVideoFor, { userId: aliceId })).toBe(videoId);
+    expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId, videoId })).toEqual({ created: 4, total: 4 });
+    expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId, videoId })).toEqual({ created: 0, total: 4 });
+
+    const rows = await t.run((ctx) => ctx.db.query("publishes").withIndex("by_user_at", (q) => q.eq("userId", aliceId)).collect());
+    const video = rows.filter((r) => r.idemKey === "seed:scheduled-video");
+    expect(video.map((r) => r.platform).sort()).toEqual(["linkedin", "tiktok", "youtube"]);
+    expect(video.every((r) => r.mode === "reminder" && r.imageId === videoId && r.status === "scheduled")).toBe(true);
+    expect(video.find((r) => r.platform === "youtube")?.youtube).toMatchObject({ short: true, privacy: "private" });
+    expect(video.find((r) => r.platform === "tiktok")?.tiktok).toMatchObject({ privacyLevel: "SELF_ONLY", aiGenerated: true });
+
+    // It shows in Witching Hour as a video, ready to edit.
+    const now = Date.now();
+    const entries = await alice.query(api.social.timeline, { from: now, to: now + 4 * 24 * HOUR });
+    expect(entries.filter((e) => e.mediaType === "video").map((e) => e.platform).sort()).toEqual(["linkedin", "tiktok", "youtube"]);
   });
 
   it("seeded posts show in the timeline with their caption, ready to edit", async () => {
@@ -78,7 +106,7 @@ describe("YouTube posting", () => {
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube"], storageId: image, at, youtube: yt })).rejects.toThrow(/needs a video/);
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube"], storageId: video, at })).rejects.toThrow(/title/);
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube"], storageId: video, at, youtube: { ...yt, title: "a".repeat(101) } })).rejects.toThrow(/100 characters/);
-    await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube", "linkedin"], storageId: video, at, youtube: yt })).rejects.toThrow(/YouTube only/);
+    await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube", "x"], storageId: video, at, youtube: yt })).rejects.toThrow(/YouTube, TikTok and LinkedIn only/);
     await expect(alice.mutation(api.social.composePost, { caption: "a <b> tag", platforms: ["youtube"], storageId: video, at, youtube: yt })).rejects.toThrow(/< or >/);
   });
 

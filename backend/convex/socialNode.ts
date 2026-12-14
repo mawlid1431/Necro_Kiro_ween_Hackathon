@@ -6,14 +6,25 @@
 import { createHash } from "node:crypto";
 import { v } from "convex/values";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, socialPlatform } from "./schema";
 import { fail } from "./lib/auth";
 import { randomToken, seal, unseal } from "../lib/social/crypto";
 import { signedImageUrl } from "../lib/social/imageSig";
 import { parseLinkCard } from "../lib/social/og";
-import { draftFor, finalPost, isArticlePlatform, isVideoType, POST_LIMITS, postLength, type ConnectPlatform, type SocialPlatform, type YouTubeOptions } from "../lib/social/post";
+import {
+  draftFor,
+  finalPost,
+  isArticlePlatform,
+  isVideoType,
+  POST_LIMITS,
+  postLength,
+  type ConnectPlatform,
+  type SocialPlatform,
+  type TikTokVideoOptions,
+  type YouTubeOptions,
+} from "../lib/social/post";
 import {
   authorizeUrl,
   credsFor,
@@ -22,7 +33,9 @@ import {
   publishInstagram,
   publishLinkedIn,
   publishLinkedInImagePost,
+  publishLinkedInVideoPost,
   publishTikTok,
+  publishTikTokVideo,
   publishX,
   publishYouTube,
   refreshTokens,
@@ -175,7 +188,7 @@ type PostItem = { title: string; link?: string };
 /** What goes with the text: the article (link card / generated image), or your own uploaded image. */
 type Attachment =
   | { kind: "article"; item: PostItem; source: string }
-  | { kind: "manual"; image?: ImageBytes & { url: string }; video?: VideoFile; youtube?: YouTubeOptions };
+  | { kind: "manual"; image?: ImageBytes & { url: string }; video?: VideoFile; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions };
 
 /** Sends one post through the platform API and records the result on its `publishes` row (Post now and scheduled). */
 async function sendAndRecord(
@@ -188,7 +201,9 @@ async function sendAndRecord(
     let out;
     if (attach.kind === "manual") {
       const img = attach.image;
-      if (platform === "linkedin") {
+      if (platform === "linkedin" && attach.video) {
+        out = await publishLinkedInVideoPost(token, conn.accountId, post, attach.video, post.split("\n")[0] ?? "");
+      } else if (platform === "linkedin") {
         out = img
           ? await publishLinkedInImagePost(token, conn.accountId, post, img, post.split("\n")[0] ?? "")
           : await publishLinkedIn(token, conn.accountId, post);
@@ -202,7 +217,22 @@ async function sendAndRecord(
         if (!attach.youtube?.title.trim()) throw new SocialError("INVALID_INPUT", "YouTube needs a video title.");
         out = await publishYouTube(token, attach.video, { title: attach.youtube.title, description: post, privacy: attach.youtube.privacy, madeForKids: attach.youtube.madeForKids, short: attach.youtube.short });
       } else {
-        throw new SocialError("INVALID_INPUT", "TikTok posts are shared by you, from the reminder.");
+        if (!attach.video || !attach.tiktok) throw new SocialError("INVALID_INPUT", "TikTok images are shared by you, from the reminder.");
+        // TikTok's rules: check the creator's current settings before every post; the saved choice must still be allowed.
+        const creator = await tiktokCreatorInfo(token);
+        if (creator.privacyOptions.length && !creator.privacyOptions.includes(attach.tiktok.privacyLevel)) {
+          throw new SocialError("INVALID_INPUT", "Your TikTok account no longer allows the audience chosen for this post. Edit the post and choose again.");
+        }
+        out = await publishTikTokVideo(token, attach.video, {
+          caption: post,
+          privacyLevel: attach.tiktok.privacyLevel,
+          allowComments: attach.tiktok.allowComments && !creator.commentDisabled,
+          allowDuet: attach.tiktok.allowDuet && !creator.duetDisabled,
+          allowStitch: attach.tiktok.allowStitch && !creator.stitchDisabled,
+          yourBrand: attach.tiktok.yourBrand,
+          brandedContent: attach.tiktok.brandedContent,
+          aiGenerated: attach.tiktok.aiGenerated,
+        });
       }
     } else {
       const { item, source } = attach;
@@ -259,7 +289,7 @@ export const runScheduled = internalAction({
         if (isVideoType(type)) video = { blob, type }; // streamed to YouTube as is, never copied
         else image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: type || "image/jpeg", url };
       }
-      await sendAndRecord(ctx, { publishId, platform: row.platform, post: row.text ?? "", conn, attach: { kind: "manual", image, video, youtube: row.youtube } });
+      await sendAndRecord(ctx, { publishId, platform: row.platform, post: row.text ?? "", conn, attach: { kind: "manual", image, video, youtube: row.youtube, tiktok: row.tiktok } });
       return;
     }
     if (!isArticlePlatform(row.platform)) return void (await failRow("YouTube posts need a video."));
@@ -311,6 +341,28 @@ export const refreshInstagram = internalAction({
       if (!c) continue;
       const next = await refreshTokens("instagram", creds, { accessToken: unseal(c.accessToken) }).catch(() => null);
       if (next) await ctx.runMutation(internal.social.updateTokens, { connectionId, ...sealTokens(next) });
+    }
+  },
+});
+
+/**
+ * get_tiktok_creator_info (MCP): what TikTok requires before a post, for an AI assistant to show the user: the
+ * account's name, the audiences it allows, which interactions are off, and the longest video it accepts.
+ * Checks the key first (read-only keys may look: nothing changes).
+ */
+export const tiktokCreatorForKey = action({
+  args: { secret: v.string(), userId: v.id("users"), keyId: v.union(v.id("apiKeys"), v.id("mcpGrants")) },
+  handler: async (ctx, { secret, userId, keyId }): Promise<TikTokCreator & { connected: boolean }> => {
+    await ctx.runQuery(api.mcpWrite.assertReadKey, { secret, userId, keyId });
+    const conn = await ctx.runQuery(internal.social.getConnection, { userId, platform: "tiktok" });
+    if (!conn || conn.status !== "active") {
+      return { connected: false, privacyOptions: [], commentDisabled: false, duetDisabled: false, stitchDisabled: false };
+    }
+    try {
+      return { connected: true, ...(await tiktokCreatorInfo(await freshToken(ctx, conn))) };
+    } catch (e) {
+      if (e instanceof SocialError) fail("FORBIDDEN", `TikTok said: ${e.message}`);
+      throw e;
     }
   },
 });

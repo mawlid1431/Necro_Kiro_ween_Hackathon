@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="November 25, 2026">
+    <LegalPage title="Privacy Policy" updated="December 15, 2026">
       <p>
         Necro (necro.malitos.tech) is an RSS reader that summarises articles with AI and helps you share them. It is made
         by Mowlid Haibe and Arsikin Samaeng. This page explains
@@ -29,7 +29,9 @@ export default function PrivacyPage() {
         <li>
           <strong>Connected social accounts</strong> (LinkedIn, X, Instagram, TikTok, YouTube), only if you connect them: the account
           id, name and picture, and the access tokens the platform gives us, which are stored encrypted (AES-256-GCM) and
-          never sent to your browser. We keep a record of each post you publish from Necro (status and link).
+          never sent to your browser. We keep a record of each post you publish or schedule from Necro (status, link, and the
+          choices you made for it, such as a video&apos;s title or audience). An image or video you upload for a post is
+          stored until you delete it or your account.
         </li>
       </ul>
 
@@ -37,7 +39,12 @@ export default function PrivacyPage() {
       <ul>
         <li>To run the reader: fetch your feeds, show new articles and keep your read state.</li>
         <li>To create the AI summaries, answers and drafts you ask for.</li>
-        <li>To answer your AI assistant over MCP, only with the access you granted (read only, or read and write) and only while that key or connection is active.</li>
+        <li>
+          To answer your AI assistant over MCP, only with the access you granted and only while that key or connection is
+          active. With <strong>read only</strong> it can see your feeds, articles, drafts and scheduled posts (your
+          Witching Hour calendar) but change nothing. With <strong>read and write</strong> it can also upload images and
+          videos you give it, and draft, schedule, edit or delete posts, after you approve each one in the chat.
+        </li>
         <li>
           To post to a connected social account <strong>only when you ask</strong>: when you press Post now, when a post
           you scheduled is due, or when you approve a post your AI assistant prepared. Necro never reads your social feed,
@@ -54,8 +61,25 @@ export default function PrivacyPage() {
           in Settings keeps every AI task away from them.
         </li>
         <li>
-          <strong>LinkedIn, X, Instagram and TikTok</strong> receive the post you publish, through their official APIs,
-          under their own privacy policies.
+          <strong>LinkedIn, X and Instagram</strong> receive the post you publish (its text and any image, or for LinkedIn
+          an MP4 video), through their official APIs, under their own privacy policies.
+        </li>
+        <li>
+          <strong>TikTok</strong>: if you connect an account, Necro reads its open id, display name and picture, and, each
+          time you post, the settings TikTok shows on the post screen (which audiences your account allows, whether comments,
+          Duet and Stitch are turned off, and the longest video it accepts). Necro uploads to it only the videos you post or
+          schedule yourself (or approve in your AI assistant), with the caption, audience, interaction settings, commercial
+          disclosure and AI-generated label you chose. Necro never reads your TikTok videos, followers or messages, and never
+          edits or deletes your posts. You can disconnect in Settings at any time, which deletes the stored tokens, and you
+          can also remove Necro from your TikTok app&apos;s security settings. TikTok&apos;s own terms apply:{" "}
+          <a href="https://www.tiktok.com/legal/page/global/terms-of-service/en" target="_blank" rel="noopener noreferrer">
+            TikTok Terms of Service
+          </a>{" "}
+          and{" "}
+          <a href="https://www.tiktok.com/legal/page/global/privacy-policy/en" target="_blank" rel="noopener noreferrer">
+            TikTok Privacy Policy
+          </a>
+          .
         </li>
         <li>
           <strong>YouTube (Google)</strong>: if you connect a channel, Necro reads its id, name, handle and picture through

@@ -25,6 +25,17 @@ export const youtubeOptions = v.object({
   madeForKids: v.boolean(),
   short: v.optional(v.boolean()), // post as a YouTube Short (vertical or square video, up to 3 minutes)
 });
+// TikTok video choices, made by the creator for each post (TikTok's Content Sharing Guidelines). Saved with the post.
+export const tiktokVideoOptions = v.object({
+  privacyLevel: v.union(v.literal("PUBLIC_TO_EVERYONE"), v.literal("MUTUAL_FOLLOW_FRIENDS"), v.literal("FOLLOWER_OF_CREATOR"), v.literal("SELF_ONLY")),
+  allowComments: v.boolean(),
+  allowDuet: v.boolean(),
+  allowStitch: v.boolean(),
+  yourBrand: v.boolean(),
+  brandedContent: v.boolean(),
+  aiGenerated: v.boolean(),
+  consentAt: v.number(), // when the creator agreed to TikTok's Music Usage Confirmation (and Branded Content Policy)
+});
 export const draftStatus =v.union(v.literal("draft"), v.literal("copied"), v.literal("shared"));
 
 export default defineSchema({
@@ -386,6 +397,7 @@ export default defineSchema({
     platforms: v.array(socialPlatform),
     imageId: v.optional(v.id("_storage")), // an image, or a video for YouTube
     youtube: v.optional(youtubeOptions),
+    tiktok: v.optional(tiktokVideoOptions),
     itemId: v.optional(v.id("items")),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -516,6 +528,7 @@ export default defineSchema({
     kind: v.optional(v.union(v.literal("article"), v.literal("manual"))),
     imageId: v.optional(v.id("_storage")), // manual post media: an image, or a video for YouTube (see uploads.contentType)
     youtube: v.optional(youtubeOptions), // YouTube rows: title, privacy, made for kids
+    tiktok: v.optional(tiktokVideoOptions), // TikTok video rows: the creator's choices for this post
     platform: socialPlatform,
     // posting/posted/failed: Post now. scheduled -> (auto) posting -> posted/failed, or (reminder) due -> posted.
     status: v.union(

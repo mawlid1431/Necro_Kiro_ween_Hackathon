@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of Service" updated="November 25, 2026">
+    <LegalPage title="Terms of Service" updated="December 15, 2026">
       <p>
         These terms apply to Necro at necro.malitos.tech, made by Mowlid Haibe and Arsikin Samaeng. By using
         Necro you agree to them. Our{" "}
@@ -18,7 +18,7 @@ export default function TermsPage() {
       <h2>The service</h2>
       <p>
         Necro lets you follow RSS and Atom feeds, read articles, get AI summaries, create social-post drafts, connect your
-        own social accounts to post them, and connect AI assistants (such as Kiro, Claude, Cursor or ChatGPT) through its
+        own social accounts to post or schedule posts, images and videos to them, and connect AI assistants (such as Kiro, Claude, Cursor or ChatGPT) through its
         MCP server, with a personal key or by signing in with Necro. It is free and provided as is. We
         may change or stop features, and we apply fair-use limits (for example on AI requests and posts per hour).
       </p>
@@ -41,17 +41,46 @@ export default function TermsPage() {
           what you post.
         </li>
         <li>
-          Posts to LinkedIn, X, Instagram or TikTok are published only when you press Post now, when a post you scheduled
-          is due, or when you approve a post your AI assistant prepared. They go out under your own account and must follow
-          that platform&apos;s terms and community rules.
+          Posts to LinkedIn, X, Instagram, TikTok or YouTube are published only when you press Post now, when a post you
+          scheduled is due, or when you approve a post your AI assistant prepared. They go out under your own account and
+          must follow that platform&apos;s terms and community rules. Necro refuses to send the same post to the same
+          account twice.
+        </li>
+        <li>
+          Only post videos, images and music you have the right to share. Disclose paid partnerships and promotion of your
+          own business truthfully, and label videos made with AI when the platform asks you to.
+        </li>
+        <li>
+          <strong>TikTok:</strong> by posting or scheduling a video to TikTok you agree to TikTok&apos;s{" "}
+          <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" rel="noopener noreferrer">
+            Music Usage Confirmation
+          </a>
+          , and for branded content also its{" "}
+          <a href="https://www.tiktok.com/legal/page/global/bc-policy/en" target="_blank" rel="noopener noreferrer">
+            Branded Content Policy
+          </a>
+          . Necro saves the choices you make (audience, comments, Duet, Stitch, disclosure) and posts with exactly those.{" "}
+          <strong>YouTube:</strong> uploads follow the{" "}
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">
+            YouTube Terms of Service
+          </a>
+          .
+        </li>
+        <li>
+          Until Necro passes a platform&apos;s app review, that platform may keep posts made through Necro private (for
+          example TikTok shows them to you only, and YouTube keeps uploads private). You can change this in the
+          platform&apos;s own app.
         </li>
       </ul>
 
       <h2>AI assistants (MCP)</h2>
       <ul>
         <li>
-          An AI assistant connected with read-only access can read your Necro data. With read-and-write access it can also
-          add feeds and post or schedule to your connected accounts, within the same limits as the app.
+          An AI assistant connected with read-only access can read your Necro data, including your scheduled posts, but
+          cannot change anything. With read-and-write access it can also add feeds, upload images and videos, and post,
+          schedule, edit or delete posts on your connected accounts, within the same rules and limits as the app (the same
+          checks for each platform, and no duplicate posts). Posting, scheduling, and editing or deleting a scheduled post need your yes in the
+          chat first.
         </li>
         <li>Check what your assistant proposes before you approve it. Its provider&apos;s own terms apply to how it works and what it does with your data.</li>
         <li>Read-and-write keys and connections expire after 90 days. We may limit or revoke access that harms Necro or other people.</li>

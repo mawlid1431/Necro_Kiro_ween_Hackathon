@@ -5,7 +5,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { connectPlatform, socialPlatform, youtubeOptions } from "./schema";
+import { connectPlatform, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
 import {
@@ -22,6 +22,9 @@ import {
   postLength,
   VIDEO_TYPES,
   youtubeOptionsError,
+  tiktokOptionsError,
+  videoPlatformError,
+  type TikTokVideoOptions,
   type ConnectPlatform,
   type SocialPlatform,
   type YouTubeOptions,
@@ -297,11 +300,12 @@ export const MAX_PENDING_SCHEDULED = 100;
 export const NAMES: Record<SocialPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 
 /**
- * Auto-post needs a working direct connection. TikTok is always a reminder: its sharing rules require the
- * creator to confirm each post (privacy, disclosure, consent) at the moment it goes out.
+ * Auto-post needs a working direct connection. TikTok posts on its own only for a VIDEO whose creator choices
+ * (audience, interactions, disclosure, consent) were made for this post (`tiktokReady`); a TikTok image, or a video
+ * without those choices, is a reminder the creator shares from their phone.
  */
-export function modeFor(platform: SocialPlatform, conn: Doc<"connections"> | null): "auto" | "reminder" {
-  if (platform === "tiktok") return "reminder";
+export function modeFor(platform: SocialPlatform, conn: Doc<"connections"> | null, tiktokReady = false): "auto" | "reminder" {
+  if (platform === "tiktok" && !tiktokReady) return "reminder";
   if (platform === "youtube" && conn && !youtubeCanUpload(conn.scope)) return "reminder"; // linked read-only: reconnect to auto-post
   return conn && conn.status === "active" && credsFor(platform) !== null ? "auto" : "reminder";
 }
@@ -406,6 +410,7 @@ export const editScheduled = mutation({
     platforms: v.optional(v.array(socialPlatform)),
     at: v.optional(v.number()),
     youtube: v.optional(youtubeOptions),
+    tiktok: v.optional(tiktokVideoOptions),
   },
   handler: async (ctx, { publishId, ...changes }) => {
     const user = await requireUser(ctx);
@@ -437,6 +442,7 @@ export type TimelineEntry = {
   mediaType?: "image" | "video";
   text?: string; // manual post: the caption as written (what Edit starts from)
   youtube?: { title: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean };
+  tiktok?: TikTokVideoOptions;
   platform: SocialPlatform;
   status: Doc<"publishes">["status"];
   mode: "auto" | "reminder";
@@ -481,6 +487,7 @@ export const timeline = query({
           mediaType,
           text,
           youtube: r.youtube,
+          tiktok: r.tiktok,
           post: text,
           itemTitle: r.youtube?.title || firstLine(text) || (mediaType === "video" ? "Video post" : "Image post"),
           source: "",
@@ -605,6 +612,7 @@ export const composePost = mutation({
     storageId: v.optional(v.id("_storage")),
     at: v.optional(v.number()),
     youtube: v.optional(youtubeOptions),
+    tiktok: v.optional(tiktokVideoOptions),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -620,7 +628,14 @@ export const composePost = mutation({
 export async function composeFor(
   ctx: MutationCtx,
   user: Doc<"users">,
-  { caption, platforms, storageId, at, youtube }: { caption: string; platforms: SocialPlatform[]; storageId?: Id<"_storage">; at?: number; youtube?: YouTubeOptions },
+  {
+    caption,
+    platforms,
+    storageId,
+    at,
+    youtube,
+    tiktok,
+  }: { caption: string; platforms: SocialPlatform[]; storageId?: Id<"_storage">; at?: number; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
   via?: string,
   // MCP posting: join an existing post (update_post adding a platform), carry the idempotency key, and say which
   // Necro article the post is about. The app's composer passes none of these.
@@ -646,11 +661,19 @@ export async function composeFor(
         if (/[<>]/.test(text)) fail("INVALID_INPUT", "YouTube descriptions cannot contain < or >.");
         const bad = youtubeOptionsError(youtube);
         if (bad) fail("INVALID_INPUT", bad);
+      } else if (p === "tiktok" && video) {
+        // Without the creator's choices a TikTok video is a reminder; choices that are given must be complete.
+        const bad = tiktok ? tiktokOptionsError(tiktok) : null;
+        if (bad) fail("INVALID_INPUT", bad);
       } else if (video) {
-        fail("INVALID_INPUT", `Videos post to YouTube only for now. Remove ${NAMES[p]}, or use an image for it in a separate post.`);
+        const bad = videoPlatformError(p, upload?.contentType, NAMES[p]);
+        if (bad) fail("INVALID_INPUT", bad);
       }
-      if ((p === "instagram" || p === "tiktok") && !upload) fail("INVALID_INPUT", `${NAMES[p]} needs an image.`);
+      if (p === "instagram" && !upload) fail("INVALID_INPUT", "Instagram needs an image.");
+      if (p === "tiktok" && !upload) fail("INVALID_INPUT", "TikTok needs a video (or an image, shared from a reminder).");
     }
+    // TikTok choices are kept only for a TikTok video, exactly as the creator made them.
+    const tk = chosen.includes("tiktok") && video && tiktok ? { ...tiktok } : undefined;
     const yt = chosen.includes("youtube") && youtube ? { title: youtube.title.trim(), privacy: youtube.privacy, madeForKids: youtube.madeForKids, ...(youtube.short ? { short: true } : {}) } : undefined;
     const pending = await ctx.db
       .query("publishes")
@@ -667,7 +690,7 @@ export async function composeFor(
     const results: { platform: SocialPlatform; mode: "auto" | "reminder"; publishId: Id<"publishes"> }[] = [];
     let groupId = extra.groupId;
     for (const platform of chosen) {
-      let mode = modeFor(platform, await byUserPlatform(ctx, user._id, platform));
+      let mode = modeFor(platform, await byUserPlatform(ctx, user._id, platform), platform === "tiktok" && !!tk);
       // Instagram only takes JPEG photos: a PNG becomes a reminder you share from your phone.
       if (platform === "instagram" && mode === "auto" && upload?.contentType !== "image/jpeg") mode = "reminder";
       const when = at ?? now;
@@ -682,6 +705,7 @@ export async function composeFor(
         text,
         imageId: upload?.storageId,
         ...(platform === "youtube" && yt ? { youtube: yt } : {}),
+        ...(platform === "tiktok" && tk ? { tiktok: tk } : {}),
         contentKey: keys.get(platform),
         ...(via ? { via } : {}),
         ...(extra.idemKey ? { idemKey: extra.idemKey } : {}),
@@ -725,7 +749,7 @@ export async function editScheduledFor(
   ctx: MutationCtx,
   user: Doc<"users">,
   rows: Doc<"publishes">[],
-  changes: { text?: string; storageId?: Id<"_storage">; platforms?: SocialPlatform[]; at?: number; youtube?: YouTubeOptions },
+  changes: { text?: string; storageId?: Id<"_storage">; platforms?: SocialPlatform[]; at?: number; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
   via?: string,
 ) {
   const blocked = editableError(statusesOf(rows), "edit");
@@ -735,7 +759,7 @@ export async function editScheduledFor(
   const groupId = first.groupId ?? first._id;
 
   if (live.some((r) => r.kind !== "manual")) {
-    if (changes.text !== undefined || changes.storageId !== undefined || changes.platforms !== undefined || changes.youtube !== undefined) {
+    if (changes.text !== undefined || changes.storageId !== undefined || changes.platforms !== undefined || changes.youtube !== undefined || changes.tiktok !== undefined) {
       fail("INVALID_INPUT", "This post was scheduled from an article draft. Only its time can be changed here; edit the text in Witching Hour.");
     }
     if (changes.at === undefined) fail("INVALID_INPUT", "Nothing to change.");
@@ -754,7 +778,12 @@ export async function editScheduledFor(
     platforms: changes.platforms ?? live.map((r) => r.platform),
     at: changes.at ?? first.at ?? Date.now(),
     youtube: changes.youtube ?? live.find((r) => r.youtube)?.youtube,
+    tiktok: changes.tiktok ?? live.find((r) => r.tiktok)?.tiktok,
   };
+  // TikTok consent covers the exact video and caption: changing either needs the creator's choices and yes again.
+  if (live.some((r) => r.platform === "tiktok" && r.tiktok) && (changes.text !== undefined || changes.storageId !== undefined) && !changes.tiktok) {
+    fail("INVALID_INPUT", "Changing a TikTok post's caption or video needs TikTok's choices and the creator's consent again.");
+  }
   for (const r of live) {
     if (r.jobId) await ctx.scheduler.cancel(r.jobId);
     await ctx.db.delete(r._id); // never went out (all scheduled); if composeFor refuses, this whole edit rolls back

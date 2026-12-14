@@ -24,7 +24,7 @@ import {
   MAX_UPLOADS_PER_DAY,
 } from "./social";
 import { socialPlatform } from "./schema";
-import { isVideoType, MAX_VIDEO_BYTES, POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform, type YouTubeOptions } from "../lib/social/post";
+import { isVideoType, MAX_VIDEO_BYTES, POST_LIMITS, postLength, SOCIAL_PLATFORMS, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
@@ -130,7 +130,7 @@ export async function countPosts(ctx: MutationCtx, keyId: KeyId, n: number) {
 
 const DELIVERY_NOTE = {
   auto: "Necro posts it to this account on its own at the scheduled time.",
-  reminder: "Not posted automatically: Necro shows the user a reminder to share it at that time (account not connected, PNG on Instagram, or TikTok).",
+  reminder: "Not posted automatically: Necro shows the user a reminder to share it at that time (account not connected, PNG on Instagram, or a TikTok image).",
 };
 
 /** "video" for a YouTube upload, "image" otherwise. */
@@ -150,6 +150,7 @@ export async function postView(ctx: QueryCtx | MutationCtx, rows: Doc<"publishes
     text: first.text ?? "",
     image: first.imageId ? { imageId: first.imageId, previewUrl: await ctx.storage.getUrl(first.imageId), kind: await mediaKind(ctx, first.imageId) } : null,
     youtube: rows.find((r) => r.youtube)?.youtube ?? null,
+    tiktok: rows.find((r) => r.tiktok)?.tiktok ?? null,
     sourceItemId: first.itemId ?? null,
     createdBy: first.via ? "ai-assistant" : "app",
     status: overallStatus(rows.map((r) => r.status)),
@@ -276,7 +277,7 @@ export const compose = mutation({
 export async function updateQueuedFor(
   ctx: MutationCtx,
   k: { userId: Id<"users">; keyId: KeyId; keyLabel: string },
-  a: { postId: string; text?: string; imageId?: string; platforms?: SocialPlatform[]; atIso?: string; youtube?: YouTubeOptions },
+  a: { postId: string; text?: string; imageId?: string; platforms?: SocialPlatform[]; atIso?: string; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
 ) {
   const rows = await groupRows(ctx, k.userId, a.postId);
   const blocked = editableError(rows.map((r) => r.status), "edit"); // status first: the clearest reason wins
@@ -291,7 +292,7 @@ export async function updateQueuedFor(
   if (added) await countPosts(ctx, k.keyId, added);
   const user = await ctx.db.get(k.userId);
   if (!user) fail("NOT_FOUND", "Unknown user.");
-  await editScheduledFor(ctx, user, rows, { text: a.text, storageId, platforms: a.platforms, at, youtube: a.youtube }, `mcp:${k.keyLabel}`);
+  await editScheduledFor(ctx, user, rows, { text: a.text, storageId, platforms: a.platforms, at, youtube: a.youtube, tiktok: a.tiktok }, `mcp:${k.keyLabel}`);
   return await postView(ctx, await groupRows(ctx, k.userId, live[0]?.groupId ?? live[0]?._id ?? a.postId));
 }
 
@@ -378,6 +379,15 @@ export const storageInfo = internalQuery({
     if (!id || !meta) return null;
     const owner = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
     return { id, size: meta.size, contentType: meta.contentType ?? null, claimedBy: owner ? (owner.userId === userId ? "me" : "other") : null };
+  },
+});
+
+/** Checks a live key of any access level (read tools that run as actions). */
+export const assertReadKey = query({
+  args: keyed,
+  handler: async (ctx, { secret, userId, keyId }) => {
+    await liveKey(ctx, secret, userId, keyId, false);
+    return true;
   },
 });
 

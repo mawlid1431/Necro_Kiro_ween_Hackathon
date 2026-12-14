@@ -7,6 +7,7 @@ import { api } from "@backend/convex/_generated/api";
 import type { TimelineEntry } from "@backend/convex/social";
 import { CaptionStyles } from "@/components/calendar/CaptionStyles";
 import { emptyYouTube, YouTubeFields } from "@/components/calendar/YouTubeFields";
+import { fromTikTok, TikTokFields, tiktokChoiceError, toTikTok, type TikTokChoice } from "@/components/calendar/TikTokFields";
 import { toLocalInput } from "@/components/crypt/ScheduleControl";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -16,7 +17,8 @@ import { errorMessage } from "@/lib/errors";
 import { POST_LIMITS, postLength, youtubeOptionsError, type YouTubeOptions } from "@/lib/post";
 
 /**
- * Edit a scheduled post you made in the composer or through an AI assistant: caption, YouTube details and time.
+ * Edit a scheduled post you made in the composer or through an AI assistant: caption, YouTube or TikTok details and time.
+ * Saving a TikTok video post re-confirms its choices under TikTok's consent line (consent covers the exact caption).
  * Saved with social.editScheduled, which rebuilds the whole post (every account) with the same checks as a new one,
  * duplicates included.
  */
@@ -25,6 +27,7 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
   const captionInput = useRef<HTMLTextAreaElement>(null);
   const [caption, setCaption] = useState(entry.text ?? entry.post);
   const [youtube, setYouTube] = useState<YouTubeOptions>(() => ({ ...emptyYouTube(), ...entry.youtube }));
+  const [tiktok, setTikTok] = useState<TikTokChoice | null>(() => (entry.tiktok ? fromTikTok(entry.tiktok) : null));
   const [when, setWhen] = useState(() => toLocalInput(entry.at));
   const [minWhen] = useState(() => toLocalInput(Date.now() + 2 * 60_000));
   const [saving, setSaving] = useState(false);
@@ -32,8 +35,10 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
   const [saved, setSaved] = useState(false);
 
   const isYouTube = entry.platform === "youtube";
+  const isTikTokVideo = entry.platform === "tiktok" && !!entry.tiktok;
   const tooLong = postLength(entry.platform, caption.trim()) > POST_LIMITS[entry.platform];
   const youtubeError = isYouTube ? youtubeOptionsError(youtube) : null;
+  const tiktokError = isTikTokVideo && tiktok ? tiktokChoiceError(tiktok) : null;
 
   async function save() {
     setSaving(true);
@@ -45,6 +50,7 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
         text: caption !== (entry.text ?? entry.post) ? caption : undefined,
         at: at !== entry.at ? at : undefined,
         youtube: isYouTube ? youtube : undefined,
+        tiktok: isTikTokVideo && tiktok ? toTikTok(tiktok) : undefined,
       });
       setSaved(true);
     } catch (e) {
@@ -84,6 +90,7 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
           </section>
 
           {isYouTube ? <YouTubeFields value={youtube} onChange={setYouTube} /> : null}
+          {isTikTokVideo && tiktok ? <TikTokFields value={tiktok} onChange={setTikTok} /> : null}
 
           <label className="flex flex-col gap-1 text-meta">
             <span className="font-bold">{copy.when}</span>
@@ -98,13 +105,14 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
 
           {tooLong ? <Notice tone="error">{copy.tooLong(names.names[entry.platform])}</Notice> : null}
           {youtubeError ? <Notice>{youtubeError}</Notice> : null}
+          {tiktokError ? <Notice>{tiktokError}</Notice> : null}
           {error ? <Notice tone="error">{error}</Notice> : null}
 
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => onOpenChange(false)}>
               {copy.close}
             </Button>
-            <Button onClick={() => void save()} disabled={saving || tooLong || !!youtubeError || !(caption.trim() || entry.imageUrl)}>
+            <Button onClick={() => void save()} disabled={saving || tooLong || !!youtubeError || !!tiktokError || !(caption.trim() || entry.imageUrl)}>
               {saving ? <Loader2 aria-hidden className="animate-spin" /> : <Save aria-hidden strokeWidth={1.75} />}
               {saving ? copy.saving : copy.save}
             </Button>

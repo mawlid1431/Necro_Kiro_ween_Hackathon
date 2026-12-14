@@ -313,6 +313,59 @@ export async function publishLinkedInImagePost(accessToken: string, personId: st
   return { postId: urn, url: urn ? `https://www.linkedin.com/feed/update/${urn}/` : undefined };
 }
 
+/**
+ * A video post on LinkedIn (Videos API): initializeUpload gives one upload URL per part, each PUT answers an ETag,
+ * finalizeUpload joins them, then the post points at the video URN. LinkedIn takes MP4 only (75 KB to 500 MB, 3 s to 30 min).
+ */
+export async function publishLinkedInVideoPost(accessToken: string, personId: string, text: string, video: VideoFile, title: string): Promise<Published> {
+  if (video.type !== "video/mp4") throw new SocialError("INVALID_INPUT", "LinkedIn takes MP4 videos only.");
+  const author = `urn:li:person:${personId}`;
+  const headers = linkedInHeaders(accessToken);
+  const size = video.blob.size;
+  const { body } = await call("https://api.linkedin.com/rest/videos?action=initializeUpload", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ initializeUploadRequest: { owner: author, fileSizeBytes: size, uploadCaptions: false, uploadThumbnail: false } }),
+  });
+  const v = (body.value ?? {}) as Json;
+  const videoUrn = String(v.video ?? "");
+  const parts = (v.uploadInstructions as { uploadUrl: string; firstByte: number; lastByte: number }[] | undefined) ?? [];
+  if (!videoUrn || !parts.length) throw new SocialError("PLATFORM", "LinkedIn did not open a video upload.");
+  const etags: string[] = [];
+  for (const part of parts) {
+    const res = await fetch(part.uploadUrl, {
+      method: "PUT",
+      headers: { "content-type": "application/octet-stream" },
+      body: video.blob.slice(part.firstByte, part.lastByte + 1),
+      signal: AbortSignal.timeout(5 * 60_000),
+    });
+    if (!res.ok) throw new SocialError("PLATFORM", `LinkedIn refused the video upload (${res.status}).`);
+    etags.push(res.headers.get("etag") ?? "");
+  }
+  await call("https://api.linkedin.com/rest/videos?action=finalizeUpload", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ finalizeUploadRequest: { video: videoUrn, uploadToken: String(v.uploadToken ?? ""), uploadedPartIds: etags } }),
+    expect: [200, 201],
+  });
+  const { res } = await call("https://api.linkedin.com/rest/posts", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      author,
+      commentary: escapeLinkedIn(text),
+      visibility: "PUBLIC",
+      distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+      content: { media: { id: videoUrn, title: title.slice(0, 200) } },
+      lifecycleState: "PUBLISHED",
+      isReshareDisabledByAuthor: false,
+    }),
+    expect: [201],
+  });
+  const urn = res.headers.get("x-restli-id") ?? "";
+  return { postId: urn, url: urn ? `https://www.linkedin.com/feed/update/${urn}/` : undefined };
+}
+
 export async function publishLinkedIn(accessToken: string, personId: string, text: string, article?: LinkedInArticle): Promise<Published> {
   const author = `urn:li:person:${personId}`;
   const headers = {
@@ -408,7 +461,16 @@ export async function publishInstagram(accessToken: string, igUserId: string, ca
   return { postId: mediaId, url };
 }
 
-export type TikTokCreator = { nickname?: string; username?: string; privacyOptions: string[]; commentDisabled: boolean; maxVideoDuration?: number };
+export type TikTokCreator = {
+  nickname?: string;
+  username?: string;
+  avatarUrl?: string;
+  privacyOptions: string[];
+  commentDisabled: boolean;
+  duetDisabled: boolean;
+  stitchDisabled: boolean;
+  maxVideoDuration?: number;
+};
 
 export async function tiktokCreatorInfo(accessToken: string): Promise<TikTokCreator> {
   const { body } = await call("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", {
@@ -419,8 +481,12 @@ export async function tiktokCreatorInfo(accessToken: string): Promise<TikTokCrea
   return {
     nickname: d.creator_nickname as string | undefined,
     username: d.creator_username as string | undefined,
+    avatarUrl: d.creator_avatar_url as string | undefined,
     privacyOptions: (d.privacy_level_options as string[] | undefined) ?? [],
     commentDisabled: Boolean(d.comment_disabled),
+    duetDisabled: Boolean(d.duet_disabled),
+    stitchDisabled: Boolean(d.stitch_disabled),
+    maxVideoDuration: typeof d.max_video_post_duration_sec === "number" ? d.max_video_post_duration_sec : undefined,
   };
 }
 
@@ -459,6 +525,82 @@ export async function publishTikTok(accessToken: string, title: string, descript
   }
   // Still processing: TikTok finishes on its side (it can take a few minutes).
   return { postId: publishId, note: "processing" };
+}
+
+/**
+ * TikTok FILE_UPLOAD chunks (Media Transfer Guide): a file up to 64 MB goes in one piece; bigger files go in 64 MB
+ * chunks, the last one taking the remainder (it may be up to 128 MB). total_chunk_count = floor(size / chunk_size).
+ */
+export function tiktokChunks(size: number): { chunkSize: number; count: number; ranges: [number, number][] } {
+  const MB = 1024 * 1024;
+  const chunkSize = size <= 64 * MB ? size : 64 * MB;
+  const count = Math.max(1, Math.floor(size / chunkSize));
+  const ranges: [number, number][] = [];
+  for (let i = 0; i < count; i++) ranges.push([i * chunkSize, i === count - 1 ? size - 1 : (i + 1) * chunkSize - 1]);
+  return { chunkSize, count, ranges };
+}
+
+export type TikTokVideoPost = {
+  caption: string;
+  privacyLevel: string;
+  allowComments: boolean;
+  allowDuet: boolean;
+  allowStitch: boolean;
+  yourBrand: boolean;
+  brandedContent: boolean;
+  aiGenerated: boolean;
+};
+
+/**
+ * Direct Post of a video (video.publish): init with the creator's choices, PUT the bytes in chunks, then poll the status.
+ * Until the app passes TikTok's audit, TikTok only allows SELF_ONLY posts from private accounts.
+ */
+export async function publishTikTokVideo(accessToken: string, video: VideoFile, p: TikTokVideoPost): Promise<Published> {
+  const headers = { authorization: `Bearer ${accessToken}`, "content-type": "application/json; charset=UTF-8" };
+  const size = video.blob.size;
+  const { chunkSize, count, ranges } = tiktokChunks(size);
+  const { body } = await call("https://open.tiktokapis.com/v2/post/publish/video/init/", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      post_info: {
+        title: p.caption.slice(0, 2200),
+        privacy_level: p.privacyLevel,
+        disable_comment: !p.allowComments,
+        disable_duet: !p.allowDuet,
+        disable_stitch: !p.allowStitch,
+        brand_content_toggle: p.brandedContent,
+        brand_organic_toggle: p.yourBrand,
+        is_aigc: p.aiGenerated,
+      },
+      source_info: { source: "FILE_UPLOAD", video_size: size, chunk_size: chunkSize, total_chunk_count: count },
+    }),
+  });
+  const data = (body.data ?? {}) as Json;
+  const publishId = String(data.publish_id ?? "");
+  const uploadUrl = String(data.upload_url ?? "");
+  if (!publishId || !uploadUrl) throw new SocialError("PLATFORM", "TikTok did not open an upload.");
+  for (const [first, last] of ranges) {
+    const res = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "content-type": video.type, "content-length": String(last - first + 1), "content-range": `bytes ${first}-${last}/${size}` },
+      body: video.blob.slice(first, last + 1),
+      signal: AbortSignal.timeout(5 * 60_000),
+    });
+    if (res.status !== 201 && res.status !== 206 && !res.ok) throw new SocialError("PLATFORM", `TikTok refused the video upload (${res.status}).`);
+  }
+  for (let i = 0; i < 24; i++) {
+    await sleep(5000);
+    const s = await call("https://open.tiktokapis.com/v2/post/publish/status/fetch/", { method: "POST", headers, body: JSON.stringify({ publish_id: publishId }) });
+    const d = (s.body.data ?? {}) as Json;
+    if (d.status === "PUBLISH_COMPLETE") {
+      const ids = d.publicaly_available_post_id as unknown[] | undefined;
+      const lockedPrivate = p.privacyLevel === "SELF_ONLY" ? undefined : "TikTok posted it. If the app is not audited yet, TikTok keeps it visible to you only.";
+      return { postId: ids?.length ? String(ids[0]) : publishId, note: ids?.length ? undefined : lockedPrivate };
+    }
+    if (d.status === "FAILED") throw new SocialError("PLATFORM", `TikTok could not post it (${String(d.fail_reason ?? "failed")}).`);
+  }
+  return { postId: publishId, note: "TikTok is still processing the video. It appears on your profile when TikTok finishes." };
 }
 
 // ---------- YouTube ----------

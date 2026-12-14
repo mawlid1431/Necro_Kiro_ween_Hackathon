@@ -3,7 +3,8 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { manualKey } from "../lib/social/dedupe";
-import type { SocialPlatform } from "../lib/social/post";
+import type { SocialPlatform, TikTokVideoOptions, YouTubeOptions } from "../lib/social/post";
+import { SAMPLE_VIDEO_SHA256, SAMPLE_VIDEO_TYPE } from "../lib/seed/sampleVideo";
 
 // Database side of the seed (seedNode.ts runs the fetching). Internal only: run from the CLI.
 
@@ -74,7 +75,16 @@ export const report = internalQuery({
 // ---------- Witching Hour: sample posts (so the calendar, Edit and the MCP post tools have something to show) ----------
 
 const HOUR = 3_600_000;
-type SeedPost = { key: string; platforms: SocialPlatform[]; text: string; hoursFromNow: number; status: "posted" | "scheduled" };
+type SeedPost = {
+  key: string;
+  platforms: SocialPlatform[];
+  text: string;
+  hoursFromNow: number;
+  status: "posted" | "scheduled";
+  video?: true; // uses the seed's sample video (seedNode stores it first)
+  youtube?: YouTubeOptions;
+  tiktok?: Omit<TikTokVideoOptions, "consentAt">;
+};
 
 /**
  * Every seeded post is a REMINDER (mode "reminder"): even on an account with LinkedIn connected, the scheduler only
@@ -103,17 +113,45 @@ const SEED_POSTS: SeedPost[] = [
     hoursFromNow: 24 * 5,
     status: "scheduled",
   },
+  {
+    key: "scheduled-video",
+    platforms: ["youtube", "tiktok", "linkedin"],
+    text: "Sample video post from the Necro seed: one video, three accounts. Edit the caption, the YouTube or TikTok details, or the time. #necro",
+    hoursFromNow: 72,
+    status: "scheduled",
+    video: true,
+    youtube: { title: "Necro sample Short", privacy: "private", madeForKids: false, short: true },
+    tiktok: { privacyLevel: "SELF_ONLY", allowComments: false, allowDuet: false, allowStitch: false, yourBrand: false, brandedContent: false, aiGenerated: true },
+  },
 ];
 
-export const seedPosts = internalMutation({
+/** The sample video's storage id for this user, if seedNode stored it already. */
+export const sampleVideoFor = internalQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }) => {
+    const ups = await ctx.db.query("uploads").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    return ups.find((u) => u.contentHash === SAMPLE_VIDEO_SHA256)?.storageId ?? null;
+  },
+});
+
+/** Records the stored sample video as the user's upload (like registerUpload after a real upload). */
+export const registerSampleVideo = internalMutation({
+  args: { userId: v.id("users"), storageId: v.id("_storage"), size: v.number() },
+  handler: async (ctx, { userId, storageId, size }) => {
+    await ctx.db.insert("uploads", { userId, storageId, contentType: SAMPLE_VIDEO_TYPE, size, createdAt: Date.now(), contentHash: SAMPLE_VIDEO_SHA256 });
+  },
+});
+
+export const seedPosts = internalMutation({
+  args: { userId: v.id("users"), videoId: v.optional(v.id("_storage")) },
+  handler: async (ctx, { userId, videoId }) => {
     const now = Date.now();
     let created = 0;
     for (const p of SEED_POSTS) {
       const idemKey = `seed:${p.key}`;
       const existing = await ctx.db.query("publishes").withIndex("by_user_idem", (q) => q.eq("userId", userId).eq("idemKey", idemKey)).first();
       if (existing) continue;
+      if (p.video && !videoId) continue; // the sample video post needs the stored video
       const at = now + p.hoursFromNow * HOUR;
       let groupId: string | undefined;
       for (const platform of p.platforms) {
@@ -126,7 +164,10 @@ export const seedPosts = internalMutation({
           createdAt: now,
           at,
           text: p.text,
-          contentKey: manualKey(platform, p.text),
+          contentKey: manualKey(platform, p.text, p.video ? SAMPLE_VIDEO_SHA256 : undefined),
+          ...(p.video && videoId ? { imageId: videoId } : {}),
+          ...(platform === "youtube" && p.youtube ? { youtube: p.youtube } : {}),
+          ...(platform === "tiktok" && p.tiktok ? { tiktok: { ...p.tiktok, consentAt: now } } : {}),
           idemKey,
           via: "seed",
           ...(p.status === "posted" ? { finishedAt: at, note: "shared" } : {}),

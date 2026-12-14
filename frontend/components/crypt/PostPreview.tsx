@@ -175,7 +175,7 @@ export function PostPreview({
   author: Author;
   article: Article;
   image?: string | null;
-  video?: string | null; // the uploaded video (YouTube posts)
+  video?: string | null; // the uploaded video (YouTube and TikTok posts)
   youtube?: YouTubePreview | null;
 }) {
   // `image`: the user's own uploaded image (composer and MCP posts), shown instead of the article card or image.
@@ -277,12 +277,17 @@ export function PostPreview({
   }
 
   if (platform === "tiktok") {
-    // A TikTok photo post: the square image centred in the tall, black player, caption over the bottom.
+    // A TikTok post: the video (or the square image) in the tall, black player, caption over the bottom.
     return (
       <div className="relative mx-auto aspect-[9/16] max-h-[34rem] w-full max-w-[19rem] overflow-hidden rounded-xl bg-black text-white shadow-sm">
         <div className="absolute inset-0 grid place-items-center">
-          {/* eslint-disable-next-line @next/next/no-img-element -- the exact image TikTok will post */}
-          <img src={image ?? postImageUrl(article.title, article.source || hostOf(article.link))} alt={article.title} className="aspect-square w-full object-cover" />
+          {video ? (
+            // A TikTok video post: the uploaded video fills the player.
+            <video src={video} controls preload="metadata" className="h-full w-full object-contain" />
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element -- the exact image TikTok will post */
+            <img src={image ?? postImageUrl(article.title, article.source || hostOf(article.link))} alt={article.title} className="aspect-square w-full object-cover" />
+          )}
         </div>
         <div className="absolute top-3 right-3">
           <PlatformIcon platform="tiktok" brand className="size-5" />
