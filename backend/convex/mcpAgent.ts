@@ -25,6 +25,7 @@ import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsEr
 import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
+import { clip } from "../lib/text";
 
 const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
 type KeyId = Id<"apiKeys"> | Id<"mcpGrants">;
@@ -47,7 +48,7 @@ function needConfirm(confirm: boolean | undefined, what: string) {
 async function write<T>(ctx: MutationCtx, k: K, tool: string, fn: () => Promise<T>, postId?: (r: T) => string | undefined, message?: string): Promise<T> {
   const key = await writeKey(ctx, k.secret, k.userId, k.keyId);
   const out = await fn();
-  await audit(ctx, { userId: k.userId, keyId: k.keyId, keyLabel: key.prefix, tool, postId: postId?.(out), status: "ok", message: message?.slice(0, 200) });
+  await audit(ctx, { userId: k.userId, keyId: k.keyId, keyLabel: key.prefix, tool, postId: postId?.(out), status: "ok", message: message === undefined ? undefined : clip(message, 200) });
   return out;
 }
 
@@ -782,7 +783,7 @@ export const listPosts = query({
       return drafts
         .filter((d) => (!a.platform || d.platforms.includes(a.platform)) && d.createdAt >= (a.fromMs ?? 0) && d.createdAt <= (a.toMs ?? Infinity))
         .slice(0, limit)
-        .map((d) => ({ postId: d._id, status: "draft", platforms: d.platforms, text: d.text.slice(0, 300), hasImage: !!d.imageId, createdAt: zonedFor(d.createdAt, tz) }));
+        .map((d) => ({ postId: d._id, status: "draft", platforms: d.platforms, text: clip(d.text, 300), hasImage: !!d.imageId, createdAt: zonedFor(d.createdAt, tz) }));
     }
     const from = a.fromMs ?? now - 30 * DAY;
     const to = a.toMs ?? now + 90 * DAY;
@@ -792,7 +793,7 @@ export const listPosts = query({
       if (a.platform && r.platform !== a.platform) continue;
       out.push({
         postId: r.groupId ?? r._id, publishId: r._id, platform: r.platform, status: r.status, delivery: r.mode ?? "auto",
-        at: zonedFor(r.at ?? r.createdAt, tz), text: (r.text ?? "").slice(0, 300), hasImage: !!r.imageId, liveUrl: r.url ?? null, error: r.error ?? null,
+        at: zonedFor(r.at ?? r.createdAt, tz), text: clip(r.text ?? "", 300), hasImage: !!r.imageId, liveUrl: r.url ?? null, error: r.error ?? null,
         createdBy: r.via ? "ai-assistant" : "app",
       });
       if (out.length >= limit) break;

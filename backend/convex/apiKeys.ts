@@ -3,6 +3,7 @@ import { action, internalMutation, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { MAX_API_KEYS } from "../lib/limits";
+import { clip } from "../lib/text";
 
 // Personal MCP keys: "necro_sk_" + 32 random bytes in base62. Only the SHA-256 hash
 // and a short prefix are stored; the raw key is returned once.
@@ -36,7 +37,7 @@ export const create = action({
   args: { name: v.string(), scope: v.optional(keyScope) },
   handler: async (ctx, { name, scope = "read" }): Promise<{ key: string; prefix: string; scope: "read" | "write"; expiresAt: number | null }> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
-    const clean = name.trim().slice(0, 60) || "MCP key";
+    const clean = clip(name.trim(), 60) || "MCP key";
     const raw = `necro_sk_${randomBase62(KEY_CHARS)}`;
     const prefix = raw.slice(0, 17); // "necro_sk_" + 8 chars
     const expiresAt = scope === "write" ? Date.now() + WRITE_KEY_DAYS * 86_400_000 : undefined;

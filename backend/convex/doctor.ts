@@ -5,6 +5,7 @@ import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { diagnose } from "../lib/errors";
 import { normaliseFeedUrl } from "../lib/feeds/url";
 import { hitLimit } from "./rateLimits";
+import { clip } from "../lib/text";
 
 const SEVERITY = { broken: 0, failing: 1, dormant: 2 } as const;
 
@@ -83,6 +84,6 @@ export const applyFix = mutation({
 export const saveNote = internalMutation({
   args: { graveId: v.id("graves"), note: v.string(), forCode: v.string() },
   handler: async (ctx, { graveId, note, forCode }) => {
-    if (await ctx.db.get(graveId)) await ctx.db.patch(graveId, { doctorNote: note.slice(0, 240), doctorNoteFor: forCode });
+    if (await ctx.db.get(graveId)) await ctx.db.patch(graveId, { doctorNote: clip(note, 240), doctorNoteFor: forCode });
   },
 });

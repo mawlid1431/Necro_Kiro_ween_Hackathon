@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser } from "./lib/auth";
 import { MAX_GRAVES_PER_USER } from "../lib/limits";
 import type { SocialPlatform } from "../lib/social/post";
+import { clip } from "../lib/text";
 
 const DAY = 86_400_000;
 
@@ -25,7 +26,7 @@ export type Overview = {
 
 const firstLine = (t?: string) => {
   const line = (t ?? "").trim().split("\n")[0] ?? "";
-  return line.length > 80 ? `${line.slice(0, 78)}…` : line;
+  return line.length > 80 ? `${clip(line, 78)}…` : line;
 };
 
 export const overview = query({

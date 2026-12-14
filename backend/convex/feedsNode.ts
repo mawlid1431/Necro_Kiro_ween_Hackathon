@@ -14,6 +14,7 @@ import { faviconFor, normaliseFeedUrl, withScheme } from "../lib/feeds/url";
 import { bestIcon, looksSmall } from "../lib/feeds/icons";
 import { clientCodeFor } from "../lib/errors";
 import { MAX_GRAVES_PER_USER, SUMMONS_PER_HOUR } from "../lib/limits";
+import { clip } from "../lib/text";
 
 const INGEST_CHUNK = 20; // keeps each ingest mutation well under Convex write limits
 const OPML_MAX_BYTES = 1024 * 1024;
@@ -99,7 +100,7 @@ export async function summonFor(ctx: ActionCtx, userId: Id<"users">, url: string
       siteUrl: feed.siteUrl ?? undefined,
       title: feed.title,
       iconUrl: pageIcon ?? (await siteIcon(feed.iconUrl, feed.siteUrl)) ?? faviconFor(feed.siteUrl ?? res.url),
-      folder: folder?.trim().slice(0, 60) || undefined,
+      folder: (folder ? clip(folder.trim(), 60) : "") || undefined,
       format: feed.format,
       etag: res.etag ?? undefined,
       lastModified: res.lastModified ?? undefined,

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { clip } from "../text";
 
 // Signed links to the generated post image, so Instagram's and TikTok's servers (which are not signed in)
 // can fetch it for one hour, while nobody else can use Necro as a free image generator.
@@ -24,8 +25,8 @@ export function verifyImage(title: string, source: string, exp: number, sig: str
 
 /** A public JPEG link to the post image for `appUrl` (e.g. https://necro.malitos.tech). */
 export function signedImageUrl(appUrl: string, title: string, source: string, now = Date.now()): string {
-  const t = title.slice(0, 200);
-  const s = source.slice(0, 80);
+  const t = clip(title, 200);
+  const s = clip(source, 80);
   const exp = now + IMAGE_LINK_TTL_MS;
   const q = new URLSearchParams({ title: t, source: s, format: "jpg", exp: String(exp), sig: signImage(t, s, exp) });
   return `${appUrl.replace(/\/$/, "")}/api/post-image?${q}`;

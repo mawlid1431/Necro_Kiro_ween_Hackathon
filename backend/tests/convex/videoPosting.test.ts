@@ -218,3 +218,18 @@ describe("sending (mock TikTok and LinkedIn)", () => {
     expect(post.content.media.id).toBe("urn:li:video:V1");
   });
 });
+
+describe("styled captions on the calendar", () => {
+  it("a long caption in styled letters still loads in Witching Hour (no half letters in the title)", async () => {
+    const { t, alice, aliceId } = await setup();
+    await connect(t, aliceId, "tiktok");
+    const video = await upload(t, aliceId, "video/mp4");
+    const caption = "𝗡𝗲𝗰𝗿𝗼 𝘁𝗲𝘀𝘁 𝗽𝗼𝘀𝘁: 𝘀𝗰𝗵𝗲𝗱𝘂𝗹𝗶𝗻𝗴 𝗮 𝗧𝗶𝗸𝗧𝗼𝗸 𝘃𝗶𝗱𝗲𝗼 𝗳𝗿𝗼𝗺 𝗡𝗲𝗰𝗿𝗼.";
+    const at = Date.now() + 2 * HOUR;
+    await alice.mutation(api.social.composePost, { caption, platforms: ["tiktok"], storageId: video, at, tiktok: { privacyLevel: "SELF_ONLY", allowComments: false, allowDuet: false, allowStitch: false, yourBrand: false, brandedContent: false, aiGenerated: false, consentAt: Date.now() } });
+    const [row] = await alice.query(api.social.timeline, { from: at - HOUR, to: at + HOUR });
+    expect(row.itemTitle.endsWith("…")).toBe(true);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(row.itemTitle)).toBe(false);
+    expect(() => JSON.parse(JSON.stringify(row.itemTitle))).not.toThrow();
+  });
+});

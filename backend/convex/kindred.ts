@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { clusterKindred } from "../lib/ai/kindred";
 import { hitLimit } from "./rateLimits";
+import { clip } from "../lib/text";
 
 const HOUR = 3_600_000;
 const WINDOW = 48 * HOUR;
@@ -21,7 +22,7 @@ export async function scheduleCluster(ctx: MutationCtx, userId: Id<"users">) {
 }
 
 export async function indexItem(ctx: MutationCtx, item: { _id: Id<"items">; userId: Id<"users">; graveId: Id<"graves">; title: string; publishedAt: number }) {
-  await ctx.db.insert("kindredIndex", { userId: item.userId, itemId: item._id, graveId: item.graveId, title: item.title.slice(0, 300), publishedAt: item.publishedAt });
+  await ctx.db.insert("kindredIndex", { userId: item.userId, itemId: item._id, graveId: item.graveId, title: clip(item.title, 300), publishedAt: item.publishedAt });
 }
 
 export async function unindexItem(ctx: MutationCtx, itemId: Id<"items">) {

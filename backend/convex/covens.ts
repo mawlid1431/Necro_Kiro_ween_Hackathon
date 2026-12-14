@@ -8,6 +8,7 @@ import { collectionTopic } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { hitLimit } from "./rateLimits";
 import { MAX_COLLECTIONS_PER_USER, MAX_FEEDS_PER_COLLECTION, PUBLISHES_PER_HOUR, REPORTS_TO_HIDE } from "../lib/limits";
+import { clip } from "../lib/text";
 
 const visibility = v.union(v.literal("public"), v.literal("unlisted"));
 const SLUG_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"; // no look-alikes (0/o, 1/l/i)
@@ -71,7 +72,7 @@ async function snapshotFeeds(ctx: MutationCtx, userId: Id<"users">, graveIds: Id
   const feeds = [];
   for (const id of unique) {
     const g = await requireOwned(ctx, userId, id); // only your own feeds can be shared
-    feeds.push({ feedUrl: g.feedUrl, title: (g.customTitle ?? g.title).slice(0, 200), siteUrl: g.siteUrl });
+    feeds.push({ feedUrl: g.feedUrl, title: clip(g.customTitle ?? g.title, 200), siteUrl: g.siteUrl });
   }
   return feeds;
 }

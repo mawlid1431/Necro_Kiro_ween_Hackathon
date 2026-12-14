@@ -33,6 +33,7 @@ import { internal } from "./_generated/api";
 import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/social/dedupe";
 import { recordShared } from "./circle";
 import { editableError } from "../lib/social/postStatus";
+import { clip } from "../lib/text";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 export const PUBLISHES_PER_HOUR_PER_USER = 30;
@@ -459,7 +460,7 @@ export type TimelineEntry = {
 
 const firstLine = (t: string) => {
   const line = t.trim().split("\n")[0] ?? "";
-  return line.length > 90 ? `${line.slice(0, 88)}…` : line;
+  return line.length > 90 ? `${clip(line, 88)}…` : line;
 };
 
 /** Everything between `from` and `to`: scheduled, due, posted, failed and cancelled. Live as jobs run. */

@@ -12,6 +12,7 @@ import { classifyTopic } from "../lib/topics";
 import { collectionTopic } from "./schema";
 import { scheduleLearn } from "./learning";
 import { localDay, safeZone } from "../lib/social/time";
+import { clip } from "../lib/text";
 
 const DAY = 86_400_000;
 const MAX_CONTENT = 200 * 1024;
@@ -191,7 +192,7 @@ export const search = query({
 
 /** Full-text title search scoped to one user. Shared by the UI, MCP and Ask the Crypt. */
 export async function searchFor(ctx: QueryCtx, userId: Id<"users">, text: string, limit: number, graveId?: Id<"graves">) {
-  const term = text.trim().slice(0, 200);
+  const term = clip(text.trim(), 200);
   if (!term) return [];
   if (graveId) await requireOwned(ctx, userId, graveId);
   const rows = await ctx.db
@@ -375,17 +376,17 @@ export const ingest = internalMutation({
       if (dup) continue;
       // A new feed must not flood the unread count with its back catalogue.
       const isRead = firstFetch && fetchedAt - it.publishedAt > 14 * DAY;
-      const title = it.title.slice(0, 500);
+      const title = clip(it.title, 500);
       const itemId = await ctx.db.insert("items", {
         userId,
         graveId,
         guid,
         title,
         link: it.link ?? undefined,
-        author: it.author?.slice(0, 200) ?? undefined,
+        author: it.author ? clip(it.author, 200) : undefined,
         publishedAt: it.publishedAt,
         contentHtml: capHtml(it.contentHtml),
-        excerpt: it.excerpt.slice(0, 300),
+        excerpt: clip(it.excerpt, 300),
         imageUrl: it.imageUrl?.slice(0, 2000) || undefined,
         topic: it.topic ?? classifyTopic({ title, excerpt: it.excerpt }),
         topicBy: "keywords",

@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { isOmenCandidate, omenKeywords } from "../lib/ai/omens";
 import { MAX_OMENS_PER_USER, OMEN_CHECKS_PER_RUN } from "../lib/limits";
+import { clip } from "../lib/text";
 
 const DAY = 86_400_000;
 const FRESH = 7 * DAY;
@@ -188,7 +189,7 @@ export const recordMatch = internalMutation({
     const dup = await ctx.db.query("omenMatches").withIndex("by_omen_item", (q) => q.eq("omenId", omenId).eq("itemId", itemId)).first();
     if (dup) return false;
     const now = Date.now();
-    await ctx.db.insert("omenMatches", { userId, omenId, itemId, reason: reason.slice(0, 160), via, seen: false, createdAt: now });
+    await ctx.db.insert("omenMatches", { userId, omenId, itemId, reason: clip(reason, 160), via, seen: false, createdAt: now });
     await ctx.db.patch(omenId, { matchCount: omen.matchCount + 1, lastMatchAt: now });
     return true;
   },

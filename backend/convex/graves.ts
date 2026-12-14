@@ -9,6 +9,7 @@ import { faviconFor, normaliseFeedUrl } from "../lib/feeds/url";
 
 import { MAX_GRAVES_PER_USER } from "../lib/limits";
 import { deleteItemCascade } from "./items";
+import { clip } from "../lib/text";
 const MIN = 60_000;
 
 /** The fields the UI needs for a tombstone (no fetch internals like etag). */
@@ -254,7 +255,7 @@ export const create = internalMutation({
     const now = Date.now();
     return await ctx.db.insert("graves", {
       ...args,
-      title: args.title.slice(0, 200),
+      title: clip(args.title, 200),
       status: "alive",
       lastFetchedAt: now,
       nextFetchAt: now + 15 * MIN,
@@ -296,9 +297,9 @@ export const createMany = internalMutation({
         userId,
         feedUrl,
         siteUrl: f.siteUrl,
-        title: f.title.slice(0, 200) || feedUrl,
+        title: clip(f.title, 200) || feedUrl,
         iconUrl: faviconFor(f.siteUrl ?? feedUrl),
-        folder: f.folder?.slice(0, 60),
+        folder: f.folder ? clip(f.folder, 60) : undefined,
         status: "alive",
         nextFetchAt: now + created * 2_000,
         failureCount: 0,
@@ -358,7 +359,7 @@ export const recordSuccess = internalMutation({
       patch.lastModified = a.lastModified;
       if (a.format) patch.format = a.format;
       // OPML imports start with the OPML title; adopt the feed's real title once (customTitle still wins in the UI).
-      if (a.title && !g.lastFetchedAt) patch.title = a.title.slice(0, 200);
+      if (a.title && !g.lastFetchedAt) patch.title = clip(a.title, 200);
     }
     if (a.newFeedUrl && a.newFeedUrl !== g.feedUrl) {
       const clash = await ctx.db

@@ -3,6 +3,7 @@ import { decodeHTML } from "entities";
 import { sanitizeArticle } from "../sanitize";
 import { classifyTopic, type Topic } from "../topics";
 import { pickImage, type ImageCandidate } from "./image";
+import { clip } from "../text";
 
 export interface RawItem {
   guid?: string | null;
@@ -108,7 +109,7 @@ function stripTags(s: string): string {
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  const cut = s.slice(0, max - 1);
+  const cut = clip(s, max - 1);
   const space = cut.lastIndexOf(" ");
   return (space > max * 0.6 ? cut.slice(0, space) : cut) + "…";
 }

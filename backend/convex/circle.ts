@@ -13,6 +13,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { fail, requireUser } from "./lib/auth";
 import { classifyTopic, topicsOfInterests, type Topic } from "../lib/topics";
 import { scheduleLearn } from "./learning";
+import { clip } from "../lib/text";
 
 export const MAX_FOLLOWING = 500;
 export const FOLLOWS_PER_MINUTE = 30;
@@ -59,7 +60,7 @@ export async function recordShared(ctx: MutationCtx, publishId: Id<"publishes">)
   const item = p.itemId ? await ctx.db.get(p.itemId) : null;
   const draft = p.draftId ? await ctx.db.get(p.draftId) : null;
   const grave = item ? await ctx.db.get(item.graveId) : null;
-  const text = (p.text ?? draft?.text ?? "").trim().slice(0, 600);
+  const text = clip((p.text ?? draft?.text ?? "").trim(), 600);
   if (!text && !item) return;
 
   const postedAt = p.finishedAt ?? Date.now();
@@ -69,10 +70,10 @@ export async function recordShared(ctx: MutationCtx, publishId: Id<"publishes">)
     platform: p.platform,
     text,
     url: httpUrl(p.url),
-    itemTitle: item?.title.slice(0, 300),
+    itemTitle: (item ? clip(item.title, 300) : undefined),
     itemLink: httpUrl(item?.link),
     imageUrl: item?.imageUrl,
-    feedTitle: grave ? (grave.customTitle ?? grave.title).slice(0, 200) : undefined,
+    feedTitle: grave ? clip(grave.customTitle ?? grave.title, 200) : undefined,
     feedUrl: publicFeedUrl(grave?.feedUrl),
     topic: item?.topic ?? classifyTopic({ title: text }),
     postedAt,

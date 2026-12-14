@@ -3,6 +3,7 @@
 // Every function takes the credentials it needs, so this file holds no secrets and is easy to test.
 
 import { withShortsTag, type ConnectPlatform } from "./post";
+import { clip } from "../text";
 
 export type Creds = { clientId: string; clientSecret: string };
 export type Tokens = {
@@ -303,7 +304,7 @@ export async function publishLinkedInImagePost(accessToken: string, personId: st
       commentary: escapeLinkedIn(text),
       visibility: "PUBLIC",
       distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-      content: { media: { id: imageUrn, altText: altText.slice(0, 300) } },
+      content: { media: { id: imageUrn, altText: clip(altText, 300) } },
       lifecycleState: "PUBLISHED",
       isReshareDisabledByAuthor: false,
     }),
@@ -356,7 +357,7 @@ export async function publishLinkedInVideoPost(accessToken: string, personId: st
       commentary: escapeLinkedIn(text),
       visibility: "PUBLIC",
       distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-      content: { media: { id: videoUrn, title: title.slice(0, 200) } },
+      content: { media: { id: videoUrn, title: clip(title, 200) } },
       lifecycleState: "PUBLISHED",
       isReshareDisabledByAuthor: false,
     }),
@@ -406,8 +407,8 @@ export async function publishLinkedIn(accessToken: string, personId: string, tex
     payload.content = {
       article: {
         source: article.url,
-        title: article.title.slice(0, 400),
-        ...(article.description ? { description: article.description.slice(0, 4000) } : {}),
+        title: clip(article.title, 400),
+        ...(article.description ? { description: clip(article.description, 4000) } : {}),
         ...(thumbnail ? { thumbnail } : {}),
       },
     };
@@ -502,7 +503,7 @@ export async function publishTikTok(accessToken: string, title: string, descript
       post_mode: "DIRECT_POST",
       post_info: {
         title: [...title].slice(0, 90).join(""),
-        description: description.slice(0, 4000),
+        description: clip(description, 4000),
         privacy_level: o.privacyLevel,
         disable_comment: !o.allowComments,
         auto_add_music: true,
@@ -564,7 +565,7 @@ export async function publishTikTokVideo(accessToken: string, video: VideoFile, 
     headers,
     body: JSON.stringify({
       post_info: {
-        title: p.caption.slice(0, 2200),
+        title: clip(p.caption, 2200),
         privacy_level: p.privacyLevel,
         disable_comment: !p.allowComments,
         disable_duet: !p.allowDuet,
@@ -624,7 +625,7 @@ export async function publishYouTube(accessToken: string, video: VideoFile, meta
       "x-upload-content-length": String(size),
     },
     body: JSON.stringify({
-      snippet: { title: meta.title.trim().slice(0, 100), description: withShortsTag(meta.description, meta.short).slice(0, 5000), categoryId: "22" },
+      snippet: { title: clip(meta.title.trim(), 100), description: clip(withShortsTag(meta.description, meta.short), 5000), categoryId: "22" },
       status: { privacyStatus: meta.privacy, selfDeclaredMadeForKids: meta.madeForKids, embeddable: true },
     }),
     signal: AbortSignal.timeout(30_000),

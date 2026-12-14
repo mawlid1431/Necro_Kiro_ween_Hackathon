@@ -4,6 +4,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import type { Doc, Id } from "./_generated/dataModel";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { pickGrimoire, refFor, type GrimoireCandidate } from "../lib/ai/grimoire";
+import { clip } from "../lib/text";
 
 const DAY = 86_400_000;
 const MAX_MARKDOWN = 20_000;
@@ -33,7 +34,8 @@ export const update = mutation({
     const user = await requireUser(ctx);
     await requireOwned(ctx, user._id, grimoireId);
     if (markdown.length > MAX_MARKDOWN) fail("INVALID_INPUT", "That draft is too long.");
-    const title = markdown.match(/^#\s+(.+)$/m)?.[1]?.trim().slice(0, 120) || "Untitled Grimoire";
+    const heading = markdown.match(/^#\s+(.+)$/m)?.[1]?.trim();
+    const title = (heading && clip(heading, 120)) || "Untitled Grimoire";
     await ctx.db.patch(grimoireId, { markdown, title, updatedAt: Date.now() });
   },
 });
@@ -113,6 +115,6 @@ export const save = internalMutation({
   args: { userId: v.id("users"), weekOf: v.string(), title: v.string(), markdown: v.string(), itemIds: v.array(v.id("items")), model: v.string() },
   handler: async (ctx, a): Promise<Id<"grimoires">> => {
     for (const id of a.itemIds) await requireOwned(ctx, a.userId, id);
-    return await ctx.db.insert("grimoires", { ...a, title: a.title.slice(0, 120), markdown: a.markdown.slice(0, MAX_MARKDOWN), updatedAt: Date.now() });
+    return await ctx.db.insert("grimoires", { ...a, title: clip(a.title, 120), markdown: clip(a.markdown, MAX_MARKDOWN), updatedAt: Date.now() });
   },
 });

@@ -29,6 +29,7 @@ import { grantLabel } from "../lib/mcpOAuth";
 import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
 import { parseScheduleAt, zoned } from "../lib/social/time";
+import { clip } from "../lib/text";
 
 /** Posts an AI assistant may create per key per hour (on top of the daily cap and the user's own hourly caps). */
 export const MCP_POSTS_PER_HOUR_PER_KEY = 10;
@@ -210,7 +211,7 @@ export const posts = query({
       delivery: r.mode ?? "auto",
       at: new Date(r.at ?? r.createdAt).toISOString(),
       atSingapore: zoned(r.at ?? r.createdAt).singapore,
-      text: (r.text ?? "").slice(0, 300),
+      text: clip(r.text ?? "", 300),
       hasImage: !!r.imageId,
       url: r.url ?? null,
       error: r.error ?? null,
@@ -455,7 +456,7 @@ export const auditRefusal = mutation({
     const key = await ctx.db.get(keyId);
     if (!key || key.userId !== userId) return; // not this user's key: nothing to record
     const keyLabel = "prefix" in key ? key.prefix : grantLabel(key._id);
-    await audit(ctx, { userId, keyId, keyLabel, tool: tool.slice(0, 40), postId: postId?.slice(0, 64), status: "refused", message: message.slice(0, 200) });
+    await audit(ctx, { userId, keyId, keyLabel, tool: tool.slice(0, 40), postId: postId?.slice(0, 64), status: "refused", message: clip(message, 200) });
   },
 });
 

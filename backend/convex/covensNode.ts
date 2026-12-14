@@ -6,6 +6,7 @@ import { internal } from "./_generated/api";
 import { checkUrl, safeFetch } from "../lib/security/ssrf";
 import { parseAnyFeed } from "../lib/feeds/any";
 import { normaliseFeedUrl } from "../lib/feeds/url";
+import { clip } from "../lib/text";
 
 type SubscribeResult = { created: number; duplicates: number; skipped: number; collection: string };
 
@@ -23,7 +24,7 @@ export const subscribeAll = action({
     for (const f of c.feeds) {
       try {
         checkUrl(f.feedUrl);
-        feeds.push({ title: f.title, feedUrl: f.feedUrl, siteUrl: f.siteUrl, folder: c.title.slice(0, 60) });
+        feeds.push({ title: f.title, feedUrl: f.feedUrl, siteUrl: f.siteUrl, folder: clip(c.title, 60) });
       } catch {
         blocked++;
       }
@@ -96,7 +97,7 @@ export const seedStarters = internalAction({
           const res = await safeFetch(url, { timeoutMs: 8_000 });
           const feed = parseAnyFeed(res.body, { feedUrl: res.url, fetchedAt: Date.now() });
           if (!feed.items.length) throw new Error("empty");
-          feeds.push({ feedUrl: normaliseFeedUrl(res.url), title: feed.title.slice(0, 200), siteUrl: feed.siteUrl ?? undefined });
+          feeds.push({ feedUrl: normaliseFeedUrl(res.url), title: clip(feed.title, 200), siteUrl: feed.siteUrl ?? undefined });
         } catch {
           dropped.push(url);
         }
