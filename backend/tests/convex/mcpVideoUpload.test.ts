@@ -18,6 +18,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { CHUNK_BASE64_MAX, CHUNK_BYTES, UPLOAD_TTL_MS, chunkCountFor, decodeBase64Chunk, missingChunks, sniffVideo, videoVerdict } from "../../lib/media/videoUpload";
 import { MAX_VIDEO_BYTES } from "../../lib/social/post";
 import { seal } from "../../lib/social/crypto";
+import { CLOUD, cloudFetch, fakeCloudinary } from "./fakeCloudinary";
 
 // The SSRF-safe fetcher's network (undici): a test answers instead, and every URL it was asked for is recorded.
 const net = vi.hoisted(() => ({ handler: null as null | ((url: string) => Response), calls: [] as string[] }));
@@ -77,7 +78,7 @@ beforeEach(() => {
   net.handler = null;
   net.calls = [];
 });
-const ENV = ["MCP_SERVER_SECRET", "SOCIAL_TOKEN_KEY", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"];
+const ENV = ["MCP_SERVER_SECRET", "SOCIAL_TOKEN_KEY", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", ...Object.keys(CLOUD)];
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -236,6 +237,74 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
       expect(ttInit.source_info.video_size).toBe(bytes.length);
     },
   );
+
+  it("with Cloudinary: Claude's video waits on Cloudinary (not in Convex) while a post needs it, posting reads it from there, and it is deleted once posted", async () => {
+    Object.assign(process.env, CLOUD, { SOCIAL_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"), TIKTOK_CLIENT_KEY: "k", TIKTOK_CLIENT_SECRET: "s", YOUTUBE_CLIENT_ID: "id", YOUTUBE_CLIENT_SECRET: "s" });
+    const cloud = fakeCloudinary();
+    const sent: { url: string; body?: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      cloudFetch(cloud, (url, init) => {
+        sent.push({ url, body: typeof init?.body === "string" ? init.body : undefined });
+        if (url.includes("/youtube/v3/videos?uploadType=resumable")) return new Response(null, { status: 200, headers: { location: "https://upload.mock-youtube.test/s1" } });
+        if (url.startsWith("https://upload.mock-youtube.test/")) return Response.json({ id: "ytc1", status: { privacyStatus: "unlisted" } });
+        if (url.includes("/creator_info/query/")) return Response.json({ data: { creator_nickname: "alice", privacy_level_options: ["SELF_ONLY"], max_video_post_duration_sec: 600 }, error: { code: "ok" } });
+        if (url.includes("/post/publish/video/init/")) return Response.json({ data: { publish_id: "tt1", upload_url: "https://upload.mock-tiktok.test/u1" }, error: { code: "ok" } });
+        if (url.startsWith("https://upload.mock-tiktok.test/")) return new Response(null, { status: 201 });
+        if (url.includes("/status/fetch/")) return Response.json({ data: { status: "PUBLISH_COMPLETE", publicaly_available_post_id: ["7400000000000000002"] }, error: { code: "ok" } });
+        return new Response("unexpected request in test", { status: 500 });
+      }),
+    );
+    const { t, userId, call } = await connect();
+    for (const platform of ["youtube", "tiktok"] as const) {
+      await t.run((ctx) => ctx.db.insert("connections", { userId, platform, accountId: `${platform}1`, name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now() }));
+    }
+    const stored = () =>
+      t.run(async (ctx) => ({
+        uploads: (await ctx.db.query("uploads").collect()).map((u) => ({ cloud: !!u.cloud })),
+        chunks: (await ctx.db.query("videoUploadChunks").collect()).length,
+        convexFiles: (await ctx.db.system.query("_storage").collect()).length,
+      }));
+
+    // 1. Packets over MCP → joined → on Cloudinary; Convex keeps only the link.
+    const done = await call("finish_video_upload", { uploadId: await sendAll(call, VERTICAL_720) });
+    expect(done.isError, JSON.stringify(done.data)).toBe(false);
+    expect(done.data.previewUrl).toMatch(/^https:\/\/res\.cloudinary\.test\/necro-test\/video\/upload\//);
+    expect([...cloud.assets.values()].map((a) => a.bytes)).toEqual([VERTICAL_720]);
+    expect(await stored()).toEqual({ uploads: [{ cloud: true }], chunks: 0, convexFiles: 0 });
+
+    // 2. Scheduled for later: it stays on Cloudinary, even through the hourly sweep a day later.
+    const draft = await call("draft_post", {
+      text: "Necro, uploaded through MCP and kept on Cloudinary until it goes out.",
+      platforms: ["youtube", "tiktok"],
+      imageId: done.data.videoId,
+      youtubeTitle: "Necro via Cloudinary",
+      youtubePrivacy: "unlisted",
+      youtubeShort: true,
+      ...tiktokChoices,
+    });
+    expect(draft.isError, JSON.stringify(draft.data)).toBe(false);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const at = new Date(Math.ceil((Date.now() + 2 * 3_600_000) / 60_000) * 60_000).toISOString();
+    const scheduled = await call("schedule_post", { postId: draft.data.postId, scheduleAt: at, confirm: true });
+    expect(scheduled.isError, JSON.stringify(scheduled.data)).toBe(false);
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    await t.mutation(internal.media.sweep, {});
+    expect(cloud.assets.size).toBe(1);
+
+    // 3. Its time comes: both posts read the video from Cloudinary, go out, and the video is deleted everywhere.
+    const rows = await t.run((ctx) => ctx.db.query("publishes").collect());
+    expect(rows.map((r) => r.status)).toEqual(["scheduled", "scheduled"]);
+    for (const r of rows) await t.action(internal.socialNode.runScheduled, { publishId: r._id });
+    await t.finishAllScheduledFunctions(() => {});
+    const post = await call("get_post", { postId: scheduled.data.postId });
+    expect(post.data.perPlatform.map((p: { status: string }) => p.status)).toEqual(["posted", "posted"]);
+    expect(cloud.calls.filter((c) => c === "get").length).toBeGreaterThanOrEqual(2);
+    expect(JSON.parse(sent.find((r) => r.url.includes("/video/init/"))!.body!).source_info.video_size).toBe(VERTICAL_720.length);
+    expect(cloud.assets.size).toBe(0);
+    expect(cloud.calls).toContain("destroy video");
+    expect(await stored()).toEqual({ uploads: [], chunks: 0, convexFiles: 0 });
+  });
 
   it("one full chunk fits through the real MCP HTTP transport (4 MiB body limit); an oversized body gets 413", async () => {
     const { WebStandardStreamableHTTPServerTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/server/webStandardStreamableHttp.js");

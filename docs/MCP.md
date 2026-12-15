@@ -263,6 +263,24 @@ it; an optional per-chunk `sha256` catches a damaged chunk at once. Limits: a li
 key (2,400 per user), 50 uploads a day. Unfinished uploads are deleted 1 hour after they start (a scheduled expiry,
 plus a 15-minute cron sweep). Failures are logged (`ev: "mcp-video"`) and written to the audit log as refused calls.
 
+### Where media lives, and for how long (`convex/media.ts`, `convex/mediaNode.ts`, `lib/media/cloudinary.ts`)
+
+Necro does not keep post media. Every image and video (web upload, upload link, chunks over MCP, `videoUrl`) lands in
+Convex storage only for the moment it is checked (videos are inspected there), then `mediaNode.offload` moves it to
+Cloudinary (`necro/<userId>/<storageId>`, signed REST upload, byte count checked) and deletes the Convex copy. The
+`uploads` row keeps the Cloudinary link; the storageId stays the media id every post, draft and tool uses. Chunks
+sent over MCP are deleted as soon as `finish_video_upload` has joined them.
+
+A file is kept while a post or draft needs it: scheduled, posting or reminder (`due`) posts, a failed post for 7 days
+(so it can be retried), an MCP draft (`postDrafts`) or a YouTube draft, and an upload not used yet for 24 hours.
+When a post goes out (`finishPublish`, `markShared`) or is cancelled, `media.release` deletes the file at once if
+nothing else needs it: the upload row, any Convex copy and the Cloudinary asset. The hourly `media.sweep` deletes
+anything left over; deleting an account deletes its media too. Posting reads the bytes back from Cloudinary
+(YouTube and TikTok get the file itself; Instagram gets the link). If Cloudinary is down the file simply stays in
+Convex and still works; the half-hourly `mediaNode.offloadPending` retries (5 tries). Without `CLOUDINARY_CLOUD_NAME`,
+`CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` nothing moves. Cloudinary's Free plan caps videos at 100 MB, so
+that is Necro's video limit everywhere.
+
 **Which accounts:** when you name a platform ("post this to LinkedIn"), only that one is used. When you say "my
 accounts", the assistant uses the connected ones from `list_connections` and asks before adding reminder-only ones.
 
