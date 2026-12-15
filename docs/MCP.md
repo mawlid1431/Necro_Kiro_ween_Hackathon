@@ -188,6 +188,10 @@ write function re-checks the scope itself. Every tool carries MCP annotations (`
 | `set_interests` / `set_voice` / `set_omens` | interests[] / voice fields / `add[]`, `remove[]` | The setup steps and watched topics (same helpers as Settings) |
 | `update_settings` / `set_briefing_time` | language, time zone, hour, display name, private mode / `hour` | Settings (`users.setPreferencesFor`) |
 | `upload_post_image` | nothing → `uploadUrl`, then `storageId`; or `imageUrl`; or `imageBase64` + `mimeType` | `{ imageId, imageUrl, previewUrl }` |
+| `upload_post_video` | nothing → `uploadUrl`, then `storageId`; or `videoUrl` (public https) | `{ videoId, width, height, durationSec, fps, hasAudio, checks }` |
+| `start_video_upload` | `fileName`, `mimeType`, `totalBytes`, `sha256`, `chunkSize?` | `{ uploadId, chunkSize, chunkCount, expiresAt }` (no request to storage needed) |
+| `upload_video_chunk` | `uploadId`, `index`, `dataBase64`, `sha256?` | `{ received, bytesSoFar, missing, missingCount }`; re-sending an index replaces it |
+| `finish_video_upload` | `uploadId` | Joins, checks size + SHA-256 + the video itself, stores it: `{ videoId, width, height, durationSec, fps, hasAudio, checks }` |
 | `draft_post` | `text`, `platforms[]`, `imageId?` or `imageUrl?`, `sourceItemId?` | A **draft** (`postDrafts`): postId, status `draft`, per-platform characters and delivery. Nothing is sent |
 | `generate_post_from_item` | `itemId`, `platform` | Resurrect in the user's voice, saved as a draft |
 | `schedule_post` / `reschedule_post` | `postId`, `scheduleAt` (ISO 8601; no zone = Singapore) | Queues the draft through `social.composeFor` at that minute, or moves a queued post |
@@ -234,6 +238,30 @@ An image you paste into a chat app (claude.ai, ChatGPT) is shown to the model as
 send on, so the assistant cannot forward it. Use a link, or upload it in Necro's composer. Whatever the route, Necro
 checks the file's own bytes (PNG or JPEG, up to 5 MB) before it can be posted, and the returned `previewUrl` lets the
 assistant show you the exact image before you approve the post.
+
+### How a video gets into Necro (and what to do when the upload link is blocked)
+
+`upload_post_video {}` returns a one-time `uploadUrl` on Convex storage (`*.convex.cloud`). Assistants whose sandbox
+only allows the MCP connection get HTTP 403 there. The server instructions and tool descriptions tell them: **"If you
+cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload.
+Everything goes through this MCP connection."**
+
+| Route | Calls | Notes |
+|---|---|---|
+| Storage link (fastest) | `upload_post_video {}` → `curl -X POST -H 'Content-Type: video/mp4' --data-binary @v.mp4 '<uploadUrl>'` → `upload_post_video { storageId }` | Unchanged |
+| MCP only (`convex/mcpVideo.ts`, `mcpVideoNode.ts`) | `start_video_upload` → `upload_video_chunk` for every index → `finish_video_upload` | Chunks of 512 KiB by default (`chunkSize` 16 KiB–512 KiB). A 512 KiB chunk is ~0.7 MB of JSON; the live endpoint takes up to 4.5 MB (Vercel answers `413 FUNCTION_PAYLOAD_TOO_LARGE` above that) and the MCP SDK 4 MiB |
+| Public link | `upload_post_video { videoUrl }` | https only on every redirect, private/local/link-local addresses blocked (`lib/security/ssrf.ts`), 200 MB cap, 45 s limit, Content-Type must be a video or octet-stream |
+
+Chunks live in `videoUploadChunks` (one ≤512 KiB `bytes` row each) until `finish_video_upload` joins them in a Node
+action, checks the total size and the SHA-256 given at start, sniffs MP4/MOV/WebM from the bytes (a mismatch with
+`mimeType` is refused), reads the real facts (`lib/media/mp4.ts`), refuses anything under 360 px or 1 s, stores the
+file and registers it in `uploads` with its facts (so `check_post_quality` sees them at once). Per platform it reports
+Shorts (vertical or square, ≤3 min), TikTok (23–60 fps, ≤10 min) and LinkedIn (MP4, 3 s–10 min). Finishing again
+returns the same `videoId`; a damaged upload is discarded. Chunks may arrive in any order; re-sending an index replaces
+it; an optional per-chunk `sha256` catches a damaged chunk at once. Limits: a live write key owned by the user (an
+`uploadId` is only visible to the user who started it), 3 unfinished uploads per user, 1,200 chunk calls an hour per
+key (2,400 per user), 50 uploads a day. Unfinished uploads are deleted 1 hour after they start (a scheduled expiry,
+plus a 15-minute cron sweep). Failures are logged (`ev: "mcp-video"`) and written to the audit log as refused calls.
 
 **Which accounts:** when you name a platform ("post this to LinkedIn"), only that one is used. When you say "my
 accounts", the assistant uses the connected ones from `list_connections` and asks before adding reminder-only ones.

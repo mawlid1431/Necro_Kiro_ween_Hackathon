@@ -257,6 +257,16 @@ export function Docs() {
               </div>
             ))}
           </dl>
+          <h3 className="mt-8 text-body font-semibold text-ink">{copy.posting.videoRoutesTitle}</h3>
+          <dl className="mt-3 flex flex-col divide-y divide-line rounded-2xl border border-line bg-surface shadow-[var(--card-shadow)]">
+            {copy.posting.videoRoutes.map(([where, how]) => (
+              <div key={where} className="grid gap-1 px-4 py-3 sm:grid-cols-[14rem_minmax(0,1fr)] sm:gap-4">
+                <dt className="text-meta font-semibold text-ink">{where}</dt>
+                <dd className="text-meta text-copy">{how}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 max-w-2xl text-meta text-copy">{copy.posting.videoNote}</p>
           <h3 className="mt-8 text-body font-semibold text-ink">{copy.posting.platformsTitle}</h3>
           <p className="mt-2 max-w-2xl text-meta text-copy">{copy.posting.platforms}</p>
         </Section>
