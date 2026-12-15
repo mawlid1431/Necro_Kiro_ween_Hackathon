@@ -305,9 +305,9 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     expect(cloud.calls).toContain("destroy video");
     // Only a "deleted" row stays (no link, kept 30 days for the log); the post says its media was removed.
     expect(await stored()).toEqual({ uploads: [{ cloud: true, status: "deleted", url: "none" }], chunks: 0, convexFiles: 0 });
-    expect(await t.run(async (ctx) => (await ctx.db.query("publishes").collect()).map((r) => [r.imageId, !!r.mediaRemovedAt]))).toEqual([
-      [undefined, true],
-      [undefined, true],
+    expect(await t.run(async (ctx) => (await ctx.db.query("publishes").collect()).map((r) => [r.imageId ?? null, !!r.mediaRemovedAt]))).toEqual([
+      [null, true],
+      [null, true],
     ]);
   });
 
@@ -582,8 +582,8 @@ describe("the two-step upload is unchanged", () => {
     for (const n of ["upload_post_video", "start_video_upload"]) expect(tools.find((x) => x.name === n)!.description, n).toContain(wording);
     // The order an agent should try: videoUrl, then the chunked tools, then the uploadUrl.
     const video = tools.find((x) => x.name === "upload_post_video")!.description!;
-    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. "));
-    expect(video.indexOf("B. ")).toBeLessThan(video.indexOf("C. Call with no arguments for a one-time uploadUrl"));
+    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. A file only you have"));
+    expect(video.indexOf("B. A file only you have")).toBeLessThan(video.indexOf("C. Call with no arguments for a one-time uploadUrl"));
     const chunk = tools.find((x) => x.name === "upload_video_chunk")!;
     expect(Object.keys((chunk.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(["uploadId", "index", "dataBase64", "chunkSha256"]));
     for (const n of ["start_video_upload", "upload_video_chunk", "finish_video_upload"]) expect(tools.find((x) => x.name === n), n).toBeDefined();
