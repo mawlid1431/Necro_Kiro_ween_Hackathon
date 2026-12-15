@@ -23,7 +23,9 @@ import {
   VIDEO_NEXT,
   chunkCountFor,
   chunkSizeAt,
+  chunkSizeError,
   decodeBase64Chunk,
+  missingChunks,
   humanMb,
   totalBytesError,
   videoTypeOf,
@@ -75,6 +77,11 @@ export async function videoResult(ctx: QueryCtx | MutationCtx, row: Doc<"uploads
     previewUrl: await ctx.storage.getUrl(row.storageId),
     contentType: row.contentType,
     bytes: row.size,
+    width: facts?.width ?? null,
+    height: facts?.height ?? null,
+    durationSec: facts?.durationSec ?? null,
+    fps: facts?.fps ?? null,
+    hasAudio: facts?.hasAudio ?? null,
     media: facts ? { ...facts, summary: verdict.summary } : null,
     checks: verdict.checks,
     ...(verdict.note ? { note: verdict.note } : {}),
@@ -112,7 +119,7 @@ async function purgeFirst(ctx: MutationCtx, uploadId: Id<"videoUploads">) {
 // ---------- start_video_upload ----------
 
 export const start = mutation({
-  args: { ...keyed, fileName: v.string(), mimeType: v.string(), totalBytes: v.number(), sha256: v.string() },
+  args: { ...keyed, fileName: v.string(), mimeType: v.string(), totalBytes: v.number(), sha256: v.string(), chunkSize: v.optional(v.number()) },
   handler: async (ctx, a) => {
     const key = await writeKey(ctx, a.secret, a.userId, a.keyId);
     const type = videoTypeOf(a.mimeType);
@@ -125,10 +132,13 @@ export const start = mutation({
     if (!/^[0-9a-f]{64}$/.test(sha256)) fail("INVALID_INPUT", "sha256 must be the 64-character hex SHA-256 of the whole file (sha256sum or shasum -a 256 prints it).");
     const fileName = clip(a.fileName.replace(/[\u0000-\u001f\u007f]/g, "").trim(), 200);
     if (!fileName) fail("INVALID_INPUT", "Give the file's name, e.g. video.mp4.");
+    const chunkSize = a.chunkSize ?? CHUNK_BYTES;
+    const chunkError = chunkSizeError(chunkSize, a.totalBytes);
+    if (chunkError) fail("INVALID_INPUT", chunkError);
     await underUploadCaps(ctx, a.userId, true);
 
     const now = Date.now();
-    const chunkCount = chunkCountFor(a.totalBytes);
+    const chunkCount = chunkCountFor(a.totalBytes, chunkSize);
     const uploadId = await ctx.db.insert("videoUploads", {
       userId: a.userId,
       keyId: a.keyId,
@@ -136,9 +146,9 @@ export const start = mutation({
       mimeType: type,
       totalBytes: a.totalBytes,
       sha256,
-      chunkSize: CHUNK_BYTES,
+      chunkSize,
       chunkCount,
-      received: 0,
+      got: [],
       status: "open",
       createdAt: now,
       expiresAt: now + UPLOAD_TTL_MS,
@@ -147,12 +157,12 @@ export const start = mutation({
     await audit(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix, tool: "start_video_upload", status: "ok", message: clip(`${fileName}, ${humanMb(a.totalBytes)}, ${chunkCount} chunks`, 200) });
     return {
       uploadId,
-      chunkSize: CHUNK_BYTES,
+      chunkSize,
       chunkCount,
       totalBytes: a.totalBytes,
       expiresAt: new Date(now + UPLOAD_TTL_MS).toISOString(),
       next:
-        `Send chunk 0 to ${chunkCount - 1} in order with upload_video_chunk: chunk i is bytes [i × ${CHUNK_BYTES}, (i + 1) × ${CHUNK_BYTES}) of the ` +
+        `Send chunks 0 to ${chunkCount - 1} with upload_video_chunk: chunk i is bytes [i × ${chunkSize}, (i + 1) × ${chunkSize}) of the ` +
         "file as standard base64 (the last chunk is the rest). Then call finish_video_upload.",
     };
   },
@@ -161,7 +171,7 @@ export const start = mutation({
 // ---------- upload_video_chunk ----------
 
 export const chunk = mutation({
-  args: { ...keyed, uploadId: v.string(), index: v.number(), dataBase64: v.string() },
+  args: { ...keyed, uploadId: v.string(), index: v.number(), dataBase64: v.string(), sha256: v.optional(v.string()) },
   handler: async (ctx, a) => {
     await liveKey(ctx, a.secret, a.userId, a.keyId, true);
     if (!(await hitLimit(ctx, `mcpchunk:${a.keyId}`, CHUNK_CALLS_PER_HOUR, HOUR))) {
@@ -176,13 +186,12 @@ export const chunk = mutation({
     if (!Number.isInteger(index) || index < 0 || index >= up.chunkCount) {
       fail("INVALID_INPUT", `index must be a whole number from 0 to ${up.chunkCount - 1} for this upload (${up.chunkCount} chunks).`);
     }
-    if (index > up.received) fail("INVALID_INPUT", `Chunks go in order: send chunk ${up.received} next (chunk ${index} comes later).`);
     if (a.dataBase64.length > CHUNK_BASE64_MAX + CHUNK_BASE64_MAX / 16) {
       fail("INVALID_INPUT", `dataBase64 is too long: one chunk is at most ${CHUNK_BYTES} bytes (${CHUNK_BASE64_MAX} base64 characters).`);
     }
     const bytes = decodeBase64Chunk(a.dataBase64);
     if (!bytes) fail("INVALID_INPUT", `Chunk ${index} is not valid base64 (standard alphabet A-Z a-z 0-9 + /, with = padding). Send it again.`);
-    const want = chunkSizeAt(up.totalBytes, index);
+    const want = chunkSizeAt(up.totalBytes, index, up.chunkSize);
     if (bytes.length !== want) {
       const last = index === up.chunkCount - 1;
       fail(
@@ -191,22 +200,31 @@ export const chunk = mutation({
           `Cut the file at multiples of chunkSize (${up.chunkSize}) and send it again.`,
       );
     }
+    if (a.sha256 !== undefined) {
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+      const hex = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+      if (hex !== a.sha256.trim().toLowerCase()) fail("INVALID_INPUT", `Chunk ${index} arrived damaged: its SHA-256 does not match the sha256 sent with it. Send this chunk again.`);
+    }
 
     const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const existing = await ctx.db.query("videoUploadChunks").withIndex("by_upload_index", (q) => q.eq("uploadId", up._id).eq("index", index)).unique();
     if (existing) await ctx.db.patch(existing._id, { data, size: bytes.length });
     else await ctx.db.insert("videoUploadChunks", { uploadId: up._id, index, size: bytes.length, data });
-    const received = index === up.received ? up.received + 1 : up.received;
-    if (received !== up.received) await ctx.db.patch(up._id, { received });
+    const got = up.got.includes(index) ? up.got : [...up.got, index];
+    if (got !== up.got) await ctx.db.patch(up._id, { got });
+    const missing = missingChunks(up.chunkCount, got);
+    const bytesSoFar = got.reduce((n, i) => n + chunkSizeAt(up.totalBytes, i, up.chunkSize), 0);
     return {
       uploadId: up._id,
       index,
       replaced: !!existing,
-      received,
+      received: got.length,
       chunkCount: up.chunkCount,
-      bytesSoFar: Math.min(received * up.chunkSize, up.totalBytes),
+      bytesSoFar,
       totalBytes: up.totalBytes,
-      next: received === up.chunkCount ? "Every chunk is in: call finish_video_upload." : `Send chunk ${received} next.`,
+      missing: missing.slice(0, 50), // the first 50; missingCount has them all
+      missingCount: missing.length,
+      next: missing.length ? `Send chunk ${missing[0]} next.` : "Every chunk is in: call finish_video_upload.",
     };
   },
 });
@@ -226,8 +244,10 @@ export const claimFinish = mutation({
     if (up.status === "assembling" && (up.claimedAt ?? 0) > Date.now() - CLAIM_STALE_MS) {
       fail("LIMIT", "Necro is still putting this video together. Call finish_video_upload again in a few seconds.");
     }
-    if (up.received < up.chunkCount) {
-      fail("INVALID_INPUT", `Missing chunks: Necro has ${up.received} of ${up.chunkCount}. Send chunk ${up.received} next with upload_video_chunk, then finish again.`);
+    const missing = missingChunks(up.chunkCount, up.got);
+    if (missing.length) {
+      const list = missing.length > 20 ? `${missing.slice(0, 20).join(", ")} and ${missing.length - 20} more` : missing.join(", ");
+      fail("INVALID_INPUT", `Missing chunks: ${list} (Necro has ${up.got.length} of ${up.chunkCount}). Send them with upload_video_chunk, then finish again.`);
     }
     await ctx.db.patch(up._id, { status: "assembling", claimedAt: Date.now() });
     return {
@@ -295,7 +315,7 @@ export const releaseClaim = internalMutation({
 
 async function expireOne(ctx: MutationCtx, up: Doc<"videoUploads">) {
   if (up.status !== "done") {
-    console.log(JSON.stringify({ ev: "mcp-video", upload: up._id, status: "expired", step: up.status, received: up.received, of: up.chunkCount }));
+    console.log(JSON.stringify({ ev: "mcp-video", upload: up._id, status: "expired", step: up.status, received: up.got.length, of: up.chunkCount }));
   }
   await ctx.db.delete(up._id);
   await purgeFirst(ctx, up._id);

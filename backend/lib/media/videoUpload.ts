@@ -18,7 +18,7 @@ export const CHUNK_BASE64_MAX = Math.ceil(CHUNK_BYTES / 3) * 4;
 export const UPLOAD_TTL_MS = 3_600_000;
 /** Uploads one user may have open at once (each holds up to 200 MB of chunks until finished or expired). */
 export const MAX_OPEN_UPLOADS = 3;
-/** upload_video_chunk calls per key per hour: three full 200 MB uploads (400 chunks each). Per user: twice that. */
+/** upload_video_chunk calls per key per hour (three full 200 MB uploads at 512 KiB). Per user: twice that. */
 export const CHUNK_CALLS_PER_HOUR = 1_200;
 /** The shorter side of a video, in pixels, below which no platform takes it (TikTok's minimum). */
 export const MIN_VIDEO_SIDE = 360;
@@ -32,9 +32,33 @@ export const VIDEO_NEXT =
   "Pass videoId as imageId to draft_post: for YouTube add youtubeTitle (youtubeShort: true for a Short); for TikTok call " +
   "get_tiktok_creator_info and ask the user for the TikTok choices; LinkedIn needs nothing extra (MP4 only). Nothing is posted yet.";
 
-export const chunkCountFor = (totalBytes: number) => Math.ceil(totalBytes / CHUNK_BYTES);
-/** The exact size chunk `index` must have: CHUNK_BYTES, except the last one, which is the rest of the file. */
-export const chunkSizeAt = (totalBytes: number, index: number) => Math.min(CHUNK_BYTES, totalBytes - index * CHUNK_BYTES);
+/** The smallest chunk a client may ask for (an assistant that writes each chunk out as text needs small ones). */
+export const MIN_CHUNK_BYTES = 16 * 1024;
+/** Most chunks one upload may have (Convex arrays hold 8,192 values; this keeps the upload row small). */
+export const MAX_CHUNKS = 2_000;
+
+export const chunkCountFor = (totalBytes: number, chunkSize = CHUNK_BYTES) => Math.ceil(totalBytes / chunkSize);
+/** The exact size chunk `index` must have: chunkSize, except the last one, which is the rest of the file. */
+export const chunkSizeAt = (totalBytes: number, index: number, chunkSize = CHUNK_BYTES) => Math.min(chunkSize, totalBytes - index * chunkSize);
+
+/** Why a requested chunk size cannot be used for this file, or null. */
+export function chunkSizeError(chunkSize: number, totalBytes: number): string | null {
+  if (!Number.isInteger(chunkSize) || chunkSize < MIN_CHUNK_BYTES || chunkSize > CHUNK_BYTES) {
+    return `chunkSize must be a whole number of bytes from ${MIN_CHUNK_BYTES} to ${CHUNK_BYTES}.`;
+  }
+  if (chunkCountFor(totalBytes, chunkSize) > MAX_CHUNKS) {
+    return `With chunkSize ${chunkSize} this file needs more than ${MAX_CHUNKS} chunks. Use a chunkSize of at least ${Math.ceil(totalBytes / MAX_CHUNKS)}.`;
+  }
+  return null;
+}
+
+/** The chunk indexes not received yet, in order. */
+export function missingChunks(chunkCount: number, got: readonly number[]): number[] {
+  const have = new Set(got);
+  const out: number[] = [];
+  for (let i = 0; i < chunkCount; i++) if (!have.has(i)) out.push(i);
+  return out;
+}
 
 /** A declared video type in Necro's own spelling, or null when it is not one Necro posts. */
 export function videoTypeOf(mimeType: string): VideoType | null {
