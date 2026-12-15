@@ -79,10 +79,17 @@ export async function refineFor(
 
 /** The Resurrect editor: review the text as it is now, with the article and the attached video. */
 export const review = action({
-  args: { draftId: v.id("drafts"), platform: socialPlatform, text: v.string(), hashtags: v.array(v.string()), youtube: v.optional(youtubeOptions) },
-  handler: async (ctx, { draftId, platform, text, hashtags, youtube }): Promise<ReviewedReport> => {
+  args: {
+    draftId: v.id("drafts"),
+    platform: socialPlatform,
+    text: v.string(),
+    hashtags: v.array(v.string()),
+    youtube: v.optional(youtubeOptions),
+    video: v.optional(v.union(v.id("_storage"), v.null())),
+  },
+  handler: async (ctx, { draftId, platform, text, hashtags, youtube, video }): Promise<ReviewedReport> => {
     const userId: Id<"users"> = await ctx.runQuery(internal.users.currentId, {});
-    const c: QualityContext | null = await ctx.runQuery(internal.quality.draftContextFor, { userId, draftId, platform });
+    const c: QualityContext | null = await ctx.runQuery(internal.quality.draftContextFor, { userId, draftId, platform, video });
     if (!c) fail("NOT_FOUND", "That draft could not be found.");
     return await reviewInput(ctx, userId, { platform, text, hashtags, youtube, link: c.link, sourceText: c.sourceText, media: c.media });
   },

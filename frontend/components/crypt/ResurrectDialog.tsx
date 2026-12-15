@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { useUser } from "@clerk/nextjs";
@@ -14,7 +14,7 @@ import { PlatformIcon, type Platform, type SocialPlatform as AnyPlatform } from 
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Notice, Textarea } from "@/components/ui/field";
-import { connectors as names, resurrect as copy } from "@/lib/copy";
+import { bulk as bulkCopy, connectors as names, resurrect as copy, youtubeResurrect as ytCopy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { draftFor, finalPost, POST_LIMITS, postLength, type ArticlePlatform as SocialPlatform } from "@/lib/post";
@@ -22,12 +22,17 @@ import { copyText, shareByHand, shareSheet } from "@/lib/share";
 import { PostPreview, type Article } from "./PostPreview";
 import { ScheduleControl } from "./ScheduleControl";
 import { ModelBadge } from "@/components/ui/model-badge";
+import { YouTubeResurrect, type YouTubeDraftView } from "./YouTubeResurrect";
+import { BulkPublish, type BulkEntry } from "./BulkPublish";
+import { QualityReport } from "./QualityReport";
 
-type Draft = { _id: Id<"drafts">; platform: Platform; text: string; hashtags: string[]; status: string; ghost: boolean; model?: string };
+type Draft = { _id: Id<"drafts">; platform: Platform | "youtube"; text: string; hashtags: string[]; status: string; ghost: boolean; model?: string; youtube?: YouTubeDraftView["youtube"] };
 type PublishRow = { platform: AnyPlatform; status: "posting" | "posted" | "failed"; url?: string; note?: string; error?: string };
+type Tab = SocialPlatform | "youtube";
 
 const LIMITS: Record<SocialPlatform, number> = { linkedin: 1300, x: 280, instagram: 2200, tiktok: POST_LIMITS.tiktok };
 const ORDER: SocialPlatform[] = ["linkedin", "x", "instagram", "tiktok"];
+const TABS: Tab[] = [...ORDER, "youtube"];
 
 const hostOf = (u?: string) => {
   try {
@@ -222,6 +227,11 @@ export function ResurrectDialog({
   const raise = useAction(api.aiNode.raiseResurrect);
   const update = useMutation(api.drafts.update);
   const setStatus = useMutation(api.drafts.setStatus);
+  const scheduleDraft = useMutation(api.social.schedule);
+  const publishDraft = useAction(api.socialNode.publish);
+  const queueYouTube = useMutation(api.social.queueYouTubeDraft);
+  const [ytDirty, setYtDirty] = useState(false);
+  const onYtDirty = useCallback((d: boolean) => setYtDirty(d), []);
   // Live: a connection made in another tab, or a post finishing, shows up here at once.
   const connections = useQuery(api.social.list, open ? {} : "skip");
   const publishes = useQuery(api.social.publishesForItem, open ? { itemId } : "skip");
@@ -232,7 +242,7 @@ export function ResurrectDialog({
   const [error, setError] = useState<string | null>(null);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [flash, setFlash] = useState<string | null>(null);
-  const [tab, setTab] = useState<SocialPlatform>("linkedin");
+  const [tab, setTab] = useState<Tab>("linkedin");
   // The Web Share sheet exists on phones and some desktops; the server render assumes it does not.
   const canNativeShare = useSyncExternalStore(noSubscribe, () => typeof navigator.share === "function", () => false);
 
@@ -241,7 +251,7 @@ export function ResurrectDialog({
 
   // Raise automatically the first time the dialog opens for an item without drafts.
   useEffect(() => {
-    if (open && drafts.length === 0 && !busy && !error) void doRaise();
+    if (open && !drafts.some((d) => d.platform !== "youtube") && !busy && !error) void doRaise();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run on open only
   }, [open]);
 
@@ -259,12 +269,46 @@ export function ResurrectDialog({
   }
 
   const byPlatform = new Map(drafts.map((d) => [d.platform, d]));
+  const ytDraft = byPlatform.get("youtube");
   // The exact post: shared, copied, counted, previewed and posted from this one string.
   const full = (p: SocialPlatform, d: Draft, text: string) => finalPost(p, text, d.hashtags, article.link);
+  const textDrafts = drafts.filter((d) => d.platform !== "youtube");
+
+  // Bulk: every platform with why it can or cannot be scheduled / posted now. Each uses the text in its own tab.
+  const bulkEntries: BulkEntry[] = TABS.map((p) => {
+    const conn = connections?.find((c) => c.platform === p);
+    const connected = !!conn?.connected && conn.status !== "expired" && !conn.needsReconnect;
+    const st = postState?.find((x) => x.platform === p);
+    const locked = !!st?.posted || !!st?.pending;
+    if (p === "youtube") {
+      const blocked = !ytDraft ? bulkCopy.reasons.noDraft : locked ? bulkCopy.reasons.locked : !ytDraft.youtube?.videoId ? bulkCopy.reasons.needsVideo : ytDirty ? bulkCopy.reasons.unsavedYouTube : null;
+      return { platform: p, blocked, nowBlocked: connected ? null : bulkCopy.reasons.notConnected };
+    }
+    const d = byPlatform.get(draftFor(p));
+    const over = d ? postLength(p, full(p, d, edits[d._id] ?? d.text)) > LIMITS[p] : false;
+    const blocked = !d ? bulkCopy.reasons.noDraft : locked ? bulkCopy.reasons.locked : over ? bulkCopy.reasons.tooLong : null;
+    const nowBlocked = p === "tiktok" ? bulkCopy.reasons.tiktokChoices : connected && conn?.configured ? null : bulkCopy.reasons.notConnected;
+    return { platform: p, blocked, nowBlocked };
+  });
+
+  async function bulkAct(kind: "now" | "later", p: Tab, at?: number): Promise<string> {
+    if (p === "youtube") {
+      const r = await queueYouTube({ draftId: ytDraft!._id, at: kind === "later" ? at : undefined });
+      return kind === "now" ? bulkCopy.ok.sent : bulkCopy.ok[r.mode];
+    }
+    const d = byPlatform.get(draftFor(p))!;
+    const text = edits[d._id] ?? d.text;
+    if (kind === "later") {
+      const r = await scheduleDraft({ draftId: d._id, platform: p, text, at: at! });
+      return bulkCopy.ok[r.mode];
+    }
+    await publishDraft({ draftId: d._id, platform: p, text });
+    return bulkCopy.ok.sent;
+  }
 
   async function save(d: Draft) {
     const text = edits[d._id];
-    if (text === undefined) return;
+    if (text === undefined || d.platform === "youtube") return;
     try {
       await update({ draftId: d._id, text, hashtags: d.hashtags });
       setFlash(`${d._id}:saved`);
@@ -301,7 +345,7 @@ export function ResurrectDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={copy.title} description={copy.body} className="max-w-4xl">
-      {busy && drafts.length === 0 ? (
+      {busy && textDrafts.length === 0 ? (
         <p role="status" className="flex items-center gap-2 py-10 text-meta text-subtle">
           <Sparkles aria-hidden className="size-4 animate-pulse text-ecto-ink" /> {copy.working}
         </p>
@@ -312,20 +356,32 @@ export function ResurrectDialog({
         </div>
       ) : null}
 
-      {drafts.length ? (
-        <Tabs.Root value={tab} onValueChange={(v) => setTab(v as SocialPlatform)}>
+      {textDrafts.length ? <BulkPublish entries={bulkEntries} act={bulkAct} /> : null}
+
+      {textDrafts.length ? (
+        <Tabs.Root value={tab} onValueChange={(v) => setTab(v as Tab)}>
           <Tabs.List aria-label={copy.platformLabel} className="mb-4 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
-            {ORDER.map((p) => (
+            {TABS.map((p) => (
               <Tabs.Trigger
                 key={p}
                 value={p}
                 className="-mb-px flex shrink-0 items-center gap-2 border-b-2 border-transparent px-3 py-2 text-meta font-semibold text-subtle transition-colors hover:text-ink data-[state=active]:border-ecto-dim data-[state=active]:text-ink"
               >
                 <PlatformIcon platform={p} brand={tab === p} className={cn("size-4", tab !== p && "opacity-60")} />
-                {p === "tiktok" ? copy.tiktokTab : copy.platforms[p]}
+                {p === "tiktok" ? copy.tiktokTab : p === "youtube" ? ytCopy.tab : copy.platforms[p]}
               </Tabs.Trigger>
             ))}
           </Tabs.List>
+          <Tabs.Content value="youtube">
+            <YouTubeResurrect
+              itemId={itemId}
+              draft={ytDraft as YouTubeDraftView | undefined}
+              link={article.link}
+              conn={connections?.find((c) => c.platform === "youtube")}
+              state={postState?.find((x) => x.platform === "youtube")}
+              onDirty={onYtDirty}
+            />
+          </Tabs.Content>
           {ORDER.map((p) => {
             const d = byPlatform.get(draftFor(p));
             if (!d) return null;
@@ -396,9 +452,10 @@ export function ResurrectDialog({
                     ) : null}
                   </div>
                   {locked ? null : <ScheduleControl key={`${p}:${d._id}`} platform={p} draftId={d._id} text={text} disabled={over} auto={direct} />}
+                  <QualityReport draftId={d._id} platform={p} text={text} hashtags={d.hashtags} onRefined={(t) => setEdits((s) => ({ ...s, [d._id]: t }))} />
                   <div className="flex flex-wrap gap-2">
                     {edits[d._id] !== undefined && edits[d._id] !== d.text ? (
-                      <Button variant="ghost" size="sm" onClick={() => void save(d)} disabled={text.length > LIMITS[d.platform]}>
+                      <Button variant="ghost" size="sm" onClick={() => void save(d)} disabled={text.length > LIMITS[p]}>
                         {flash === `${d._id}:saved` ? copy.saved : copy.save}
                       </Button>
                     ) : null}

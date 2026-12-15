@@ -32,6 +32,7 @@
   --color-ecto-ink: #2f7346;
   --color-highlight: #f5a524;
   --color-danger: #c8343a;
+  --color-warn: #8a5300; /* candle, dark enough for text on white */
   /* Text on the bright ecto green stays dark in both themes. */
   --color-on-ecto: #0d0a14;
 
@@ -183,6 +184,7 @@
   --color-ecto-ink: #7cf29a;
   --color-highlight: #f5a524;
   --color-danger: #ff6b70;
+  --color-warn: #f5a524;
   --color-violet-haze: rgb(124 90 180 / 0.16);
   --fog-mist: rgb(124 90 180 / 0.1);
   --chart-grid: rgb(255 255 255 / 0.08);

@@ -69,23 +69,30 @@ export function draftInput(draft: Doc<"drafts">, platform: SocialPlatform, c: Qu
   };
 }
 
-/** Context for the Resurrect editor: it runs checkPost on the live text with this. */
+/**
+ * Context for the Resurrect editor: it runs checkPost on the live text with this. `video` is the video attached in
+ * the editor but not saved yet (null: removed); left out, the draft's saved video is used.
+ */
 export const contextForDraft = query({
-  args: { draftId: v.id("drafts"), platform: socialPlatform },
-  handler: async (ctx, { draftId, platform }): Promise<QualityContext | null> => {
+  args: { draftId: v.id("drafts"), platform: socialPlatform, video: v.optional(v.union(v.id("_storage"), v.null())) },
+  handler: async (ctx, { draftId, platform, video }): Promise<QualityContext | null> => {
     const user = await getCurrentUser(ctx);
     const draft = await ctx.db.get(draftId);
     if (!user || !draft || draft.userId !== user._id) return null;
-    return await draftContext(ctx, user._id, draft, platform);
+    const c = await draftContext(ctx, user._id, draft, platform);
+    if (platform !== "youtube" || video === undefined) return c;
+    return { ...c, media: video ? await mediaContext(ctx, user._id, video) : undefined };
   },
 });
 
 export const draftContextFor = internalQuery({
-  args: { userId: v.id("users"), draftId: v.id("drafts"), platform: socialPlatform },
-  handler: async (ctx, { userId, draftId, platform }): Promise<QualityContext | null> => {
+  args: { userId: v.id("users"), draftId: v.id("drafts"), platform: socialPlatform, video: v.optional(v.union(v.id("_storage"), v.null())) },
+  handler: async (ctx, { userId, draftId, platform, video }): Promise<QualityContext | null> => {
     const draft = await ctx.db.get(draftId);
     if (!draft || draft.userId !== userId) return null;
-    return await draftContext(ctx, userId, draft, platform);
+    const c = await draftContext(ctx, userId, draft, platform);
+    if (platform !== "youtube" || video === undefined) return c;
+    return { ...c, media: video ? await mediaContext(ctx, userId, video) : undefined };
   },
 });
 

@@ -293,7 +293,7 @@ export function YouTubeResurrect({
           </div>
         ) : null}
 
-        <QualityReport draftId={draft._id} platform="youtube" />
+        <QualityReport draftId={draft._id} platform="youtube" text={description} hashtags={draft.hashtags} youtube={meta} video={video.id ?? null} onRefined={setDescription} />
 
         {flash ? <Notice tone="ok">{copy.flash[flash as keyof typeof copy.flash]}</Notice> : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
