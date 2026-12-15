@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { catchError } from "next/error";
 import { useAction, useQuery } from "convex/react";
 import { AlertTriangle, CheckCircle2, ChevronDown, Info, Loader2, ShieldAlert, Sparkles, Wand2 } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
@@ -18,7 +19,18 @@ import { cn } from "@/lib/utils";
  * The quality check under a draft: rule-based scores for the text as it is being edited (with the article and the
  * real video facts from the server), an optional AI editor's review, and "Improve with AI" for a targeted edit.
  */
-export function QualityReport({
+export function QualityReport(props: Parameters<typeof QualityPanel>[0]) {
+  return (
+    <QualityGuard>
+      <QualityPanel {...props} />
+    </QualityGuard>
+  );
+}
+
+// A failing check (e.g. the backend not deployed yet) hides this panel only, never the whole page.
+const QualityGuard = catchError(() => <p className="text-meta text-subtle">{copy.unavailable}</p>);
+
+function QualityPanel({
   draftId,
   platform,
   text,

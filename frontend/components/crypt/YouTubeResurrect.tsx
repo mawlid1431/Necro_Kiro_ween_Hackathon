@@ -78,13 +78,13 @@ export function YouTubeResurrect({
   const [busy, setBusy] = useState<null | "save" | "now" | "later">(null);
 
   // A fresh draft from the server (written again, or first written) replaces the local copy.
-  const draftKey = draft?._id;
-  useEffect(() => {
+  const [draftKey, setDraftKey] = useState(draft?._id);
+  if (draftKey !== draft?._id) {
+    setDraftKey(draft?._id);
     setDescription(draft?.text ?? "");
     setMeta(fromDraft(draft));
     setVideo({ id: draft?.youtube?.videoId, url: draft?.youtube?.videoUrl });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the draft itself changes
-  }, [draftKey]);
+  }
 
   const dirty =
     !!draft &&

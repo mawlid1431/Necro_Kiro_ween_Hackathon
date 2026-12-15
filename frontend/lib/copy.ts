@@ -593,8 +593,15 @@ export const bulk = {
   },
 } as const;
 
+export const appError = {
+  title: "Something went wrong on this page",
+  retry: "Try again",
+  reload: "Reload the page",
+};
+
 export const quality = {
   heading: "Quality check",
+  unavailable: "The quality check is unavailable right now. Your draft is unaffected.",
   score: (n: number) => `${n}/100`,
   areas: { writing: "Writing", platform: "Platform fit", media: "Media", technical: "Technical", facts: "Facts" } as Record<string, string>,
   severity: { critical: "Must fix", warning: "Suggestion", info: "Note" } as Record<string, string>,
