@@ -36,7 +36,7 @@ async function setup() {
   /** A file as it is right after upload: in Convex storage, with its upload row. */
   const upload = (bytes: Uint8Array, type: string, ageMs = 0) =>
     t.run(async (ctx) => {
-      const storageId = await ctx.storage.store(new Blob([bytes], { type }));
+      const storageId = await ctx.storage.store(new Blob([new Uint8Array(bytes)], { type }));
       await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: bytes.length, createdAt: Date.now() - ageMs });
       return storageId;
     });

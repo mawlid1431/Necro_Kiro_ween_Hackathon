@@ -6,7 +6,7 @@ export const CLOUD = { CLOUDINARY_CLOUD_NAME: "necro-test", CLOUDINARY_API_KEY: 
 const CDN = "https://res.cloudinary.test/necro-test/";
 
 export type FakeCloudinary = {
-  assets: Map<string, { bytes: Uint8Array; type: "image" | "video" }>;
+  assets: Map<string, { bytes: Uint8Array<ArrayBuffer>; type: "image" | "video" }>;
   calls: string[];
   failUploads: boolean;
   /** Answers a request if it is Cloudinary's; null otherwise (so the test's own handler can answer it). */
@@ -26,16 +26,16 @@ export function fakeCloudinary(): FakeCloudinary {
         const form = init?.body as FormData;
         const params: Record<string, string> = {};
         let file: Blob | null = null;
-        for (const [k, v] of form.entries()) {
-          if (k === "file") file = v as Blob;
+        form.forEach((v, k) => {
+          if (k === "file" && v instanceof File && v.name) file = v; // like Cloudinary: a part without a file name is not a file
           else if (k !== "api_key" && k !== "signature") params[k] = String(v);
-        }
+        });
         if (cloud !== CLOUD.CLOUDINARY_CLOUD_NAME || form.get("api_key") !== CLOUD.CLOUDINARY_API_KEY) return Response.json({ error: { message: "Unknown API key" } }, { status: 401 });
         if (form.get("signature") !== (await sign(params, CLOUD.CLOUDINARY_API_SECRET))) return Response.json({ error: { message: "Invalid Signature" } }, { status: 401 });
         const publicId = params.public_id;
         if (op === "destroy") return Response.json({ result: fake.assets.delete(publicId) ? "ok" : "not found" });
         if (fake.failUploads) return Response.json({ error: { message: "Service unavailable" } }, { status: 503 });
-        const bytes = new Uint8Array(await file!.arrayBuffer());
+        const bytes = new Uint8Array(await (file as Blob | null)!.arrayBuffer());
         fake.assets.set(publicId, { bytes, type: type as "image" | "video" });
         return Response.json({ public_id: publicId, secure_url: `${CDN}${type}/upload/v1/${publicId}`, bytes: bytes.length, resource_type: type });
       }

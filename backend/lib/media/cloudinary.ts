@@ -53,7 +53,7 @@ async function call(cfg: CloudinaryConfig, path: string, form: FormData, timeout
 /** Stores the file as is (no transformation) under `publicId`; uploading the same id again replaces it. */
 export async function uploadAsset(cfg: CloudinaryConfig, file: Blob, o: { resourceType: ResourceType; publicId: string }): Promise<CloudAsset> {
   const form = await signedForm(cfg, { public_id: o.publicId, overwrite: "true" });
-  form.append("file", file);
+  form.append("file", file, o.resourceType === "video" ? "upload.mp4" : "upload.jpg"); // without a file name it is not sent as a file part
   const body = await call(cfg, `${o.resourceType}/upload`, form, UPLOAD_TIMEOUT_MS);
   const url = typeof body.secure_url === "string" ? body.secure_url : "";
   const bytes = typeof body.bytes === "number" ? body.bytes : -1;
