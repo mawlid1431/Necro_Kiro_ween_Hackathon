@@ -53,7 +53,7 @@ export const insert = internalMutation({
     if (active.length >= MAX_API_KEYS) {
       fail("LIMIT", `You can have up to ${MAX_API_KEYS} active keys. Revoke one first.`);
     }
-    await ctx.db.insert("apiKeys", args);
+    return await ctx.db.insert("apiKeys", args);
   },
 });
 

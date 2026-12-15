@@ -117,8 +117,10 @@ describe("omens", () => {
     const itemIds = await ingest([post("p1", "Postgres 18 released")]);
     await t.action(internal.omensNode.check, { userId: aliceId, itemIds });
     process.env.MCP_SERVER_SECRET = SECRET;
-    const mine = await t.query(api.mcp.getOmens, { secret: SECRET, userId: aliceId, limit: 10 });
-    const theirs = await t.query(api.mcp.getOmens, { secret: SECRET, userId: bobId, limit: 10 });
+    const aliceKey = await t.mutation(internal.apiKeys.insert, { userId: aliceId, name: "a", hash: "a".repeat(64), prefix: "necro_sk_aaaaaaaa" });
+    const bobKey = await t.mutation(internal.apiKeys.insert, { userId: bobId, name: "b", hash: "b".repeat(64), prefix: "necro_sk_bbbbbbbb" });
+    const mine = await t.query(api.mcp.getOmens, { secret: SECRET, userId: aliceId, keyId: aliceKey, limit: 10 });
+    const theirs = await t.query(api.mcp.getOmens, { secret: SECRET, userId: bobId, keyId: bobKey, limit: 10 });
     delete process.env.MCP_SERVER_SECRET;
     expect(mine.omens).toHaveLength(1);
     expect(mine.matches[0]).toMatchObject({ topic: "Postgres", via: "keyword", title: "Postgres 18 released" });

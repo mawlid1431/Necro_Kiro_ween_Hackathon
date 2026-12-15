@@ -75,7 +75,8 @@ describe("goal flow", () => {
     const auth = await t.mutation(api.mcp.authenticate, { hash, secret: SECRET });
     expect(auth).toMatchObject({ ok: true, userId });
     expect(key).toBeTruthy();
-    const graveList = await t.query(api.mcp.listGraves, { secret: SECRET, userId });
+    if (!auth.ok) throw new Error("the key did not authenticate");
+    const graveList = await t.query(api.mcp.listGraves, { secret: SECRET, userId, keyId: auth.keyId });
     expect(graveList).toHaveLength(3);
   });
 

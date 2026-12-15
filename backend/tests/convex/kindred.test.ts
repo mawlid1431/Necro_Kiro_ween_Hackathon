@@ -63,7 +63,8 @@ describe("kindred", () => {
 
     const secret = "s".repeat(40);
     process.env.MCP_SERVER_SECRET = secret;
-    const groups = await t.query(api.mcp.listKindred, { secret, userId: aliceId, limit: 10 });
+    const keyId = await t.mutation(internal.apiKeys.insert, { userId: aliceId, name: "k", hash: "k".repeat(64), prefix: "necro_sk_kkkkkkkk" });
+    const groups = await t.query(api.mcp.listKindred, { secret, userId: aliceId, keyId, limit: 10 });
     expect(groups).toHaveLength(1);
     expect(groups[0].feeds.sort()).toEqual(["alpha", "beta"]);
     delete process.env.MCP_SERVER_SECRET;

@@ -393,7 +393,7 @@ export const assertReadKey = query({
   },
 });
 
-/** Kept for older callers: checks the key only. */
+/** Checks a live write key (write tools that run as actions). */
 export const assertWriteKey = query({
   args: keyed,
   handler: async (ctx, { secret, userId, keyId }) => {

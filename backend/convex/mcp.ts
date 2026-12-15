@@ -1,11 +1,12 @@
 // Talk to the Dead: the Convex side of the MCP server (frontend/app/api/mcp/route.ts).
 // These functions are public (the Next.js route calls them over HTTP), so EVERY one checks
-// MCP_SERVER_SECRET and then filters by the userId that `authenticate` resolved from an API key.
+// MCP_SERVER_SECRET and the calling key itself (liveKey: owner, not revoked, not expired), then filters by its userId.
+// The secret alone is never enough to read a user's data.
 // Outputs stay small: titles, feeds, scores, bullets and capped plain text, never HTML.
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { action, mutation, query, type QueryCtx } from "./_generated/server";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { assertSecret, fail, requireOwned, utcDay } from "./lib/auth";
 import { hitLimit } from "./rateLimits";
@@ -21,12 +22,13 @@ import { byUserPlatform, modeFor } from "./social";
 import { credsFor } from "../lib/social/providers";
 import { SOCIAL_PLATFORMS } from "../lib/social/post";
 import { zoned } from "../lib/social/time";
+import { liveKey, mcpKeyId } from "./mcpWrite";
 
-const guard = { secret: v.string(), userId: v.id("users") };
+const guard = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
 const UNTRUSTED = "untrusted web content";
 
-async function checkUser(ctx: QueryCtx, secret: string, userId: Id<"users">) {
-  assertSecret(secret, "MCP_SERVER_SECRET");
+async function checkUser(ctx: QueryCtx, { secret, userId, keyId }: { secret: string; userId: Id<"users">; keyId: Id<"apiKeys"> | Id<"mcpGrants"> }) {
+  await liveKey(ctx, secret, userId, keyId, false);
   if (!(await ctx.db.get(userId))) fail("NOT_FOUND", "Unknown user.");
 }
 
@@ -52,8 +54,8 @@ export const authenticate = mutation({
 
 export const listGraves = query({
   args: guard,
-  handler: async (ctx, { secret, userId }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const rows = await ctx.db.query("graves").withIndex("by_user", (q) => q.eq("userId", userId)).take(300);
     return rows.map((g) => ({ id: g._id, title: g.customTitle ?? g.title, feedUrl: g.feedUrl, status: g.status, unreadCount: g.unreadCount, folder: g.folder ?? null }));
   },
@@ -61,8 +63,8 @@ export const listGraves = query({
 
 export const getGrave = query({
   args: { ...guard, graveId: v.id("graves") },
-  handler: async (ctx, { secret, userId, graveId }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId, graveId }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const g = await requireOwned(ctx, userId, graveId);
     return {
       id: g._id,
@@ -80,8 +82,8 @@ export const getGrave = query({
 
 export const listItems = query({
   args: { ...guard, graveId: v.optional(v.id("graves")), filter: itemFilter, paginationOpts: paginationOptsValidator },
-  handler: async (ctx, { secret, userId, graveId, filter, paginationOpts }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId, graveId, filter, paginationOpts }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const page = await listFor(ctx, userId, { graveId, filter, paginationOpts: { ...paginationOpts, numItems: Math.min(paginationOpts.numItems, 50) } });
     return {
       items: page.page.map((i) => ({ id: i._id, title: i.title, feed: i.graveTitle ?? null, publishedAt: new Date(i.publishedAt).toISOString(), score: i.score ?? null, isRead: i.isRead, source: UNTRUSTED })),
@@ -92,8 +94,8 @@ export const listItems = query({
 
 export const getItem = query({
   args: { ...guard, itemId: v.id("items") },
-  handler: async (ctx, { secret, userId, itemId }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId, itemId }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const i = await requireOwned(ctx, userId, itemId);
     const grave = await ctx.db.get(i.graveId);
     return {
@@ -111,8 +113,8 @@ export const getItem = query({
 
 export const searchItems = query({
   args: { ...guard, query: v.string(), limit: v.number() },
-  handler: async (ctx, { secret, userId, query: text, limit }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId, query: text, limit }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const rows = await searchFor(ctx, userId, text, limit);
     return rows.map((i) => ({ id: i._id, title: i.title, feed: i.graveTitle ?? null, publishedAt: new Date(i.publishedAt).toISOString(), score: i.score ?? null, isRead: i.isRead, source: UNTRUSTED }));
   },
@@ -120,8 +122,8 @@ export const searchItems = query({
 
 export const getStats = query({
   args: guard,
-  handler: async (ctx, { secret, userId }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const graves = await ctx.db.query("graves").withIndex("by_user", (q) => q.eq("userId", userId)).take(300);
     const starred = await ctx.db.query("items").withIndex("by_user_starred", (q) => q.eq("userId", userId).eq("isStarred", true)).take(101);
     const seancesToday = await ctx.db
@@ -141,8 +143,8 @@ export const getStats = query({
 
 export const getBriefing = query({
   args: guard,
-  handler: async (ctx, { secret, userId }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const b = await ctx.db.query("briefings").withIndex("by_user_day", (q) => q.eq("userId", userId)).order("desc").first();
     if (!b) return null;
     const picks = [];
@@ -156,8 +158,8 @@ export const getBriefing = query({
 
 export const getOmens = query({
   args: { ...guard, limit: v.number() },
-  handler: async (ctx, { secret, userId, limit }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId, limit }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const omens = await ctx.db.query("omens").withIndex("by_user", (q) => q.eq("userId", userId)).take(20);
     const matches = await matchesFor(ctx, userId, Math.min(Math.max(limit, 1), 30));
     return {
@@ -169,8 +171,8 @@ export const getOmens = query({
 
 export const listKindred = query({
   args: { ...guard, limit: v.number() },
-  handler: async (ctx, { secret, userId, limit }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId, limit }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const recent = await ctx.db.query("items").withIndex("by_user_published", (q) => q.eq("userId", userId)).order("desc").take(200);
     const groups = new Map<string, typeof recent>();
     for (const i of recent) if (i.kindredId) groups.set(i.kindredId, [...(groups.get(i.kindredId) ?? []), i]);
@@ -192,8 +194,8 @@ export const listKindred = query({
 /** get_dashboard: the user's Home overview, live (same function as the Home page), with times in UTC and Singapore. */
 export const getDashboard = query({
   args: guard,
-  handler: async (ctx, { secret, userId }) => {
-    await checkUser(ctx, secret, userId);
+  handler: async (ctx, { secret, userId, keyId }) => {
+    await checkUser(ctx, { secret, userId, keyId });
     const user = (await ctx.db.get(userId))!;
     const now = Date.now();
     const o = await overviewFor(ctx, user, now);
@@ -230,16 +232,16 @@ export const getDashboard = query({
 
 export const getSeance = action({
   args: { ...guard, itemId: v.id("items") },
-  handler: async (ctx, { secret, userId, itemId }): Promise<SeanceView> => {
-    assertSecret(secret, "MCP_SERVER_SECRET");
+  handler: async (ctx, { secret, userId, keyId, itemId }): Promise<SeanceView> => {
+    await ctx.runQuery(api.mcpWrite.assertReadKey, { secret, userId, keyId });
     return await ctx.runAction(internal.aiNode.holdSeanceInternal, { userId, itemId });
   },
 });
 
 export const addGrave = action({
   args: { ...guard, url: v.string(), folder: v.optional(v.string()) },
-  handler: async (ctx, { secret, userId, url, folder }): Promise<unknown> => {
-    assertSecret(secret, "MCP_SERVER_SECRET");
+  handler: async (ctx, { secret, userId, keyId, url, folder }): Promise<unknown> => {
+    await ctx.runQuery(api.mcpWrite.assertWriteKey, { secret, userId, keyId });
     if (url.length > 2000) fail("INVALID_INPUT", "That URL is too long.");
     return await ctx.runAction(internal.feedsNode.summonInternal, { userId, url, folder });
   },
@@ -247,8 +249,8 @@ export const addGrave = action({
 
 export const askCrypt = action({
   args: { ...guard, question: v.string() },
-  handler: async (ctx, { secret, userId, question }): Promise<AskResult> => {
-    assertSecret(secret, "MCP_SERVER_SECRET");
+  handler: async (ctx, { secret, userId, keyId, question }): Promise<AskResult> => {
+    await ctx.runQuery(api.mcpWrite.assertReadKey, { secret, userId, keyId });
     return await ctx.runAction(internal.askNode.askInternal, { userId, question });
   },
 });

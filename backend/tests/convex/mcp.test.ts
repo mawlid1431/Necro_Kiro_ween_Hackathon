@@ -23,15 +23,15 @@ async function setup() {
   const bob = t.withIdentity({ subject: "u_bob", tokenIdentifier: "clerk|u_bob" });
   const aliceId = await alice.mutation(api.users.store, {});
   const bobId = await bob.mutation(api.users.store, {});
-  await t.mutation(internal.apiKeys.insert, { userId: aliceId, name: "a", hash: ALICE_HASH, prefix: "necro_sk_aaaaaaaa" });
-  await t.mutation(internal.apiKeys.insert, { userId: bobId, name: "b", hash: BOB_HASH, prefix: "necro_sk_bbbbbbbb" });
+  const aliceKey = await t.mutation(internal.apiKeys.insert, { userId: aliceId, name: "a", hash: ALICE_HASH, prefix: "necro_sk_aaaaaaaa" });
+  const bobKey = await t.mutation(internal.apiKeys.insert, { userId: bobId, name: "b", hash: BOB_HASH, prefix: "necro_sk_bbbbbbbb" });
   const graveId = await t.mutation(internal.graves.create, { userId: aliceId, feedUrl: "https://f.test/rss", title: "Alice Feed" });
   await t.mutation(internal.items.ingest, {
     userId: aliceId, graveId, fetchedAt: Date.now(), firstFetch: false,
     items: [{ guid: "1", title: "Convex agents rise", link: "https://f.test/1", author: null, publishedAt: Date.now(), contentHtml: "<p>Hello <b>dead</b> web &amp; friends</p>", excerpt: "Hello dead web" }],
   });
   const [{ _id: itemId }] = (await alice.query(api.items.list, { filter: "all", paginationOpts: { numItems: 1, cursor: null } })).page;
-  return { t, aliceId, bobId, graveId, itemId: itemId as Id<"items"> };
+  return { t, aliceId, bobId, aliceKey, bobKey, graveId, itemId: itemId as Id<"items"> };
 }
 
 describe("MCP auth", () => {
@@ -65,8 +65,8 @@ describe("MCP auth", () => {
 
 describe("MCP tools", () => {
   it("return the key owner's data, marked as untrusted, with plain text only", async () => {
-    const { t, aliceId, graveId, itemId } = await setup();
-    const g = { secret: SECRET, userId: aliceId };
+    const { t, aliceId, aliceKey, graveId, itemId } = await setup();
+    const g = { secret: SECRET, userId: aliceId, keyId: aliceKey };
     expect(await t.query(api.mcp.listGraves, g)).toEqual([
       { id: graveId, title: "Alice Feed", feedUrl: "https://f.test/rss", status: "alive", unreadCount: 1, folder: null },
     ]);
@@ -82,8 +82,8 @@ describe("MCP tools", () => {
   });
 
   it("never let one key read another user's rows", async () => {
-    const { t, bobId, graveId, itemId } = await setup();
-    const g = { secret: SECRET, userId: bobId };
+    const { t, bobId, bobKey, graveId, itemId } = await setup();
+    const g = { secret: SECRET, userId: bobId, keyId: bobKey };
     expect(await t.query(api.mcp.listGraves, g)).toEqual([]);
     await expect(t.query(api.mcp.getItem, { ...g, itemId })).rejects.toThrow(/could not be found/);
     await expect(t.query(api.mcp.getGrave, { ...g, graveId })).rejects.toThrow(/could not be found/);
@@ -91,8 +91,21 @@ describe("MCP tools", () => {
   });
 
   it("require the server secret on every function", async () => {
-    const { t, aliceId } = await setup();
-    await expect(t.query(api.mcp.listGraves, { secret: "nope", userId: aliceId })).rejects.toThrow(/Forbidden/);
-    await expect(t.query(api.mcp.getStats, { secret: "", userId: aliceId })).rejects.toThrow(/Forbidden/);
+    const { t, aliceId, aliceKey } = await setup();
+    await expect(t.query(api.mcp.listGraves, { secret: "nope", userId: aliceId, keyId: aliceKey })).rejects.toThrow(/Forbidden/);
+    await expect(t.query(api.mcp.getStats, { secret: "", userId: aliceId, keyId: aliceKey })).rejects.toThrow(/Forbidden/);
+  });
+
+  it("need a live key of that same user: the server secret alone is not enough", async () => {
+    const { t, aliceId, bobKey, aliceKey, itemId } = await setup();
+    // Bob's key cannot be pointed at Alice's account, for reads or for actions.
+    await expect(t.query(api.mcp.listGraves, { secret: SECRET, userId: aliceId, keyId: bobKey })).rejects.toThrow(/not valid/);
+    await expect(t.query(api.mcp.getItem, { secret: SECRET, userId: aliceId, keyId: bobKey, itemId })).rejects.toThrow(/not valid/);
+    await expect(t.action(api.mcp.askCrypt, { secret: SECRET, userId: aliceId, keyId: bobKey, question: "hi" })).rejects.toThrow(/not valid/);
+    // A read key cannot add feeds.
+    await expect(t.action(api.mcp.addGrave, { secret: SECRET, userId: aliceId, keyId: aliceKey, url: "https://x.test/rss" })).rejects.toThrow(/read only/);
+    // Revoked keys stop working at once.
+    await t.run((ctx) => ctx.db.patch(aliceKey, { revokedAt: Date.now() }));
+    await expect(t.query(api.mcp.getDashboard, { secret: SECRET, userId: aliceId, keyId: aliceKey })).rejects.toThrow(/not valid/);
   });
 });

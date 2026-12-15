@@ -213,8 +213,8 @@ function instructions(scope: "read" | "write") {
 
 export function buildServer(ctx: ToolContext): McpServer {
   const server = new McpServer({ name: "necro", version: "2.0.0" }, { instructions: instructions(ctx.scope) });
-  const g = { secret: ctx.secret, userId: ctx.userId };
-  const k = { ...g, keyId: ctx.keyId };
+  const k = { secret: ctx.secret, userId: ctx.userId, keyId: ctx.keyId };
+  const g = k;
   const c = ctx.convex;
   const canWrite = ctx.scope === "write";
   // Refused write calls are written to the audit log as well as successful ones.
