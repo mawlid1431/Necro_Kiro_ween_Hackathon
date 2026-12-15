@@ -86,10 +86,15 @@ function assetOf(body: Record<string, unknown>, resourceType: ResourceType, publ
  * Stores the file as is (no transformation) under `publicId`; uploading the same id again replaces it. Big files go up
  * in chunks with one X-Unique-Upload-Id (Cloudinary joins them; the last answer describes the whole file).
  */
-export async function uploadAsset(cfg: CloudinaryConfig, file: Blob, o: { resourceType: ResourceType; publicId: string }): Promise<CloudAsset> {
+export async function uploadAsset(
+  cfg: CloudinaryConfig,
+  file: Blob,
+  o: { resourceType: ResourceType; publicId: string },
+  limits: { single: number; chunk: number } = { single: SINGLE_UPLOAD_MAX, chunk: CHUNK_BYTES },
+): Promise<CloudAsset> {
   const name = o.resourceType === "video" ? "upload.mp4" : "upload.jpg"; // without a file name it is not sent as a file part
   const signal = AbortSignal.timeout(UPLOAD_TIMEOUT_MS);
-  if (file.size <= SINGLE_UPLOAD_MAX) {
+  if (file.size <= limits.single) {
     const form = formOf(await signedFields(cfg, { public_id: o.publicId, overwrite: "true" }));
     form.append("file", file, name);
     const body = await answer(await fetch(api(cfg, `${o.resourceType}/upload`), { method: "POST", body: form, signal }), `${o.resourceType}/upload`);
@@ -98,8 +103,8 @@ export async function uploadAsset(cfg: CloudinaryConfig, file: Blob, o: { resour
   const fields = await signedFields(cfg, { public_id: o.publicId, overwrite: "true" });
   const uploadId = `necro-${crypto.randomUUID()}`;
   let body: Record<string, unknown> = {};
-  for (let start = 0; start < file.size; start += CHUNK_BYTES) {
-    const end = Math.min(start + CHUNK_BYTES, file.size);
+  for (let start = 0; start < file.size; start += limits.chunk) {
+    const end = Math.min(start + limits.chunk, file.size);
     const form = formOf(fields);
     form.append("file", file.slice(start, end), name);
     const res = await fetch(api(cfg, `${o.resourceType}/upload`), {
