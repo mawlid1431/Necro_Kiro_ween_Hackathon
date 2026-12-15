@@ -103,7 +103,7 @@ export async function inspectMp4(r: ByteReader): Promise<MediaFacts | undefined>
 async function readTrack(r: ByteReader, trak: Box) {
   let width = 0;
   let height = 0;
-  let rotation: MediaFacts["rotation"] = 0;
+  let rotation = 0 as MediaFacts["rotation"];
   let handler = "";
   let codec: string | undefined;
   let timescale = 0;

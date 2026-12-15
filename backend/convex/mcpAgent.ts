@@ -21,7 +21,7 @@ import { setDisplayNameFor, setInterestsFor, setPreferencesFor } from "./users";
 import { socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { DAILY_AI_LIMITS, mcpWriteLimits } from "../lib/limits";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
-import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsError, videoPlatformError, youtubeOptionsError, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
+import { finalPost, isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsError, videoPlatformError, youtubeOptionsError, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
@@ -809,38 +809,85 @@ export const startGenerate = mutation({
   handler: async (ctx, a) => {
     const key = await writeKey(ctx, a.secret, a.userId, a.keyId);
     const id = idOf(ctx, "items", a.itemId);
-    await requireOwned(ctx, a.userId, id);
-    return { itemId: id, keyLabel: key.prefix };
+    const item = await requireOwned(ctx, a.userId, id);
+    const grave = await ctx.db.get(item.graveId);
+    return { itemId: id, keyLabel: key.prefix, link: item.link ?? grave?.siteUrl };
   },
 });
 
 export const saveGenerated = mutation({
-  args: { ...keyed, itemId: v.id("items"), platform: socialPlatform, text: v.string(), keyLabel: v.string() },
+  args: { ...keyed, itemId: v.id("items"), platform: socialPlatform, text: v.string(), keyLabel: v.string(), youtube: v.optional(youtubeOptions) },
   handler: async (ctx, a) => {
     await liveKey(ctx, a.secret, a.userId, a.keyId, true);
     await requireOwned(ctx, a.userId, a.itemId); // only ever the caller's own article
-    if (a.text.length > 4000) fail("INVALID_INPUT", "The generated post is too long.");
+    if (a.text.length > Math.max(4000, POST_LIMITS[a.platform])) fail("INVALID_INPUT", "The generated post is too long.");
     const now = Date.now();
-    const id = await ctx.db.insert("postDrafts", { userId: a.userId, keyId: a.keyId, text: a.text, platforms: [a.platform], itemId: a.itemId, createdAt: now, updatedAt: now });
+    const id = await ctx.db.insert("postDrafts", {
+      userId: a.userId,
+      keyId: a.keyId,
+      text: a.text,
+      platforms: [a.platform],
+      itemId: a.itemId,
+      ...(a.platform === "youtube" && a.youtube ? { youtube: a.youtube } : {}),
+      createdAt: now,
+      updatedAt: now,
+    });
     await audit(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: a.keyLabel, tool: "generate_post_from_item", postId: id, status: "ok" });
     return await draftView(ctx, (await ctx.db.get(id))!);
   },
 });
 
+const hashtagLine = (tags: string[]) => tags.map((h) => (h.startsWith("#") ? h : `#${h}`)).join(" ");
+
+/**
+ * One MCP draft per platform asked for (each with its own text and status). LinkedIn, X, Instagram and TikTok come
+ * from one Resurrect; YouTube is its own Resurrect (title, description, tags, thumbnail idea) and needs the user's
+ * video before it can be scheduled: an article is not a video.
+ */
 export const generatePostFromItem = action({
-  args: { ...keyed, itemId: v.string(), platform: socialPlatform },
+  args: { ...keyed, itemId: v.string(), platform: v.optional(socialPlatform), platforms: v.optional(v.array(socialPlatform)) },
   handler: async (ctx, a): Promise<Record<string, unknown>> => {
-    const { itemId, keyLabel } = await ctx.runMutation(api.mcpAgent.startGenerate, { secret: a.secret, userId: a.userId, keyId: a.keyId, itemId: a.itemId });
-    const drafts: DraftView[] = await ctx.runAction(internal.aiNode.resurrectInternal, { userId: a.userId, itemId });
-    // Resurrect writes LinkedIn, X and Instagram versions; TikTok captions use the Instagram one.
-    const want = a.platform === "tiktok" ? "instagram" : a.platform;
-    const pick = drafts.find((d) => d.platform === want) ?? drafts[0];
-    const text = [pick.text, pick.hashtags.length ? pick.hashtags.map((h) => (h.startsWith("#") ? h : `#${h}`)).join(" ") : ""].filter(Boolean).join("\n\n");
-    const fitted = text.length > POST_LIMITS[a.platform] ? pick.text : text;
-    return {
-      ...(await ctx.runMutation(api.mcpAgent.saveGenerated, { secret: a.secret, userId: a.userId, keyId: a.keyId, platform: a.platform, itemId, text: fitted, keyLabel })),
-      writtenBy: pick.ghost ? "template (no AI model answered)" : pick.model,
-    };
+    const want = [...new Set(a.platforms?.length ? a.platforms : [a.platform ?? "linkedin"])];
+    if (want.length > 5) fail("INVALID_INPUT", "Up to 5 platforms.");
+    const { itemId, keyLabel, link } = await ctx.runMutation(api.mcpAgent.startGenerate, { secret: a.secret, userId: a.userId, keyId: a.keyId, itemId: a.itemId });
+    const key = { secret: a.secret, userId: a.userId, keyId: a.keyId, itemId, keyLabel };
+    const out: Record<string, unknown>[] = [];
+
+    const textPlatforms = want.filter((p) => p !== "youtube");
+    if (textPlatforms.length) {
+      const drafts: DraftView[] = await ctx.runAction(internal.aiNode.resurrectInternal, { userId: a.userId, itemId });
+      for (const platform of textPlatforms) {
+        // Resurrect writes LinkedIn, X and Instagram versions; TikTok captions use the Instagram one.
+        const source = platform === "tiktok" ? "instagram" : platform;
+        const pick = drafts.find((d) => d.platform === source) ?? drafts[0];
+        const text = [pick.text, pick.hashtags.length ? hashtagLine(pick.hashtags) : ""].filter(Boolean).join("\n\n");
+        const fitted = text.length > POST_LIMITS[platform] ? pick.text : text;
+        out.push({
+          ...(await ctx.runMutation(api.mcpAgent.saveGenerated, { ...key, platform, text: fitted })),
+          writtenBy: pick.ghost ? "template (no AI model answered)" : pick.model,
+        });
+      }
+    }
+    if (want.includes("youtube")) {
+      const d: DraftView = await ctx.runAction(internal.aiNode.resurrectYouTubeInternal, { userId: a.userId, itemId });
+      const y = d.youtube!;
+      const text = finalPost("youtube", d.text, d.hashtags, link);
+      out.push({
+        ...(await ctx.runMutation(api.mcpAgent.saveGenerated, {
+          ...key,
+          platform: "youtube",
+          text,
+          youtube: { title: y.title, privacy: "public", madeForKids: false, ...(y.tags.length ? { tags: y.tags } : {}) },
+        })),
+        thumbnailIdea: y.thumbnailIdea ?? null,
+        writtenBy: d.ghost ? "template (no AI model answered)" : d.model,
+        needsVideo:
+          "This is the video's title, description and tags, NOT a video. Ask the user for their video file: upload_post_video, then " +
+          "update_post with imageId = the videoId. Confirm privacy and madeForKids with the user. Until then it cannot be scheduled.",
+      });
+    }
+    if (out.length === 1) return out[0];
+    return { drafts: out, next: "Each platform is its own draft (its own postId). Show the user each one, then schedule or publish after their yes." };
   },
 });
 

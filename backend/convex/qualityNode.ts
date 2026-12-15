@@ -13,6 +13,7 @@ import { AllRungsFailed } from "../lib/ai/router";
 import { QUALITY_SYSTEM, QualityReviewSchema, qualityPrompt, REFINE_SYSTEM, RefineSchema, refinePrompt } from "../lib/ai/prompts";
 import { checkPost, mergeAiReview, type QualityInput, type QualityReport } from "../lib/quality/check";
 import { POST_LIMITS, type SocialPlatform } from "../lib/social/post";
+import type { QualityContext } from "./quality";
 
 export type ReviewedReport = QualityReport & { verdict?: string; aiNote?: string };
 
@@ -80,8 +81,8 @@ export async function refineFor(
 export const review = action({
   args: { draftId: v.id("drafts"), platform: socialPlatform, text: v.string(), hashtags: v.array(v.string()), youtube: v.optional(youtubeOptions) },
   handler: async (ctx, { draftId, platform, text, hashtags, youtube }): Promise<ReviewedReport> => {
-    const userId = await ctx.runQuery(internal.users.currentId, {});
-    const c = await ctx.runQuery(internal.quality.draftContextFor, { userId, draftId, platform });
+    const userId: Id<"users"> = await ctx.runQuery(internal.users.currentId, {});
+    const c: QualityContext | null = await ctx.runQuery(internal.quality.draftContextFor, { userId, draftId, platform });
     if (!c) fail("NOT_FOUND", "That draft could not be found.");
     return await reviewInput(ctx, userId, { platform, text, hashtags, youtube, link: c.link, sourceText: c.sourceText, media: c.media });
   },
@@ -90,9 +91,9 @@ export const review = action({
 /** The Resurrect editor: an AI edit of the current text, returned for the user to accept (not saved). */
 export const refine = action({
   args: { draftId: v.id("drafts"), platform: socialPlatform, text: v.string(), instruction: v.string() },
-  handler: async (ctx, { draftId, platform, text, instruction }) => {
-    const userId = await ctx.runQuery(internal.users.currentId, {});
-    const c = await ctx.runQuery(internal.quality.draftContextFor, { userId, draftId, platform });
+  handler: async (ctx, { draftId, platform, text, instruction }): Promise<{ text: string; changes: string; model: string }> => {
+    const userId: Id<"users"> = await ctx.runQuery(internal.users.currentId, {});
+    const c: QualityContext | null = await ctx.runQuery(internal.quality.draftContextFor, { userId, draftId, platform });
     if (!c) fail("NOT_FOUND", "That draft could not be found.");
     return await refineFor(ctx, userId, { platform, text, instruction, sourceText: c.sourceText });
   },
@@ -109,7 +110,7 @@ export const reportForMcp = internalAction({
     ai: v.boolean(),
   },
   handler: async (ctx, { ai, ...args }): Promise<{ platform: SocialPlatform; report: ReviewedReport }[]> => {
-    const rows = await ctx.runQuery(internal.quality.reportFor, args);
+    const rows: { platform: SocialPlatform; input: QualityInput; report: QualityReport }[] = await ctx.runQuery(internal.quality.reportFor, args);
     if (!ai) return rows.map((r) => ({ platform: r.platform, report: r.report }));
     const out = [];
     for (const r of rows) out.push({ platform: r.platform, report: await reviewInput(ctx, args.userId, r.input) });
@@ -119,5 +120,5 @@ export const reportForMcp = internalAction({
 
 export const refineInternal = internalAction({
   args: { userId: v.id("users"), platform: socialPlatform, text: v.string(), instruction: v.string(), sourceText: v.optional(v.string()) },
-  handler: (ctx, { userId, ...p }) => refineFor(ctx, userId, p),
+  handler: (ctx, { userId, ...p }): Promise<{ text: string; changes: string; model: string }> => refineFor(ctx, userId, p),
 });

@@ -32,7 +32,7 @@ export const WRITE_TOOLS = new Set([
   "mark_read", "mark_unread", "star", "unstar", "mark_all_read",
   "set_omens", "set_interests", "set_voice", "update_settings", "set_briefing_time",
   "upload_post_image", "upload_post_video", "draft_post", "generate_post_from_item", "schedule_post", "reschedule_post",
-  "update_post", "publish_post", "cancel_post", "retry_post",
+  "update_post", "publish_post", "cancel_post", "retry_post", "refine_post",
 ]);
 
 export const READ_ONLY_MESSAGE =
@@ -101,20 +101,26 @@ const id = (what: string) => z.string().min(1).max(64).describe(`A ${what} id re
 const isoDate = z.string().max(40).refine((s) => Number.isFinite(Date.parse(s)), "Use an ISO 8601 date, e.g. 2026-11-01 or 2026-11-01T00:00:00+08:00");
 const ms = (s?: string) => (s === undefined ? undefined : Date.parse(s));
 const platforms = z.enum(["linkedin", "x", "instagram", "tiktok", "youtube"]);
-const articlePlatforms = z.enum(["linkedin", "x", "instagram", "tiktok"]);
 // YouTube details: the post text is the video's description.
 const youtubeFields = {
   youtubeTitle: z.string().min(1).max(100).optional().describe("YouTube only, required for it: the video title (up to 100 characters, no < or >)"),
   youtubePrivacy: z.enum(["public", "unlisted", "private"]).optional().describe("YouTube only: who can watch it. Default: public"),
   madeForKids: z.boolean().optional().describe("YouTube only: is the video made for children? Ask the user. Default: false"),
   youtubeShort: z.boolean().optional().describe("YouTube only: post as a Short (the video must be vertical or square and up to 3 minutes). Default: false"),
+  youtubeTags: z.array(z.string().min(1).max(100)).max(30).optional().describe("YouTube only: search tags without '#' (500 characters in total)"),
 };
-type YouTubeArgs = { youtubeTitle?: string; youtubePrivacy?: "public" | "unlisted" | "private"; madeForKids?: boolean; youtubeShort?: boolean };
+type YouTubeArgs = { youtubeTitle?: string; youtubePrivacy?: "public" | "unlisted" | "private"; madeForKids?: boolean; youtubeShort?: boolean; youtubeTags?: string[] };
 /** The YouTube details for the backend (a title is what makes them complete), or undefined when no title was given. */
 const youtubeOf = (a: YouTubeArgs) =>
   a.youtubeTitle === undefined
     ? undefined
-    : { title: a.youtubeTitle, privacy: a.youtubePrivacy ?? "public", madeForKids: a.madeForKids ?? false, ...(a.youtubeShort ? { short: true } : {}) };
+    : {
+        title: a.youtubeTitle,
+        privacy: a.youtubePrivacy ?? "public",
+        madeForKids: a.madeForKids ?? false,
+        ...(a.youtubeShort ? { short: true } : {}),
+        ...(a.youtubeTags?.length ? { tags: a.youtubeTags } : {}),
+      };
 // TikTok video details (TikTok's Content Sharing Guidelines): the user chooses each one for every post. Never guess them.
 const tiktokFields = {
   tiktokPrivacy: z
@@ -193,7 +199,8 @@ function instructions(scope: "read" | "write") {
     (scope === "write"
       ? "This connection can also CHANGE things (feeds, articles, interests, voice, settings) and POST to the user's REAL social accounts. " +
         "Posting flow, always: 1) draft_post (or generate_post_from_item) makes a draft; nothing is published. 2) Show the user the final " +
-        "text and image (get_page_image page 'post-preview' with the postId shows exactly how it will look). 3) Only after the user says " +
+        "text and image (get_page_image page 'post-preview' with the postId shows exactly how it will look) with its check_post_quality " +
+        "report; fix critical issues first (refine_post / update_post). 3) Only after the user says " +
         "yes: schedule_post (a time, confirm: true) or publish_post (now, confirm: true). Connected LinkedIn and YouTube post automatically, and " +
         "TikTok does for a video once the user picked TikTok's choices (privacy, interactions, disclosure, AI label) and gave consent. Anything " +
         "else is a 'reminder' delivery (list_connections shows which): say so plainly and never claim it was posted. schedule_post, " +
@@ -611,6 +618,56 @@ export function buildServer(ctx: ToolContext): McpServer {
     () => run("get_tiktok_creator_info", ctx, () => c.action(api.socialNode.tiktokCreatorForKey, k)),
   );
 
+  // ================================================================ quality and media (read)
+
+  server.registerTool(
+    "check_post_quality",
+    {
+      title: "Quality check a post before publishing",
+      description:
+        "Scores a draft or a scheduled post per platform (0-100: writing, platform fit, media, technical, facts) and lists each issue " +
+        "with how to fix it. Rule checks: length and hook, generic phrasing, repetition, numbers not found in the source article, " +
+        "long copied passages, hashtags, YouTube title/tags rules, and the REAL video facts (resolution, aspect ratio, length, frame " +
+        "rate, audio, Shorts rules). blocked: true means a critical issue: do not publish until it is fixed (Necro also refuses to " +
+        "auto-publish it). aiReview: true adds an AI editor's review (uses one of today's AI quality reviews); if no model answers, the " +
+        "report says it is rules-only. Show the report to the user with the post.",
+      inputSchema: {
+        postId: id("post"),
+        platform: platforms.optional().describe("Only this platform of the post"),
+        aiReview: z.boolean().default(false),
+      },
+      annotations: { ...READ, idempotentHint: false },
+    },
+    ({ postId, platform, aiReview }) => run("check_post_quality", ctx, () => c.action(api.mcpQuality.checkPostQuality, { ...k, postId, platform, aiReview })),
+  );
+
+  server.registerTool(
+    "inspect_media",
+    {
+      title: "Real facts of an uploaded image or video",
+      description:
+        "Reads an uploaded video's real resolution (as displayed, rotation applied), aspect ratio, duration, frame rate, codecs, audio " +
+        "track and bitrate from the file itself (MP4 and MOV), and whether it is eligible as a YouTube Short. Never estimated: never " +
+        "call a video 4K or 1080p unless this says so.",
+      inputSchema: { mediaId: z.string().min(1).max(64).describe("An imageId or videoId from upload_post_image / upload_post_video") },
+      annotations: READ,
+    },
+    ({ mediaId }) => run("inspect_media", ctx, () => c.action(api.mcpQuality.inspectMedia, { ...k, mediaId })),
+  );
+
+  server.registerTool(
+    "get_production_capabilities",
+    {
+      title: "What Necro can and cannot produce",
+      description:
+        "Lists what Necro can make and check (text, quality checks, media inspection, publishing per platform) and what it cannot " +
+        "(video rendering and editing, custom thumbnails, Facebook). Read it before promising the user a video or a feature.",
+      inputSchema: {},
+      annotations: READ,
+    },
+    () => run("get_production_capabilities", ctx, () => c.query(api.mcpQuality.capabilities, k)),
+  );
+
   if (!canWrite) return server;
 
   // ================================================================ WRITE tools ("read and write" keys only)
@@ -879,11 +936,33 @@ export function buildServer(ctx: ToolContext): McpServer {
     "generate_post_from_item",
     {
       title: "Write a post about an article (draft only)",
-      description: "Necro's AI writes a post about one article in the user's saved voice and returns it as a DRAFT (nothing is published). Counts as one Resurrect.",
-      inputSchema: { itemId: id("item"), platform: articlePlatforms.default("linkedin") },
+      description:
+        "Necro's AI writes posts about one article in the user's saved voice and returns them as DRAFTS (nothing is published): one draft " +
+        "(its own postId) per platform. LinkedIn, X, Instagram and TikTok captions count as one Resurrect; YouTube is one more and returns " +
+        "a video title, description (crediting the source), tags and a thumbnail idea. YouTube is NOT a video: the user must supply their " +
+        "video (upload_post_video, then update_post with imageId) before it can be scheduled. Run check_post_quality before publishing.",
+      inputSchema: {
+        itemId: id("item"),
+        platform: platforms.optional().describe("One platform (default linkedin). Or use platforms"),
+        platforms: z.array(platforms).min(1).max(5).optional().describe("Several platforms at once, e.g. ['linkedin','x','youtube']"),
+      },
       annotations: WRITE_ONCE,
     },
-    ({ itemId, platform }) => wr("generate_post_from_item", () => c.action(api.mcpAgent.generatePostFromItem, { ...k, itemId, platform })),
+    ({ itemId, platform, platforms: many }) => wr("generate_post_from_item", () => c.action(api.mcpAgent.generatePostFromItem, { ...k, itemId, platform, platforms: many })),
+  );
+
+  server.registerTool(
+    "refine_post",
+    {
+      title: "Improve a draft with an instruction",
+      description:
+        "Edits a DRAFT's text with Necro's AI exactly as the user asked (e.g. 'make the opening stronger', 'shorter', 'more professional'), " +
+        "keeping its facts and links, and saves it. Returns the before/after text and a new quality report. Nothing is published. " +
+        "For a scheduled post, write the new text yourself and use update_post. Counts against today's AI quality reviews.",
+      inputSchema: { postId: id("post"), instruction: z.string().min(3).max(500) },
+      annotations: WRITE_ONCE,
+    },
+    ({ postId, instruction }) => wr("refine_post", () => c.action(api.mcpQuality.refinePost, { ...k, postId, instruction }), postId),
   );
 
   for (const name of ["schedule_post", "reschedule_post"] as const) {
