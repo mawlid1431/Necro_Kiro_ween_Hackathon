@@ -6,7 +6,7 @@ import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser } from "./lib/auth";
 import { socialPlatform } from "./schema";
-import { factsOf } from "./media";
+import { factsOf, mediaUrl } from "./media";
 import { checkPost, type QualityInput, type QualityReport } from "../lib/quality/check";
 import type { MediaFacts } from "../lib/media/mp4";
 import { isVideoType, type SocialPlatform } from "../lib/social/post";
@@ -176,6 +176,6 @@ export const mediaFor = internalQuery({
   handler: async (ctx, { userId, storageId }) => {
     const u = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
     if (!u || u.userId !== userId) return null;
-    return { contentType: u.contentType, bytes: u.size, facts: factsOf(u) ?? null, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, url: await ctx.storage.getUrl(storageId) };
+    return { contentType: u.contentType, bytes: u.size, facts: factsOf(u) ?? null, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, url: await mediaUrl(ctx, storageId) };
   },
 });

@@ -16,9 +16,9 @@ export const CHUNK_BYTES = 512 * 1024;
 export const CHUNK_BASE64_MAX = Math.ceil(CHUNK_BYTES / 3) * 4;
 /** Unfinished uploads (and their chunks) are deleted this long after start_video_upload. */
 export const UPLOAD_TTL_MS = 3_600_000;
-/** Uploads one user may have open at once (each holds up to 200 MB of chunks until finished or expired). */
+/** Uploads one user may have open at once (each holds up to 100 MB of chunks until finished or expired). */
 export const MAX_OPEN_UPLOADS = 3;
-/** upload_video_chunk calls per key per hour (three full 200 MB uploads at 512 KiB). Per user: twice that. */
+/** upload_video_chunk calls per key per hour (six full 100 MB uploads at 512 KiB). Per user: twice that. */
 export const CHUNK_CALLS_PER_HOUR = 1_200;
 /** The shorter side of a video, in pixels, below which no platform takes it (TikTok's minimum). */
 export const MIN_VIDEO_SIDE = 360;
@@ -105,7 +105,7 @@ export const humanMb = (bytes: number) => `${Math.round((bytes / 1_048_576) * 10
 export function totalBytesError(totalBytes: number): string | null {
   if (!Number.isInteger(totalBytes) || totalBytes < 1) return "totalBytes must be the file's size in bytes (a whole number above 0).";
   if (totalBytes > MAX_VIDEO_BYTES) {
-    return `The video is ${humanMb(totalBytes)} (${totalBytes} bytes); the limit is 200 MB (${MAX_VIDEO_BYTES} bytes). Compress or trim it, then start again.`;
+    return `The video is ${humanMb(totalBytes)} (${totalBytes} bytes); the limit is 100 MB (${MAX_VIDEO_BYTES} bytes). Compress or trim it, then start again.`;
   }
   return null;
 }

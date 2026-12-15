@@ -81,7 +81,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
       const url = await generateUploadUrl({});
       const { storageId } = await uploadFile(url, file, setProgress, copy.uploadFailed);
       const r = await registerUpload({ storageId });
-      setUpload({ storageId, url: r.url ?? URL.createObjectURL(file), contentType: r.contentType, name: file.name });
+      setUpload({ storageId, url: URL.createObjectURL(file), contentType: r.contentType, name: file.name });
       // A video goes to YouTube: pick it for the user, and start the title from the file name.
       if (video) {
         setChosen((s) => (s.includes("youtube") ? s : [...s, "youtube"]));

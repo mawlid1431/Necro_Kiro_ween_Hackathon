@@ -250,7 +250,7 @@ Everything goes through this MCP connection."**
 |---|---|---|
 | Storage link (fastest) | `upload_post_video {}` → `curl -X POST -H 'Content-Type: video/mp4' --data-binary @v.mp4 '<uploadUrl>'` → `upload_post_video { storageId }` | Unchanged |
 | MCP only (`convex/mcpVideo.ts`, `mcpVideoNode.ts`) | `start_video_upload` → `upload_video_chunk` for every index → `finish_video_upload` | Chunks of 512 KiB by default (`chunkSize` 16 KiB–512 KiB). A 512 KiB chunk is ~0.7 MB of JSON; the live endpoint takes up to 4.5 MB (Vercel answers `413 FUNCTION_PAYLOAD_TOO_LARGE` above that) and the MCP SDK 4 MiB |
-| Public link | `upload_post_video { videoUrl }` | https only on every redirect, private/local/link-local addresses blocked (`lib/security/ssrf.ts`), 200 MB cap, 45 s limit, Content-Type must be a video or octet-stream |
+| Public link | `upload_post_video { videoUrl }` | https only on every redirect, private/local/link-local addresses blocked (`lib/security/ssrf.ts`), 100 MB cap, 45 s limit, Content-Type must be a video or octet-stream |
 
 Chunks live in `videoUploadChunks` (one ≤512 KiB `bytes` row each) until `finish_video_upload` joins them in a Node
 action, checks the total size and the SHA-256 given at start, sniffs MP4/MOV/WebM from the bytes (a mismatch with

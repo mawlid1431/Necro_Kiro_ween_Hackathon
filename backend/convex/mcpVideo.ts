@@ -12,7 +12,7 @@ import { fail } from "./lib/auth";
 import { hitLimit } from "./rateLimits";
 import { audit, liveKey, mcpKeyId, writeKey } from "./mcpWrite";
 import { MAX_UPLOADS_PER_DAY } from "./social";
-import { factsOf, factsValidator } from "./media";
+import { factsOf, factsValidator, mediaUrl } from "./media";
 import {
   CHUNK_BASE64_MAX,
   CHUNK_BYTES,
@@ -74,7 +74,7 @@ export async function videoResult(ctx: QueryCtx | MutationCtx, row: Doc<"uploads
   return {
     videoId: row.storageId,
     imageId: row.storageId,
-    previewUrl: await ctx.storage.getUrl(row.storageId),
+    previewUrl: await mediaUrl(ctx, row.storageId),
     contentType: row.contentType,
     bytes: row.size,
     width: facts?.width ?? null,

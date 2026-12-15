@@ -7,6 +7,7 @@ import type { Id } from "./_generated/dataModel";
 import { fail } from "./lib/auth";
 import { audit, checkText, liveKey, mcpKeyId, writeKey } from "./mcpWrite";
 import { socialPlatform } from "./schema";
+import { mediaUrl } from "./media";
 import { describeMedia, resolutionClass, type MediaFacts } from "../lib/media/mp4";
 import { checkPost, type QualityReport } from "../lib/quality/check";
 import { postDraftInput } from "./quality";
@@ -81,7 +82,7 @@ export const mediaRow = query({
     if (!id) fail("NOT_FOUND", "No image or video with that id. Use an imageId / videoId from upload_post_image or upload_post_video.");
     const u = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
     if (!u || u.userId !== userId) fail("NOT_FOUND", "No image or video with that id.");
-    return { storageId: id, contentType: u.contentType, bytes: u.size, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, media: u.media ?? null, url: await ctx.storage.getUrl(id) };
+    return { storageId: id, contentType: u.contentType, bytes: u.size, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, media: u.media ?? null, url: await mediaUrl(ctx, id) };
   },
 });
 

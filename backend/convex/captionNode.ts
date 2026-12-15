@@ -8,6 +8,7 @@ import { ConvexError } from "convex/values";
 import { action } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { ladderObject } from "./lib/ladder";
+import { mediaBlob } from "./media";
 import { AllRungsFailed } from "../lib/ai/router";
 import { CAPTION_SYSTEM, CaptionSchema, captionPrompt, tidyCaption } from "../lib/ai/prompts";
 
@@ -17,7 +18,7 @@ export const writeCaption = action({
     const userId = await ctx.runQuery(internal.users.currentId, {});
     const upload = await ctx.runQuery(internal.social.ownedUpload, { userId, storageId });
     if (!upload) throw new ConvexError({ code: "NOT_FOUND", message: "That image could not be found. Upload it again." });
-    const blob = await ctx.storage.get(storageId);
+    const blob = await mediaBlob(ctx, storageId);
     if (!blob) throw new ConvexError({ code: "NOT_FOUND", message: "That image could not be found. Upload it again." });
     const voice = await ctx.runQuery(internal.social.voiceOf, { userId });
 

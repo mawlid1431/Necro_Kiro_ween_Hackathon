@@ -11,6 +11,7 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
+import { offloadNow } from "./mediaNode";
 import { createHash } from "node:crypto";
 import { decodeBase64Image, imageDamage, MCP_IMAGE_MAX_BYTES, MCP_IMAGE_TYPES, sniffImage } from "../lib/social/imageBytes";
 
@@ -56,8 +57,7 @@ export const storeImage = action({
       const info = await ctx.runQuery(internal.mcpWrite.storageInfo, { userId, storageId: uploadedStorageId });
       if (!info || info.claimedBy === "other") throw bad("No uploaded file with that storageId. Call request_image_upload and upload again.", "NOT_FOUND");
       if (info.claimedBy === "me") {
-        const head = await ctx.storage.get(info.id);
-        return { storageId: info.id, imageId: info.id, previewUrl: await ctx.storage.getUrl(info.id), contentType: info.contentType ?? "", bytes: head?.size ?? info.size };
+        return { storageId: info.id, imageId: info.id, previewUrl: await ctx.runQuery(internal.media.urlOf, { storageId: info.id }), contentType: info.contentType ?? "", bytes: info.size };
       }
       const blob = await ctx.storage.get(info.id);
       const raw = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
@@ -79,7 +79,7 @@ export const storeImage = action({
         await ctx.storage.delete(info.id);
       }
       await ctx.runMutation(internal.mcpWrite.registerImage, { userId, storageId: id, keyId, keyLabel });
-      return { storageId: id, imageId: id, previewUrl: await ctx.storage.getUrl(id), contentType: sniffed, bytes: raw.length };
+      return { storageId: id, imageId: id, previewUrl: (await offloadNow(ctx, id).catch(() => null)) ?? (await ctx.storage.getUrl(id)), contentType: sniffed, bytes: raw.length };
     }
     const declared = mimeType?.trim().toLowerCase().replace("image/jpg", "image/jpeg");
     if (declared !== undefined && !(MCP_IMAGE_TYPES as readonly string[]).includes(declared)) {
@@ -116,6 +116,6 @@ export const storeImage = action({
 
     const storageId = await ctx.storage.store(new Blob([new Uint8Array(bytes)], { type }));
     await ctx.runMutation(internal.mcpWrite.registerImage, { userId, storageId, keyId, keyLabel });
-    return { storageId, imageId: storageId, previewUrl: await ctx.storage.getUrl(storageId), contentType: type, bytes: bytes.length };
+    return { storageId, imageId: storageId, previewUrl: (await offloadNow(ctx, storageId).catch(() => null)) ?? (await ctx.storage.getUrl(storageId)), contentType: type, bytes: bytes.length };
   },
 });

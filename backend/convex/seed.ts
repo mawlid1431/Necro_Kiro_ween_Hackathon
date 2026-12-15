@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import { manualKey } from "../lib/social/dedupe";
 import type { SocialPlatform, TikTokVideoOptions, YouTubeOptions } from "../lib/social/post";
 import { SAMPLE_VIDEO_SHA256, SAMPLE_VIDEO_TYPE } from "../lib/seed/sampleVideo";
-import { inspectLater } from "./media";
+import { afterUpload } from "./media";
 
 // Database side of the seed (seedNode.ts runs the fetching). Internal only: run from the CLI.
 
@@ -140,7 +140,7 @@ export const registerSampleVideo = internalMutation({
   args: { userId: v.id("users"), storageId: v.id("_storage"), size: v.number() },
   handler: async (ctx, { userId, storageId, size }) => {
     await ctx.db.insert("uploads", { userId, storageId, contentType: SAMPLE_VIDEO_TYPE, size, createdAt: Date.now(), contentHash: SAMPLE_VIDEO_SHA256 });
-    await inspectLater(ctx, storageId, SAMPLE_VIDEO_TYPE);
+    await afterUpload(ctx, storageId, SAMPLE_VIDEO_TYPE);
   },
 });
 

@@ -42,6 +42,7 @@ import type * as mcpVideoNode from "../mcpVideoNode.js";
 import type * as mcpWrite from "../mcpWrite.js";
 import type * as mcpWriteNode from "../mcpWriteNode.js";
 import type * as media from "../media.js";
+import type * as mediaNode from "../mediaNode.js";
 import type * as omens from "../omens.js";
 import type * as omensNode from "../omensNode.js";
 import type * as opinionNode from "../opinionNode.js";
@@ -101,6 +102,7 @@ declare const fullApi: ApiFromModules<{
   mcpWrite: typeof mcpWrite;
   mcpWriteNode: typeof mcpWriteNode;
   media: typeof media;
+  mediaNode: typeof mediaNode;
   omens: typeof omens;
   omensNode: typeof omensNode;
   opinionNode: typeof opinionNode;

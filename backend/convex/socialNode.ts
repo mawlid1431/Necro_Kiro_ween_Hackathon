@@ -9,6 +9,7 @@ import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, socialPlatform } from "./schema";
+import { mediaBlob } from "./media";
 import { fail } from "./lib/auth";
 import { randomToken, seal, unseal } from "../lib/social/crypto";
 import { signedImageUrl } from "../lib/social/imageSig";
@@ -280,8 +281,8 @@ export const runScheduled = internalAction({
       let video: VideoFile | undefined;
       if (row.imageId) {
         const [blob, url, upload] = await Promise.all([
-          ctx.storage.get(row.imageId),
-          ctx.storage.getUrl(row.imageId),
+          mediaBlob(ctx, row.imageId),
+          ctx.runQuery(internal.media.urlOf, { storageId: row.imageId }),
           ctx.runQuery(internal.social.ownedUpload, { userId: row.userId, storageId: row.imageId }),
         ]);
         if (!blob || !url) return void (await failRow("The image or video for this post no longer exists."));

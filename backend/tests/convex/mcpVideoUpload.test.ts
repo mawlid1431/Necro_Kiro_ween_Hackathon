@@ -307,14 +307,14 @@ describe("clear refusals", () => {
     expect((await call("finish_video_upload", { uploadId: id })).data.error).toBe("NOT_FOUND");
   });
 
-  it("wrong or unsupported mime types, a file over 200 MB, a bad sha256 and an empty name are refused at start", async () => {
+  it("wrong or unsupported mime types, a file over 100 MB, a bad sha256 and an empty name are refused at start", async () => {
     const { call } = await connect();
     const ok = { fileName: "v.mp4", mimeType: "video/mp4", totalBytes: 1000, sha256: "a".repeat(64) };
     const msg = async (over: Record<string, unknown>) => (await call("start_video_upload", { ...ok, ...over })).data.message as string;
     expect(await msg({ mimeType: "video/avi" })).toBe("Only MP4, MOV or WebM videos can be posted: mimeType must be video/mp4, video/quicktime or video/webm (got video/avi).");
     expect(await msg({ mimeType: "image/png" })).toMatch(/got image\/png/);
-    expect(await msg({ totalBytes: MAX_VIDEO_BYTES + 1 })).toBe("The video is 200 MB (209715201 bytes); the limit is 200 MB (209715200 bytes). Compress or trim it, then start again.");
-    expect(await msg({ totalBytes: 250 * 1_048_576 })).toMatch(/^The video is 250 MB \(262144000 bytes\); the limit is 200 MB/);
+    expect(await msg({ totalBytes: MAX_VIDEO_BYTES + 1 })).toBe("The video is 100 MB (104857601 bytes); the limit is 100 MB (104857600 bytes). Compress or trim it, then start again.");
+    expect(await msg({ totalBytes: 250 * 1_048_576 })).toMatch(/^The video is 250 MB \(262144000 bytes\); the limit is 100 MB/);
     expect(await msg({ totalBytes: 0 })).toMatch(/^totalBytes must be/);
     expect(await msg({ sha256: "xyz" })).toMatch(/^sha256 must be the 64-character hex SHA-256/);
     expect(await msg({ fileName: "\u0000" })).toBe("Give the file's name, e.g. video.mp4.");
@@ -449,7 +449,7 @@ describe("upload_post_video with videoUrl", () => {
     expect(net.calls).toEqual([]);
   });
 
-  it("refuses redirects to private or http addresses, web pages, files over 200 MB, and says when the download timed out", async () => {
+  it("refuses redirects to private or http addresses, web pages, files over 100 MB, and says when the download timed out", async () => {
     const { call } = await connect();
     net.handler = serve(new Uint8Array(), { location: "https://169.254.169.254/latest" }, 302);
     expect((await call("upload_post_video", { videoUrl: "https://short.example.com/a" })).data).toMatchObject({ error: "BLOCKED" });
@@ -458,7 +458,7 @@ describe("upload_post_video with videoUrl", () => {
     net.handler = serve(new TextEncoder().encode("<html></html>"), { "content-type": "text/html; charset=utf-8" });
     expect((await call("upload_post_video", { videoUrl: "https://example.com/watch" })).data.message).toMatch(/^videoUrl answered with Content-Type text\/html, not a video/);
     net.handler = serve(new Uint8Array(16), { "content-type": "video/mp4", "content-length": String(MAX_VIDEO_BYTES + 1) });
-    expect((await call("upload_post_video", { videoUrl: "https://example.com/huge.mp4" })).data.message).toBe("The video at videoUrl is over 200 MB.");
+    expect((await call("upload_post_video", { videoUrl: "https://example.com/huge.mp4" })).data.message).toBe("The video at videoUrl is over 100 MB.");
     net.handler = () => {
       throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
     };

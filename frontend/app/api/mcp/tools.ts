@@ -883,7 +883,7 @@ export function buildServer(ctx: ToolContext): McpServer {
       title: "Add a video for a YouTube, TikTok or LinkedIn post",
       description:
         "Gets a video into Necro for a YouTube, TikTok or LinkedIn post and returns its videoId (pass it as imageId to draft_post / update_post). " +
-        "MP4, MOV or WebM, up to 200 MB. Nothing is posted. 1. Call with no arguments for a one-time uploadUrl. 2. POST the raw file " +
+        "MP4, MOV or WebM, up to 100 MB. Nothing is posted. 1. Call with no arguments for a one-time uploadUrl. 2. POST the raw file " +
         "with its type: curl -s -X POST -H 'Content-Type: video/mp4' --data-binary @video.mp4 '<uploadUrl>'. 3. Call again with the " +
         "storageId it answers. If you cannot reach the uploadUrl host (*.convex.cloud blocked by your sandbox, e.g. HTTP 403), upload " +
         "with start_video_upload → upload_video_chunk (repeat) → finish_video_upload. Everything goes through this MCP connection. Or " +
@@ -892,7 +892,7 @@ export function buildServer(ctx: ToolContext): McpServer {
         "YouTube, TikTok and LinkedIn only (LinkedIn: MP4 only; TikTok: 23-60 fps, at least 360 px, usually up to 3 minutes; check get_tiktok_creator_info).",
       inputSchema: {
         storageId: z.string().min(1).max(64).optional().describe("The storageId the upload answered"),
-        videoUrl: z.string().url().max(2000).optional().describe("Or a public https link to the video file (MP4, MOV or WebM, up to 200 MB): Necro downloads it"),
+        videoUrl: z.string().url().max(2000).optional().describe("Or a public https link to the video file (MP4, MOV or WebM, up to 100 MB): Necro downloads it"),
       },
       annotations: { ...WRITE, openWorldHint: true },
     },
@@ -927,11 +927,11 @@ export function buildServer(ctx: ToolContext): McpServer {
         "1. start_video_upload with the file's name, mimeType (video/mp4, video/quicktime or video/webm), totalBytes and sha256 (hex " +
         `SHA-256 of the whole file) → uploadId, chunkSize (default ${KIB} KiB; ask for a smaller chunkSize if each tool call you make ` +
         "must be small) and chunkCount. 2. upload_video_chunk for every index from 0 to chunkCount - 1. 3. finish_video_upload → " +
-        "videoId. Up to 200 MB. An unfinished upload is deleted 1 hour after it starts. Nothing is posted.",
+        "videoId. Up to 100 MB. An unfinished upload is deleted 1 hour after it starts. Nothing is posted.",
       inputSchema: {
         fileName: z.string().min(1).max(200).describe("The file's name, e.g. launch.mp4"),
         mimeType: z.string().min(1).max(100).describe("video/mp4, video/quicktime (MOV) or video/webm"),
-        totalBytes: z.number().int().describe("The file's exact size in bytes (up to 200 MB = 209715200)"),
+        totalBytes: z.number().int().describe("The file's exact size in bytes (up to 100 MB = 104857600)"),
         sha256: z.string().max(100).describe("Hex SHA-256 of the whole file (sha256sum / shasum -a 256): Necro refuses the video if what arrived differs"),
         chunkSize: z.number().int().optional().describe(`Raw bytes per chunk, 16384 to ${CHUNK_BYTES} (default ${CHUNK_BYTES})`),
       },

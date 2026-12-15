@@ -10,4 +10,6 @@ crons.interval("mark stuck posts failed", { minutes: 15 }, internal.social.sweep
 crons.daily("refresh instagram tokens", { hourUTC: 20, minuteUTC: 0 }, internal.socialNode.refreshInstagram, {});
 crons.daily("clear old MCP sign-in codes", { hourUTC: 19, minuteUTC: 45 }, internal.mcpOAuth.cleanup, {});
 crons.interval("delete expired video uploads", { minutes: 15 }, internal.mcpVideo.sweepExpired, {}); // each also expires on its own after 1 hour
+crons.interval("move post media to Cloudinary", { minutes: 30 }, internal.mediaNode.offloadPending, {}); // retries; each upload moves on its own
+crons.interval("delete post media nothing needs", { hours: 1 }, internal.media.sweep, {}); // posts and cancels also release theirs at once
 export default crons;

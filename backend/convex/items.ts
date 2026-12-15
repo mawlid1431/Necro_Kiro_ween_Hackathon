@@ -4,6 +4,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx, typ
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireOwned, requireUser } from "./lib/auth";
+import { mediaUrl } from "./media";
 import { indexItem, scheduleCluster, unindexItem } from "./kindred";
 import { scheduleOmenCheck, unmatchItem } from "./omens";
 import { feedsNamedIn } from "../lib/feeds/match";
@@ -168,7 +169,7 @@ export const get = query({
         ghost: d.model.startsWith("ghost:"),
         model: d.model,
         youtube: d.youtube
-          ? { ...d.youtube, videoUrl: d.youtube.videoId ? ((await ctx.storage.getUrl(d.youtube.videoId)) ?? undefined) : undefined }
+          ? { ...d.youtube, videoUrl: d.youtube.videoId ? ((await mediaUrl(ctx, d.youtube.videoId)) ?? undefined) : undefined }
           : undefined,
       }))),
     };

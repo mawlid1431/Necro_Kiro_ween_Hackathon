@@ -118,8 +118,8 @@ export function YouTubeResurrect({
     try {
       const url = await generateUploadUrl({});
       const { storageId } = await uploadFile(url, file, setProgress);
-      const r = await registerUpload({ storageId });
-      setVideo({ id: storageId, url: r.url ?? URL.createObjectURL(file) });
+      await registerUpload({ storageId });
+      setVideo({ id: storageId, url: URL.createObjectURL(file) });
     } catch (e) {
       setError(errorMessage(e));
     } finally {

@@ -6,6 +6,7 @@ import { fail, getCurrentUser, requireUser } from "./lib/auth";
 import { removeCollection } from "./covens";
 import { deleteItemCascade } from "./items";
 import { removeFollow } from "./circle";
+import { dropMedia } from "./media";
 
 async function upsertCaller(ctx: MutationCtx): Promise<Id<"users">> {
   const identity = await ctx.auth.getUserIdentity();
@@ -238,10 +239,7 @@ export const deleteBatch = internalMutation({
       await ctx.db.query("publishes").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH),
     ].flat();
     const uploads = await ctx.db.query("uploads").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH);
-    for (const u of uploads) {
-      await ctx.storage.delete(u.storageId).catch(() => {});
-      await ctx.db.delete(u._id);
-    }
+    for (const u of uploads) await dropMedia(ctx, u);
     if (uploads.length) {
       await ctx.scheduler.runAfter(0, internal.users.deleteBatch, { userId });
       return;

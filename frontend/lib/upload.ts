@@ -3,7 +3,7 @@ import type { Id } from "@backend/convex/_generated/dataModel";
 export const IMAGE_ACCEPT = ["image/jpeg", "image/png"];
 export const VIDEO_ACCEPT = ["video/mp4", "video/quicktime", "video/webm"];
 export const MAX_IMAGE = 8 * 1024 * 1024;
-export const MAX_VIDEO = 200 * 1024 * 1024;
+export const MAX_VIDEO = 100 * 1024 * 1024;
 
 /** POSTs a file to a Convex upload URL, reporting progress (a video can take a while). */
 export function uploadFile(url: string, file: File, onProgress: (pct: number) => void, failed = "The upload failed. Try again."): Promise<{ storageId: Id<"_storage"> }> {

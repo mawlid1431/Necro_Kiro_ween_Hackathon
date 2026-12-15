@@ -30,7 +30,7 @@ import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
 import { parseScheduleAt, zoned } from "../lib/social/time";
 import { clip } from "../lib/text";
-import { inspectLater } from "./media";
+import { afterUpload, mediaUrl } from "./media";
 
 /** Posts an AI assistant may create per key per hour (on top of the daily cap and the user's own hourly caps). */
 export const MCP_POSTS_PER_HOUR_PER_KEY = 10;
@@ -150,7 +150,7 @@ export async function postView(ctx: QueryCtx | MutationCtx, rows: Doc<"publishes
   return {
     postId: first.groupId ?? first._id,
     text: first.text ?? "",
-    image: first.imageId ? { imageId: first.imageId, previewUrl: await ctx.storage.getUrl(first.imageId), kind: await mediaKind(ctx, first.imageId) } : null,
+    image: first.imageId ? { imageId: first.imageId, previewUrl: await mediaUrl(ctx, first.imageId), kind: await mediaKind(ctx, first.imageId) } : null,
     youtube: rows.find((r) => r.youtube)?.youtube ?? null,
     tiktok: rows.find((r) => r.tiktok)?.tiktok ?? null,
     sourceItemId: first.itemId ?? null,
@@ -377,10 +377,11 @@ export const storageInfo = internalQuery({
   args: { userId: v.id("users"), storageId: v.string() },
   handler: async (ctx, { userId, storageId }) => {
     const id = ctx.db.system.normalizeId("_storage", storageId);
-    const meta = id ? await ctx.db.system.get(id) : null;
-    if (!id || !meta) return null;
+    if (!id) return null;
     const owner = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
-    return { id, size: meta.size, contentType: meta.contentType ?? null, claimedBy: owner ? (owner.userId === userId ? "me" : "other") : null };
+    if (owner) return { id, size: owner.size, contentType: owner.contentType, claimedBy: owner.userId === userId ? ("me" as const) : ("other" as const) };
+    const meta = await ctx.db.system.get(id);
+    return meta ? { id, size: meta.size, contentType: meta.contentType ?? null, claimedBy: null } : null;
   },
 });
 
@@ -404,32 +405,33 @@ export const assertWriteKey = query({
 
 /**
  * upload_post_video, step 2: the assistant POSTed the raw video to uploadUrl (with its Content-Type) and got a storageId.
- * Checked like the app's uploads (MP4, MOV or WebM up to 200 MB), registered for this user, and returned as a videoId.
+ * Checked like the app's uploads (MP4, MOV or WebM up to 100 MB), registered for this user, and returned as a videoId.
  */
 export const registerVideo = mutation({
   args: { ...keyed, storageId: v.string() },
   handler: async (ctx, { secret, userId, keyId, storageId }) => {
     const key = await writeKey(ctx, secret, userId, keyId);
     const id = ctx.db.system.normalizeId("_storage", storageId);
+    const owner = id ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique() : null;
+    if (id && owner) {
+      // Asked again after it was registered (and maybe already moved to Cloudinary): same answer.
+      if (owner.userId !== userId) fail("NOT_FOUND", "No uploaded file with that storageId.");
+      return { videoId: id, previewUrl: await mediaUrl(ctx, id), contentType: owner.contentType, bytes: owner.size };
+    }
     const meta = id ? await ctx.db.system.get(id) : null;
     if (!id || !meta) fail("NOT_FOUND", "No uploaded file with that storageId. Call upload_post_video with no arguments and upload again.");
-    const owner = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
-    if (owner) {
-      if (owner.userId !== userId) fail("NOT_FOUND", "No uploaded file with that storageId.");
-      return { videoId: id, previewUrl: await ctx.storage.getUrl(id), contentType: owner.contentType, bytes: owner.size };
-    }
     const type = (meta.contentType ?? "").toLowerCase();
     if (!isVideoType(type) || meta.size > MAX_VIDEO_BYTES) {
       await ctx.storage.delete(id);
       fail(
         "INVALID_INPUT",
         isVideoType(type)
-          ? "The video is over 200 MB."
+          ? "The video is over 100 MB."
           : `That file is not an MP4, MOV or WebM video (it arrived as ${type || "no Content-Type"}). Upload again with -H 'Content-Type: video/mp4'.`,
       );
     }
     await ctx.db.insert("uploads", { userId, storageId: id, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
-    await inspectLater(ctx, id, type);
+    await afterUpload(ctx, id, type);
     await audit(ctx, { userId, keyId, keyLabel: key.prefix, tool: "upload_post_video", status: "ok" });
     return { videoId: id, previewUrl: await ctx.storage.getUrl(id), contentType: type, bytes: meta.size };
   },
@@ -446,6 +448,7 @@ export const registerImage = internalMutation({
       fail("INVALID_INPUT", "Use a PNG or JPG image up to 5 MB.");
     }
     await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await afterUpload(ctx, storageId, type);
     if (keyId) await audit(ctx, { userId, keyId, keyLabel: keyLabel ?? "", tool: "upload_post_image", status: "ok" });
   },
 });

@@ -276,7 +276,8 @@ export default defineSchema({
     })),
   })
     .index("by_item", ["itemId"])
-    .index("by_user", ["userId"]),
+    .index("by_user", ["userId"])
+    .index("by_video", ["youtube.videoId"]),
 
   voice: defineTable({
     userId: v.id("users"),
@@ -413,7 +414,9 @@ export default defineSchema({
     itemId: v.optional(v.id("items")),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_user", ["userId", "createdAt"]),
+  })
+    .index("by_user", ["userId", "createdAt"])
+    .index("by_image", ["imageId"]),
 
   // Articles read per day, in the user's own time zone (for get_analytics). One small row per user a day.
   readDays: defineTable({ userId: v.id("users"), day: v.string(), count: v.number() }).index("by_user_day", ["userId", "day"]),
@@ -535,9 +538,19 @@ export default defineSchema({
     ),
     inspectedAt: v.optional(v.number()),
     unreadable: v.optional(v.boolean()),
+    // Where the file waits until it is posted (convex/mediaNode.ts moves it out of Convex storage, which then no
+    // longer has it; storageId stays the id every post and draft uses). Absent until moved, or without Cloudinary keys.
+    cloud: v.optional(v.object({
+      publicId: v.string(),
+      url: v.string(),
+      resourceType: v.union(v.literal("image"), v.literal("video")),
+    })),
+    offloadTries: v.optional(v.number()),
+    offloadError: v.optional(v.string()),
   })
     .index("by_user", ["userId", "createdAt"])
-    .index("by_storage", ["storageId"]),
+    .index("by_storage", ["storageId"])
+    .index("by_created", ["createdAt"]),
 
   // A video an AI assistant sends in chunks over MCP (convex/mcpVideo.ts), for sandboxes that cannot reach the storage
   // upload URL. Chunks arrive in any order; finish_video_upload joins them into one stored file (an `uploads` row) and
@@ -551,7 +564,7 @@ export default defineSchema({
     sha256: v.string(), // hex, as the assistant computed it from its file
     chunkSize: v.number(),
     chunkCount: v.number(),
-    got: v.array(v.number()), // the chunk indexes received so far (any order; at most 400 for 200 MB)
+    got: v.array(v.number()), // the chunk indexes received so far (any order; at most 200 for 100 MB)
     status: v.union(v.literal("open"), v.literal("assembling"), v.literal("done")),
     claimedAt: v.optional(v.number()), // when finish_video_upload started joining it
     videoId: v.optional(v.id("_storage")),
@@ -619,7 +632,8 @@ export default defineSchema({
     .index("by_status_since", ["status", "postingSince"])
     .index("by_item", ["itemId", "platform"])
     .index("by_user_at", ["userId", "at"])
-    .index("by_user_status", ["userId", "status"]),
+    .index("by_user_status", ["userId", "status"])
+    .index("by_image", ["imageId"]),
 
   collectionReports: defineTable({ userId: v.id("users"), collectionId: v.id("collections"), reason: v.string() })
     .index("by_user", ["userId"])

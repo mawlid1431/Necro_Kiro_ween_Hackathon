@@ -26,6 +26,7 @@ import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
 import { clip } from "../lib/text";
+import { mediaUrl } from "./media";
 
 const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
 type KeyId = Id<"apiKeys"> | Id<"mcpGrants">;
@@ -529,7 +530,7 @@ async function draftView(ctx: QueryCtx | MutationCtx, d: Doc<"postDrafts">) {
     postId: d._id,
     status: "draft" as const,
     text: d.text,
-    image: d.imageId ? { imageId: d.imageId, previewUrl: await ctx.storage.getUrl(d.imageId), kind: isVideoType(up?.contentType) ? "video" : "image" } : null,
+    image: d.imageId ? { imageId: d.imageId, previewUrl: await mediaUrl(ctx, d.imageId), kind: isVideoType(up?.contentType) ? "video" : "image" } : null,
     youtube: d.youtube ?? null,
     tiktok: d.tiktok ?? null,
     sourceItem: item ? { id: item._id, title: item.title, link: item.link ?? null, source: UNTRUSTED } : null,
@@ -933,7 +934,7 @@ export const previewForPage = query({
       status,
       text,
       platforms,
-      imageUrl: imageId ? await ctx.storage.getUrl(imageId) : null,
+      imageUrl: imageId ? await mediaUrl(ctx, imageId) : null,
       mediaType: imageId ? await mediaKind(ctx, imageId) : null,
       youtube: youtube ?? null,
       tiktok: tiktok ?? null,

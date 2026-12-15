@@ -35,7 +35,7 @@ import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/soci
 import { recordShared } from "./circle";
 import { editableError } from "../lib/social/postStatus";
 import { clip } from "../lib/text";
-import { factsOf, inspectLater } from "./media";
+import { afterUpload, factsOf, mediaUrl, releaseLater } from "./media";
 import { checkPost } from "../lib/quality/check";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
@@ -325,6 +325,7 @@ export const finishPublish = internalMutation({
     await ctx.db.patch(publishId, { ...rest, finishedAt: Date.now() });
     if (rest.status === "posted" && p.draftId) await ctx.db.patch(p.draftId, { status: "shared" });
     if (rest.status === "posted") await recordShared(ctx, publishId); // the Circle: exactly once, in this same transaction
+    if (rest.status === "posted") await releaseLater(ctx, p.imageId);
   },
 });
 
@@ -417,6 +418,7 @@ export async function cancelFor(ctx: MutationCtx, userId: Id<"users">, publishId
     if (p.status !== "scheduled" && p.status !== "due") fail("INVALID_INPUT", "Only scheduled posts or reminders can be cancelled.");
     if (p.jobId) await ctx.scheduler.cancel(p.jobId);
     await ctx.db.patch(publishId, { status: "canceled", finishedAt: Date.now(), jobId: undefined });
+    await releaseLater(ctx, p.imageId);
   }
 }
 
@@ -467,6 +469,7 @@ export const markShared = mutation({
     await ctx.db.patch(publishId, { status: "posted", finishedAt: Date.now(), jobId: undefined, note: "shared" });
     if (p.draftId) await ctx.db.patch(p.draftId, { status: "shared" });
     await recordShared(ctx, publishId);
+    await releaseLater(ctx, p.imageId);
   },
 });
 
@@ -521,7 +524,7 @@ export const timeline = query({
         out.push({
           ...base,
           kind: "manual",
-          imageUrl: r.imageId ? ((await ctx.storage.getUrl(r.imageId)) ?? undefined) : undefined,
+          imageUrl: r.imageId ? ((await mediaUrl(ctx, r.imageId)) ?? undefined) : undefined,
           mediaId: r.imageId,
           mediaType,
           text,
@@ -585,6 +588,7 @@ export const claimScheduled = internalMutation({
     const dup = p.contentKey ? await blockingDuplicate(ctx, p.userId, p.contentKey, publishId) : null;
     if (dup && (dup.status === "posted" || dup.status === "posting")) {
       await ctx.db.patch(publishId, { status: "canceled", jobId: undefined, finishedAt: Date.now(), note: "duplicate", error: "Not sent: the same post already went out." });
+      await releaseLater(ctx, p.imageId);
       return null;
     }
     if (p.mode === "reminder") {
@@ -615,7 +619,7 @@ export const generateUploadUrl = mutation({
   },
 });
 
-/** Step 2: check the file really is a JPEG or PNG under 8 MB (or, for YouTube, an MP4/MOV/WebM video under 200 MB), and record who owns it. */
+/** Step 2: check the file really is a JPEG or PNG under 8 MB (or, for YouTube, an MP4/MOV/WebM video under 100 MB), and record who owns it. */
 export const registerUpload = mutation({
   args: { storageId: v.id("_storage") },
   handler: async (ctx, { storageId }) => {
@@ -627,11 +631,11 @@ export const registerUpload = mutation({
     const okVideo = isVideoType(type) && meta.size <= MAX_VIDEO_BYTES;
     if (!okImage && !okVideo) {
       await ctx.storage.delete(storageId);
-      fail("INVALID_INPUT", isVideoType(type) ? "Videos can be up to 200 MB (MP4, MOV or WebM)." : "Use a JPG or PNG image up to 8 MB, or an MP4, MOV or WebM video up to 200 MB.");
+      fail("INVALID_INPUT", isVideoType(type) ? "Videos can be up to 100 MB (MP4, MOV or WebM)." : "Use a JPG or PNG image up to 8 MB, or an MP4, MOV or WebM video up to 100 MB.");
     }
     if (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique()) fail("DUPLICATE", "Already uploaded.");
     await ctx.db.insert("uploads", { userId: user._id, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
-    await inspectLater(ctx, storageId, type);
+    await afterUpload(ctx, storageId, type);
     return { storageId, url: await ctx.storage.getUrl(storageId), contentType: type };
   },
 });

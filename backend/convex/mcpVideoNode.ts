@@ -1,9 +1,9 @@
 "use node";
 
-// MCP video tools, the heavy steps (Node: up to 200 MB in memory). finish_video_upload joins the chunks sent with
+// MCP video tools, the heavy steps (Node: up to 100 MB in memory). finish_video_upload joins the chunks sent with
 // upload_video_chunk, checks the size and the sha256 given at start_video_upload, decides the type from the file's
 // own bytes, reads its real facts and stores it. upload_post_video with videoUrl downloads the file through the
-// SSRF-safe fetcher (https only, private and internal networks blocked on every hop, 200 MB cap, time limit) and runs
+// SSRF-safe fetcher (https only, private and internal networks blocked on every hop, 100 MB cap, time limit) and runs
 // the same checks. Either way the result is the videoId draft_post accepts as imageId. Nothing is posted here.
 
 import { createHash } from "node:crypto";
@@ -11,6 +11,7 @@ import { ConvexError, v } from "convex/values";
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { mcpKeyId } from "./mcpWrite";
+import { offloadNow } from "./mediaNode";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
 import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
 import { sameFamily, sniffVideo, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
@@ -78,8 +79,10 @@ export const finishVideoUpload = action({
         );
       }
       const { type, facts } = await vet(new Blob(pieces), claim.mimeType);
-      const storageId = await ctx.storage.store(new Blob(pieces, { type }));
-      return await ctx.runMutation(internal.mcpVideo.completeUpload, { uploadId, storageId, contentType: type, facts, keyLabel: claim.keyLabel });
+      const file = new Blob(pieces, { type });
+      const storageId = await ctx.storage.store(file);
+      const result = await ctx.runMutation(internal.mcpVideo.completeUpload, { uploadId, storageId, contentType: type, facts, keyLabel: claim.keyLabel });
+      return { ...result, previewUrl: (await offloadNow(ctx, storageId, file).catch(() => null)) ?? result.previewUrl };
     } catch (e) {
       logFailure("finish_video_upload", a.userId, messageOf(e));
       if (e instanceof ConvexError) {
@@ -119,7 +122,7 @@ export const storeVideoFromUrl = action({
       } catch (e) {
         if (!(e instanceof SafeFetchError)) throw bad("The video could not be downloaded.");
         if (e.code === "BLOCKED" || e.code === "BAD_URL") throw bad(`${e.message} Necro only downloads from public https addresses.`, "BLOCKED");
-        if (e.code === "TOO_LARGE") throw bad("The video at videoUrl is over 200 MB.");
+        if (e.code === "TOO_LARGE") throw bad("The video at videoUrl is over 100 MB.");
         if (e.code === "TIMEOUT") throw bad(`The download took longer than ${VIDEO_URL_TIMEOUT_MS / 1000} seconds. Use a faster host, or send the file with start_video_upload.`);
         throw bad(`The video could not be downloaded: ${e.message}`);
       }
@@ -128,8 +131,10 @@ export const storeVideoFromUrl = action({
         throw bad(`videoUrl answered with Content-Type ${contentType || "(none)"}, not a video. Give a direct link to the MP4, MOV or WebM file, not a web page.`);
       }
       const { type, facts } = await vet(blob, declared);
-      const storageId = await ctx.storage.store(new Blob([blob], { type }));
-      return await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, storageId, contentType: type, facts, host: url.hostname });
+      const file = new Blob([blob], { type });
+      const storageId = await ctx.storage.store(file);
+      const result = await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, storageId, contentType: type, facts, host: url.hostname });
+      return { ...result, previewUrl: (await offloadNow(ctx, storageId, file).catch(() => null)) ?? result.previewUrl };
     } catch (e) {
       logFailure("upload_post_video:url", a.userId, messageOf(e));
       throw e;
