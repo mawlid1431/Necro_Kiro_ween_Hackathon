@@ -514,6 +514,8 @@ export const youtubeFields = {
   heading: "YouTube details",
   title: "Video title",
   titlePlaceholder: "What is the video about?",
+  tags: "Tags (comma separated)",
+  tagsPlaceholder: "ai, startups, open web",
   privacy: "Who can watch",
   privacyOptions: { public: "Public", unlisted: "Unlisted (only people with the link)", private: "Private (only you)" },
   madeForKids: "Made for kids",

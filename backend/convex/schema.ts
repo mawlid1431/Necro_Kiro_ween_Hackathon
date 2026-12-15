@@ -8,8 +8,9 @@ import { v } from "convex/values";
 // so every query can be scoped to the caller (see convex/lib/auth.ts).
 
 export const graveStatus = v.union(v.literal("alive"), v.literal("dormant"), v.literal("broken"));
-export const platform = v.union(v.literal("linkedin"), v.literal("x"), v.literal("instagram"));
-export const aiTask = v.union(v.literal("seance"), v.literal("resurrect"), v.literal("doctor"), v.literal("ask"), v.literal("briefing"), v.literal("voice"), v.literal("omen"), v.literal("opinion"), v.literal("grimoire"), v.literal("caption"));
+// Article draft platforms (Resurrect). TikTok reuses the Instagram draft; YouTube has its own (title, description, tags).
+export const platform = v.union(v.literal("linkedin"), v.literal("x"), v.literal("instagram"), v.literal("youtube"));
+export const aiTask = v.union(v.literal("seance"), v.literal("resurrect"), v.literal("doctor"), v.literal("ask"), v.literal("briefing"), v.literal("voice"), v.literal("omen"), v.literal("opinion"), v.literal("grimoire"), v.literal("caption"), v.literal("quality"));
 export const COLLECTION_TOPICS = ["ai", "security", "dev", "tech", "design", "science", "business", "news", "creators", "other"] as const;
 export const collectionTopic = v.union(
   v.literal("ai"), v.literal("security"), v.literal("dev"), v.literal("tech"), v.literal("design"), v.literal("science"),
@@ -24,6 +25,7 @@ export const youtubeOptions = v.object({
   privacy: v.union(v.literal("public"), v.literal("unlisted"), v.literal("private")),
   madeForKids: v.boolean(),
   short: v.optional(v.boolean()), // post as a YouTube Short (vertical or square video, up to 3 minutes)
+  tags: v.optional(v.array(v.string())), // snippet.tags: up to 500 characters in total
 });
 // TikTok video choices, made by the creator for each post (TikTok's Content Sharing Guidelines). Saved with the post.
 export const tiktokVideoOptions = v.object({
@@ -262,6 +264,16 @@ export default defineSchema({
     hashtags: v.array(v.string()),
     status: draftStatus,
     model: v.string(),
+    // YouTube drafts only: `text` is the description. An article is not a video, so the video is attached by the user.
+    youtube: v.optional(v.object({
+      title: v.string(),
+      tags: v.array(v.string()),
+      thumbnailIdea: v.optional(v.string()),
+      videoId: v.optional(v.id("_storage")),
+      privacy: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
+      madeForKids: v.optional(v.boolean()),
+      short: v.optional(v.boolean()),
+    })),
   })
     .index("by_item", ["itemId"])
     .index("by_user", ["userId"]),
@@ -505,6 +517,24 @@ export default defineSchema({
     // SHA-256 of the file (from Convex storage): "one post, once" compares the picture itself, so the same image
     // uploaded twice (an AI assistant sends it on every call) is still recognised as the same post.
     contentHash: v.optional(v.string()),
+    // What the video really is, read from the file itself (lib/media/mp4.ts) after upload. Absent until inspected;
+    // `unreadable` when it is not an MP4/MOV Necro can read (e.g. WebM).
+    media: v.optional(
+      v.object({
+        width: v.number(),
+        height: v.number(),
+        rotation: v.number(),
+        durationSec: v.number(),
+        fps: v.optional(v.number()),
+        videoCodec: v.optional(v.string()),
+        audioCodec: v.optional(v.string()),
+        hasAudio: v.boolean(),
+        bitrateKbps: v.optional(v.number()),
+        container: v.string(),
+      }),
+    ),
+    inspectedAt: v.optional(v.number()),
+    unreadable: v.optional(v.boolean()),
   })
     .index("by_user", ["userId", "createdAt"])
     .index("by_storage", ["storageId"]),

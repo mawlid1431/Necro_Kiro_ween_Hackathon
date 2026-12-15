@@ -1,11 +1,11 @@
 // The exact text that leaves Necro for a platform. The preview, the copy button, the counter,
 // the share intent and the API call all use this, so the post looks exactly like the preview.
 
-export type DraftPlatform = "linkedin" | "x" | "instagram";
-export type SocialPlatform = DraftPlatform | "tiktok" | "youtube";
+export type DraftPlatform = "linkedin" | "x" | "instagram" | "youtube";
+export type SocialPlatform = DraftPlatform | "tiktok";
 /** Every account you can connect and post to (Witching Hour composer, MCP posting). */
 export const SOCIAL_PLATFORMS: SocialPlatform[] = ["linkedin", "x", "instagram", "tiktok", "youtube"];
-/** Platforms an article (Resurrect) can go to. YouTube needs a video, so it is posted from the composer or MCP. */
+/** Platforms an article's text draft can go to. YouTube needs a video, so it has its own draft with a video attached. */
 export type ArticlePlatform = Exclude<SocialPlatform, "youtube">;
 export const ARTICLE_PLATFORMS: ArticlePlatform[] = ["linkedin", "x", "instagram", "tiktok"];
 export const isArticlePlatform = (p: SocialPlatform): p is ArticlePlatform => p !== "youtube";
@@ -25,7 +25,7 @@ export const isVideoType = (t?: string | null) => !!t && (VIDEO_TYPES as readonl
 // ---------- YouTube video details ----------
 
 export type YouTubePrivacy = "public" | "unlisted" | "private";
-export type YouTubeOptions = { title: string; privacy: YouTubePrivacy; madeForKids: boolean; short?: boolean };
+export type YouTubeOptions = { title: string; privacy: YouTubePrivacy; madeForKids: boolean; short?: boolean; tags?: string[] };
 
 // ---------- TikTok video details (TikTok's Content Sharing Guidelines) ----------
 
@@ -77,6 +77,19 @@ export function withShortsTag(description: string, short?: boolean): string {
   return description.trim() ? `${description.trimEnd()}\n\n#Shorts` : "#Shorts";
 }
 export const YOUTUBE_TITLE_MAX = 100;
+export const YOUTUBE_TAGS_MAX_CHARS = 500;
+
+/** Tags as YouTube counts them: a tag with a space is wrapped in quotes, and tags are joined by commas. */
+export function youtubeTagsLength(tags: string[]): number {
+  return tags.reduce((n, t, i) => n + [...t].length + (/\s/.test(t) ? 2 : 0) + (i ? 1 : 0), 0);
+}
+
+/** Tags typed as "a, b, #c" become ["a", "b", "c"]: trimmed, no '#', no duplicates. */
+export function cleanYouTubeTags(raw: string[] | string): string[] {
+  const list = (Array.isArray(raw) ? raw : raw.split(",")).map((t) => t.replace(/^#+/, "").replace(/[<>,]/g, "").trim()).filter(Boolean);
+  const seen = new Set<string>();
+  return list.filter((t) => !seen.has(t.toLowerCase()) && !!seen.add(t.toLowerCase()));
+}
 
 /** Why these YouTube details cannot be used, or null. YouTube refuses titles over 100 characters or with < >. */
 export function youtubeOptionsError(o: YouTubeOptions | undefined): string | null {
@@ -85,11 +98,15 @@ export function youtubeOptionsError(o: YouTubeOptions | undefined): string | nul
   if (!t) return "YouTube needs a video title.";
   if ([...t].length > YOUTUBE_TITLE_MAX) return `The YouTube title can be up to ${YOUTUBE_TITLE_MAX} characters.`;
   if (/[<>]/.test(t)) return "YouTube titles cannot contain < or >.";
+  if (o.tags?.length) {
+    if (o.tags.some((x) => /[<>]/.test(x))) return "YouTube tags cannot contain < or >.";
+    if (youtubeTagsLength(o.tags) > YOUTUBE_TAGS_MAX_CHARS) return `YouTube tags can be up to ${YOUTUBE_TAGS_MAX_CHARS} characters in total.`;
+  }
   return null;
 }
 
 /** TikTok has no draft of its own: it posts the Instagram caption with the same image. */
-export const draftFor = (p: ArticlePlatform): DraftPlatform => (p === "tiktok" ? "instagram" : p);
+export const draftFor = (p: ArticlePlatform): Exclude<DraftPlatform, "youtube"> => (p === "tiktok" ? "instagram" : p);
 
 /** Characters each platform accepts in the post body. */
 export const POST_LIMITS: Record<SocialPlatform, number> = { linkedin: 3000, x: 280, instagram: 2200, tiktok: 2200, youtube: 5000 }; // YouTube: the description; TikTok: the video caption
@@ -98,12 +115,14 @@ export const URL_RE = /https?:\/\/[^\s]+/g;
 
 /**
  * - LinkedIn and X: the article link is in the text (what makes the platform draw a link card).
+ * - YouTube: the article is credited with its link in the description.
  * - Instagram and TikTok: captions do not make links clickable, so the link is left out.
  * - Hashtags last, after a blank line.
  */
 export function finalPost(platform: SocialPlatform, text: string, hashtags: string[], link?: string): string {
   let body = text.trim();
   if (link && (platform === "linkedin" || platform === "x") && !body.includes(link)) body = `${body}\n\n${link}`;
+  if (link && platform === "youtube" && !body.includes(link)) body = `${body}\n\nSource: ${link}`;
   return hashtags.length ? `${body}\n\n${hashtags.join(" ")}` : body;
 }
 

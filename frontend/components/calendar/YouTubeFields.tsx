@@ -1,9 +1,9 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { youtubeFields as copy } from "@/lib/copy";
-import { YOUTUBE_TITLE_MAX, type YouTubeOptions, type YouTubePrivacy } from "@/lib/post";
+import { cleanYouTubeTags, YOUTUBE_TAGS_MAX_CHARS, YOUTUBE_TITLE_MAX, youtubeTagsLength, type YouTubeOptions, type YouTubePrivacy } from "@/lib/post";
 import { cn } from "@/lib/utils";
 
 export const emptyYouTube = (): YouTubeOptions => ({ title: "", privacy: "public", madeForKids: false, short: false });
@@ -13,10 +13,13 @@ export const emptyYouTube = (): YouTubeOptions => ({ title: "", privacy: "public
  * the made-for-kids answer YouTube requires, and whether to post it as a Short.
  * Shared by the composer and the Edit dialog in Witching Hour.
  */
-export function YouTubeFields({ value, onChange }: { value: YouTubeOptions; onChange: (v: YouTubeOptions) => void }) {
+export function YouTubeFields({ value, onChange, note }: { value: YouTubeOptions; onChange: (v: YouTubeOptions) => void; note?: boolean }) {
   const ids = useId();
   const set = (patch: Partial<YouTubeOptions>) => onChange({ ...value, ...patch });
   const left = YOUTUBE_TITLE_MAX - [...value.title].length;
+  // Typed as text ("ai, rss, open web") so commas survive while typing; stored as a clean list.
+  const [rawTags, setRawTags] = useState(() => (value.tags ?? []).join(", "));
+  const tagsLeft = YOUTUBE_TAGS_MAX_CHARS - youtubeTagsLength(value.tags ?? []);
 
   return (
     <fieldset className="flex flex-col gap-3 rounded-lg border border-line p-3">
@@ -34,6 +37,23 @@ export function YouTubeFields({ value, onChange }: { value: YouTubeOptions; onCh
           value={value.title}
           onChange={(e) => set({ title: e.target.value })}
           placeholder={copy.titlePlaceholder}
+          className="rounded-md border border-line bg-surface px-2 py-2 text-body"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1 text-meta" htmlFor={`${ids}-tags`}>
+        <span className="flex justify-between">
+          <span className="font-semibold text-ink">{copy.tags}</span>
+          <span className={cn("text-[0.75rem]", tagsLeft < 0 ? "font-semibold text-danger" : "text-subtle")}>{tagsLeft}</span>
+        </span>
+        <input
+          id={`${ids}-tags`}
+          value={rawTags}
+          onChange={(e) => {
+            setRawTags(e.target.value);
+            set({ tags: cleanYouTubeTags(e.target.value) });
+          }}
+          placeholder={copy.tagsPlaceholder}
           className="rounded-md border border-line bg-surface px-2 py-2 text-body"
         />
       </label>
@@ -79,9 +99,11 @@ export function YouTubeFields({ value, onChange }: { value: YouTubeOptions; onCh
         </span>
       </label>
 
-      <p className="text-[0.75rem] text-subtle">
-        {copy.descriptionNote} {copy.auditNote}
-      </p>
+      {note === false ? null : (
+        <p className="text-[0.75rem] text-subtle">
+          {copy.descriptionNote} {copy.auditNote}
+        </p>
+      )}
     </fieldset>
   );
 }

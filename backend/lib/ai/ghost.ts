@@ -47,6 +47,15 @@ function trim(s: string): string {
   return s.length <= 220 ? s : s.slice(0, 217).replace(/\s+\S*$/, "") + "…";
 }
 
+/** Ghost YouTube details: title, description and tags from the article itself, when no model answers. */
+export function ghostYouTube(input: { title: string; link: string; source: string; summary: string[]; interests: string[] }) {
+  const title = (input.title.trim() || "Worth a watch").replace(/[<>]/g, "").slice(0, 100);
+  const bullets = input.summary.slice(0, 3).map((b) => `• ${b.replace(/[<>]/g, "")}`);
+  const description = [title, "", ...bullets, "", `Source: ${input.source}${input.link ? ` — ${input.link}` : ""}`].join("\n").slice(0, 4500);
+  const tags = [...new Set([...input.interests, ...words(input.title).filter((w) => w.length > 3).slice(0, 6)].map((t) => t.trim()).filter(Boolean))].slice(0, 10);
+  return { title, description, tags, hashtags: [] as string[], thumbnailIdea: `Bold text "${title.slice(0, 40)}" over a clean background.`, model: "ghost:template" };
+}
+
 /** Ghost Resurrect: a deterministic template draft, labelled "template draft" in the UI. */
 export function ghostResurrect(input: { title: string; link: string; summary: string[]; interests: string[] }) {
   const title = input.title.trim() || "Worth a read";

@@ -607,7 +607,7 @@ export async function publishTikTokVideo(accessToken: string, video: VideoFile, 
 // ---------- YouTube ----------
 
 export type VideoFile = { blob: Blob; type: string };
-export type YouTubeVideo = { title: string; description: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean };
+export type YouTubeVideo = { title: string; description: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean; tags?: string[] };
 
 /**
  * Uploads a video with YouTube's resumable protocol (videos.insert): 1) start a session with the metadata,
@@ -625,7 +625,12 @@ export async function publishYouTube(accessToken: string, video: VideoFile, meta
       "x-upload-content-length": String(size),
     },
     body: JSON.stringify({
-      snippet: { title: clip(meta.title.trim(), 100), description: clip(withShortsTag(meta.description, meta.short), 5000), categoryId: "22" },
+      snippet: {
+        title: clip(meta.title.trim(), 100),
+        description: clip(withShortsTag(meta.description, meta.short), 5000),
+        categoryId: "22",
+        ...(meta.tags?.length ? { tags: meta.tags } : {}),
+      },
       status: { privacyStatus: meta.privacy, selfDeclaredMadeForKids: meta.madeForKids, embeddable: true },
     }),
     signal: AbortSignal.timeout(30_000),

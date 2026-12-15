@@ -13,7 +13,7 @@ import type { DraftView } from "./drafts";
 import { convexDeps, ladderObject } from "./lib/ladder";
 import { htmlToText } from "../lib/feeds/normalize";
 import { AllRungsFailed, chainFor, runWithLadder, type AiTask } from "../lib/ai/router";
-import { ghostResurrect, ghostSeance } from "../lib/ai/ghost";
+import { ghostResurrect, ghostSeance, ghostYouTube } from "../lib/ai/ghost";
 import {
   cleanHashtags,
   fitTo,
@@ -24,7 +24,10 @@ import {
   SEANCE_SYSTEM,
   SeanceSchema,
   seancePrompt,
+  YOUTUBE_RESURRECT_SYSTEM,
+  YouTubeResurrectSchema,
 } from "../lib/ai/prompts";
+import { cleanYouTubeTags, YOUTUBE_TAGS_MAX_CHARS, youtubeTagsLength } from "../lib/social/post";
 
 function isLimit(err: unknown): boolean {
   return err instanceof ConvexError && (err.data as { code?: string })?.code === "LIMIT";
@@ -126,6 +129,61 @@ export async function resurrectFor(ctx: ActionCtx, userId: Id<"users">, itemId: 
   }
 }
 
+/** Tags that fit YouTube's 500-character total, dropping the last ones first. */
+function fitTags(tags: string[]): string[] {
+  const out = cleanYouTubeTags(tags).map((t) => t.slice(0, 60));
+  while (out.length && youtubeTagsLength(out) > YOUTUBE_TAGS_MAX_CHARS) out.pop();
+  return out;
+}
+
+const noAngles = (s: string) => s.replace(/[<>]/g, "");
+
+/**
+ * Resurrect for YouTube: a title, description, tags and a thumbnail idea for a video about the article. An article
+ * is not a video, so this only prepares the details; the user attaches the video file before it can be posted.
+ */
+export async function resurrectYouTubeFor(ctx: ActionCtx, userId: Id<"users">, itemId: Id<"items">): Promise<DraftView> {
+  const c = await ctx.runQuery(internal.drafts.context, { userId, itemId });
+  const summary = c.summary ?? (await seanceFor(ctx, userId, itemId)).summary;
+  const link = c.item.link;
+  const save = (model: string, o: { title: string; description: string; tags: string[]; hashtags: string[]; thumbnailIdea: string }, usage?: { usageId: Id<"aiUsage">; inputTokens: number; outputTokens: number }) =>
+    ctx.runMutation(internal.drafts.replaceForItem, {
+      userId,
+      itemId,
+      usageId: usage?.usageId,
+      model,
+      inputTokens: usage?.inputTokens ?? 0,
+      outputTokens: usage?.outputTokens ?? 0,
+      drafts: [
+        {
+          platform: "youtube",
+          text: fitTo(noAngles(o.description), 4500),
+          hashtags: cleanHashtags(o.hashtags).slice(0, 3),
+          youtube: { title: noAngles(o.title).trim().slice(0, 100), tags: fitTags(o.tags), thumbnailIdea: noAngles(o.thumbnailIdea).slice(0, 240) },
+        },
+      ],
+    });
+
+  const usageId = await ctx.runMutation(internal.aiUsage.reserve, { userId, task: "resurrect" });
+  try {
+    const text = htmlToText(c.item.contentHtml) || c.item.excerpt;
+    const { out, spec } = await ladderObject(ctx, "resurrect", {
+      system: YOUTUBE_RESURRECT_SYSTEM,
+      prompt: resurrectPrompt({ voice: c.voice, title: c.item.title, link, source: c.source, summary, text, publishedPosts: c.publishedPosts }),
+      schema: YouTubeResurrectSchema,
+      maxOutputTokens: 1200,
+    }, { userId });
+    const [d] = await save(spec, out.output, { usageId, inputTokens: out.inputTokens, outputTokens: out.outputTokens });
+    return d;
+  } catch (err) {
+    await ctx.runMutation(internal.aiUsage.release, { usageId });
+    if (!(err instanceof AllRungsFailed)) throw err;
+    const g = ghostYouTube({ title: c.item.title, link, source: c.source, summary, interests: c.interests });
+    const [d] = await save(g.model, g);
+    return d;
+  }
+}
+
 export const holdSeance = action({
   args: { itemId: v.id("items"), retry: v.optional(v.boolean()) },
   handler: async (ctx, { itemId, retry }): Promise<SeanceView> => {
@@ -140,6 +198,20 @@ export const raiseResurrect = action({
     const userId = await ctx.runQuery(internal.users.currentId, {});
     return await resurrectFor(ctx, userId, itemId);
   },
+});
+
+/** Resurrect into a YouTube draft (title, description, tags, thumbnail idea). Counts as one Resurrect. */
+export const raiseYouTube = action({
+  args: { itemId: v.id("items") },
+  handler: async (ctx, { itemId }): Promise<DraftView> => {
+    const userId = await ctx.runQuery(internal.users.currentId, {});
+    return await resurrectYouTubeFor(ctx, userId, itemId);
+  },
+});
+
+export const resurrectYouTubeInternal = internalAction({
+  args: { userId: v.id("users"), itemId: v.id("items") },
+  handler: (ctx, { userId, itemId }): Promise<DraftView> => resurrectYouTubeFor(ctx, userId, itemId),
 });
 
 /** For MCP and the voice agent: the caller already resolved and verified the user. */
@@ -162,7 +234,7 @@ export const healthCheck = internalAction({
   args: {},
   handler: async (ctx) => {
     const out: Record<string, unknown> = {};
-    for (const task of ["seance", "resurrect", "doctor", "briefing", "ask", "omen", "opinion", "grimoire"] as AiTask[]) {
+    for (const task of ["seance", "resurrect", "doctor", "briefing", "ask", "omen", "opinion", "grimoire", "quality"] as AiTask[]) {
       const chain = chainFor(task);
       if (!chain.length) {
         out[task] = { ok: false, error: `AI_CHAIN_${task.toUpperCase()} is not set` };

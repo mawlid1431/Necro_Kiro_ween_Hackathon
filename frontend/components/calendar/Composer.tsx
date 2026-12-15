@@ -18,35 +18,12 @@ import { composer as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "@/lib/post";
 import { cn } from "@/lib/utils";
+import { IMAGE_ACCEPT, MAX_IMAGE, MAX_VIDEO, uploadFile, VIDEO_ACCEPT } from "@/lib/upload";
 import { ModelBadge } from "@/components/ui/model-badge";
 
 type Upload = { storageId: Id<"_storage">; url: string; contentType: string; name: string };
 
-const IMAGE_ACCEPT = ["image/jpeg", "image/png"];
-const VIDEO_ACCEPT = ["video/mp4", "video/quicktime", "video/webm"];
 const ACCEPT = [...IMAGE_ACCEPT, ...VIDEO_ACCEPT].join(",");
-const MAX_IMAGE = 8 * 1024 * 1024;
-const MAX_VIDEO = 200 * 1024 * 1024;
-
-/** POSTs a file to a Convex upload URL, reporting progress (a video can take a while). */
-function uploadFile(url: string, file: File, onProgress: (pct: number) => void): Promise<{ storageId: Id<"_storage"> }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-    xhr.setRequestHeader("Content-Type", file.type);
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
-    xhr.onload = () => {
-      if (xhr.status < 200 || xhr.status >= 300) return reject(new Error(copy.uploadFailed));
-      try {
-        resolve(JSON.parse(xhr.responseText) as { storageId: Id<"_storage"> });
-      } catch {
-        reject(new Error(copy.uploadFailed));
-      }
-    };
-    xhr.onerror = () => reject(new Error(copy.uploadFailed));
-    xhr.send(file);
-  });
-}
 
 /**
  * Witching Hour's composer: your own image and caption (typed, or written by AI from the image in your voice),
@@ -102,7 +79,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setProgress(0);
     try {
       const url = await generateUploadUrl({});
-      const { storageId } = await uploadFile(url, file, setProgress);
+      const { storageId } = await uploadFile(url, file, setProgress, copy.uploadFailed);
       const r = await registerUpload({ storageId });
       setUpload({ storageId, url: r.url ?? URL.createObjectURL(file), contentType: r.contentType, name: file.name });
       // A video goes to YouTube: pick it for the user, and start the title from the file name.

@@ -215,7 +215,7 @@ async function sendAndRecord(
       } else if (platform === "youtube") {
         if (!attach.video) throw new SocialError("INVALID_INPUT", "YouTube needs a video.");
         if (!attach.youtube?.title.trim()) throw new SocialError("INVALID_INPUT", "YouTube needs a video title.");
-        out = await publishYouTube(token, attach.video, { title: attach.youtube.title, description: post, privacy: attach.youtube.privacy, madeForKids: attach.youtube.madeForKids, short: attach.youtube.short });
+        out = await publishYouTube(token, attach.video, { title: attach.youtube.title, description: post, privacy: attach.youtube.privacy, madeForKids: attach.youtube.madeForKids, short: attach.youtube.short, tags: attach.youtube.tags });
       } else {
         if (!attach.video || !attach.tiktok) throw new SocialError("INVALID_INPUT", "TikTok images are shared by you, from the reminder.");
         // TikTok's rules: check the creator's current settings before every post; the saved choice must still be allowed.

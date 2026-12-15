@@ -19,6 +19,20 @@ const OUTPUTS: Record<string, unknown> = {
     instagram: "A short, useful read on this topic. Link in bio.",
     hashtags: ["#rss", "#reading", "#web"],
   },
+  youtube: {
+    title: "Why simple tools win: the key point explained",
+    description: "A short walk through this article's main idea and one concrete example.\n\nSource credited below.",
+    tags: ["rss", "reading", "web", "simple tools"],
+    hashtags: ["#rss"],
+    thumbnailIdea: "Large bold text 'Keep it simple' on a dark background.",
+  },
+  quality: {
+    writing: 78,
+    engagement: 64,
+    issues: [{ severity: "warning", message: "The first line does not say why the reader should care.", fix: "Open with the article's most surprising finding." }],
+    verdict: "Clear, but the hook is weak.",
+  },
+  refine: { text: "The key finding first: simple tools win. A short, useful read on why.", changes: "Moved the main finding into the first line." },
   doctor: { note: "The feed moved. Try fix to find its new address." },
   omen: { match: true, reason: "The article is about the watched topic." },
   // I9 was never picked: the section filter must drop it.

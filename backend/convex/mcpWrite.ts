@@ -30,6 +30,7 @@ import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
 import { parseScheduleAt, zoned } from "../lib/social/time";
 import { clip } from "../lib/text";
+import { inspectLater } from "./media";
 
 /** Posts an AI assistant may create per key per hour (on top of the daily cap and the user's own hourly caps). */
 export const MCP_POSTS_PER_HOUR_PER_KEY = 10;
@@ -428,6 +429,7 @@ export const registerVideo = mutation({
       );
     }
     await ctx.db.insert("uploads", { userId, storageId: id, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await inspectLater(ctx, id, type);
     await audit(ctx, { userId, keyId, keyLabel: key.prefix, tool: "upload_post_video", status: "ok" });
     return { videoId: id, previewUrl: await ctx.storage.getUrl(id), contentType: type, bytes: meta.size };
   },

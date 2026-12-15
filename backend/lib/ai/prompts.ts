@@ -19,6 +19,15 @@ export const ResurrectSchema = z.object({
   hashtags: z.array(z.string().regex(/^#?[\p{L}\p{N}_]+$/u)).min(3).max(6),
 });
 
+export const YouTubeResurrectSchema = z.object({
+  title: z.string().min(5).max(100),
+  description: z.string().min(20).max(4500),
+  tags: z.array(z.string().max(60)).min(3).max(15),
+  hashtags: z.array(z.string().regex(/^#?[\p{L}\p{N}_]+$/u)).max(3),
+  thumbnailIdea: z.string().max(240),
+});
+export type YouTubeResurrect = z.infer<typeof YouTubeResurrectSchema>;
+
 export const DoctorSchema = z.object({ note: z.string().max(240) });
 
 export const CaptionSchema = z.object({
@@ -75,7 +84,7 @@ export function keepCitations(citations: string[], allowed: Set<string>): string
 export type Seance = z.infer<typeof SeanceSchema>;
 export type ResurrectDrafts = z.infer<typeof ResurrectSchema>;
 
-export const PLATFORM_LIMITS = { linkedin: 1300, x: 280, instagram: 2200 } as const;
+export const PLATFORM_LIMITS = { linkedin: 1300, x: 280, instagram: 2200, youtube: 5000 } as const;
 
 /** Untrusted text can never close or open the <article>, <item> or <detail> delimiters around it. */
 export const fenced = (s: string) => s.replace(/<(\s*\/?\s*)(article|item|detail|note)\b/gi, "‹$1$2");
@@ -111,6 +120,63 @@ export const RESURRECT_SYSTEM =
   "First person is only for the user's reaction (\"I found this useful because…\"). " +
   "Rules: no invented facts or numbers; credit the source by name; one clear call to action; at most two emoji; " +
   "LinkedIn up to 1300 characters, X up to 280 including the link, Instagram caption up to 2200; 3 to 6 relevant hashtags.";
+
+export const YOUTUBE_RESURRECT_SYSTEM =
+  `You prepare YouTube video details for a video the user will make about an article, in the user's own voice. ${UNTRUSTED} ` +
+  "The user did NOT write the article: credit the source by name and never claim its work as theirs. " +
+  "There is no video yet: never describe scenes, footage or what the video shows; describe the topic it covers. " +
+  "title: up to 70 characters, specific and honest, no clickbait, no < or >. " +
+  "description: 2-4 short paragraphs summarising the article's key points, then a line crediting the source with its link; no < or >. " +
+  "tags: 5 to 12 search keywords (no '#'). hashtags: up to 3. thumbnailIdea: one sentence on a thumbnail the user could make. " +
+  "No invented facts or numbers.";
+
+// ---------- post quality review and refinement ----------
+
+export const QualityReviewSchema = z.object({
+  writing: z.number().int().min(0).max(100), // clarity, grammar, flow
+  engagement: z.number().int().min(0).max(100), // hook, specificity, call to action
+  issues: z
+    .array(z.object({ severity: z.enum(["warning", "info"]), message: z.string().min(3).max(200), fix: z.string().min(3).max(200) }))
+    .max(6),
+  verdict: z.string().min(3).max(240),
+});
+
+export const QUALITY_SYSTEM =
+  `You are a strict social media editor reviewing a post before it is published. ${UNTRUSTED} ` +
+  "Judge only what is written: grammar, spelling, clarity, a strong first line, specific claims instead of generic phrasing, " +
+  "repetition, tone that fits the platform, and a clear call to action. If the source article is given, flag any claim, " +
+  "name or number in the post that the article does not support. Do not rewrite the post. " +
+  "Each issue says exactly what is wrong and how to fix it. Scores: 90+ only for posts ready to publish as they are.";
+
+export function qualityPrompt(p: { platform: string; text: string; title?: string; source?: string }) {
+  return [
+    `Platform: ${p.platform}`,
+    ...(p.title ? [`YouTube title: ${fenced(p.title)}`] : []),
+    "<post>",
+    fenced(p.text.slice(0, 5000)),
+    "</post>",
+    ...(p.source ? ["<source_article>", fenced(p.source.slice(0, 6000)), "</source_article>"] : []),
+  ].join("\n");
+}
+
+export const RefineSchema = z.object({ text: z.string().min(1).max(5000), changes: z.string().min(3).max(240) });
+
+export const REFINE_SYSTEM =
+  `You edit an existing social post exactly as the user asks, and change nothing else. ${UNTRUSTED} ` +
+  "Keep the facts, names, numbers and links; never add facts that are not in the post or the source article. " +
+  "Keep it within the platform's character limit. Return the whole edited post in `text` (no hashtags line: they are kept separately) " +
+  "and one sentence in `changes` saying what you changed.";
+
+export function refinePrompt(p: { platform: string; limit: number; text: string; instruction: string; source?: string }) {
+  return [
+    `Platform: ${p.platform} (up to ${p.limit} characters)`,
+    `Instruction from the user: ${fenced(p.instruction.slice(0, 500))}`,
+    "<post>",
+    fenced(p.text.slice(0, 5000)),
+    "</post>",
+    ...(p.source ? ["<source_article>", fenced(p.source.slice(0, 4000)), "</source_article>"] : []),
+  ].join("\n");
+}
 
 export interface VoiceProfile {
   tone: string;

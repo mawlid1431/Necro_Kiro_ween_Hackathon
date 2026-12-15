@@ -1,30 +1,59 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { platform } from "./schema";
 import { fail, requireOwned, requireUser } from "./lib/auth";
 import { cleanHashtags, PLATFORM_LIMITS } from "../lib/ai/prompts";
+import { cleanYouTubeTags, isVideoType, youtubeOptionsError } from "../lib/social/post";
 import { learnedLine, scheduleLearn } from "./learning";
+
+export type YouTubeDraft = NonNullable<Doc<"drafts">["youtube"]>;
 
 export type DraftView = {
   _id: Id<"drafts">;
-  platform: "linkedin" | "x" | "instagram";
-  text: string;
+  platform: "linkedin" | "x" | "instagram" | "youtube";
+  text: string; // YouTube: the description
   hashtags: string[];
   status: "draft" | "copied" | "shared";
   model: string;
   ghost: boolean; // "template draft" in the UI
+  youtube?: YouTubeDraft;
 };
 
+const youtubeDraftArgs = v.object({
+  title: v.string(),
+  tags: v.array(v.string()),
+  thumbnailIdea: v.optional(v.string()),
+  videoId: v.optional(v.id("_storage")),
+  privacy: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
+  madeForKids: v.optional(v.boolean()),
+  short: v.optional(v.boolean()),
+});
+
 export const update = mutation({
-  args: { draftId: v.id("drafts"), text: v.string(), hashtags: v.array(v.string()) },
-  handler: async (ctx, { draftId, text, hashtags }) => {
+  args: { draftId: v.id("drafts"), text: v.string(), hashtags: v.array(v.string()), youtube: v.optional(youtubeDraftArgs) },
+  handler: async (ctx, { draftId, text, hashtags, youtube }) => {
     const user = await requireUser(ctx);
     const d = await requireOwned(ctx, user._id, draftId);
     const max = PLATFORM_LIMITS[d.platform];
     if (text.length > max) fail("INVALID_INPUT", `This draft can be up to ${max} characters.`);
     const tags = cleanHashtags(hashtags);
     if (tags.length > 6 || tags.some((t) => t.length > 60)) fail("INVALID_INPUT", "Use up to 6 hashtags.");
+    if (youtube !== undefined) {
+      if (d.platform !== "youtube") fail("INVALID_INPUT", "Only a YouTube draft has video details.");
+      if (/[<>]/.test(text)) fail("INVALID_INPUT", "YouTube descriptions cannot contain < or >.");
+      const yt = { ...youtube, title: youtube.title.trim(), tags: cleanYouTubeTags(youtube.tags) };
+      const bad = yt.title ? youtubeOptionsError({ title: yt.title, privacy: yt.privacy ?? "public", madeForKids: !!yt.madeForKids, tags: yt.tags }) : null;
+      if (bad) fail("INVALID_INPUT", bad);
+      if (yt.videoId) {
+        // An article is not a video: the user attaches one they uploaded. It must be theirs, and a video.
+        const up = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", yt.videoId!)).unique();
+        if (!up || up.userId !== user._id) fail("NOT_FOUND", "That video could not be found. Upload it again.");
+        if (!isVideoType(up.contentType)) fail("INVALID_INPUT", "YouTube needs a video file (MP4, MOV or WebM).");
+      }
+      await ctx.db.patch(draftId, { text, hashtags: tags, youtube: yt });
+      return;
+    }
     await ctx.db.patch(draftId, { text, hashtags: tags });
   },
 });
@@ -65,7 +94,10 @@ export const context = internalQuery({
   },
 });
 
-/** Re-raising replaces the item's drafts. Finalises the usage row (none for Ghost drafts). */
+/**
+ * Re-raising replaces the item's drafts for the platforms written now (a new YouTube draft leaves the LinkedIn, X
+ * and Instagram ones alone, and the other way round). Finalises the usage row (none for Ghost drafts).
+ */
 export const replaceForItem = internalMutation({
   args: {
     userId: v.id("users"),
@@ -74,15 +106,20 @@ export const replaceForItem = internalMutation({
     model: v.string(),
     inputTokens: v.number(),
     outputTokens: v.number(),
-    drafts: v.array(v.object({ platform, text: v.string(), hashtags: v.array(v.string()) })),
+    drafts: v.array(v.object({ platform, text: v.string(), hashtags: v.array(v.string()), youtube: v.optional(youtubeDraftArgs) })),
   },
   handler: async (ctx, a): Promise<DraftView[]> => {
     await requireOwned(ctx, a.userId, a.itemId);
     if (a.usageId && (await ctx.db.get(a.usageId))) {
       await ctx.db.patch(a.usageId, { model: a.model, inputTokens: a.inputTokens, outputTokens: a.outputTokens });
     }
+    const writing = new Set(a.drafts.map((d) => d.platform));
     for (const old of await ctx.db.query("drafts").withIndex("by_item", (q) => q.eq("itemId", a.itemId)).collect()) {
-      if (old.userId === a.userId) await ctx.db.delete(old._id);
+      if (old.userId !== a.userId || !writing.has(old.platform)) continue;
+      const fresh = a.drafts.find((d) => d.platform === old.platform);
+      // A re-written YouTube draft keeps the video and choices the user already attached.
+      if (old.youtube && fresh?.youtube) fresh.youtube = { ...fresh.youtube, videoId: old.youtube.videoId, privacy: old.youtube.privacy, madeForKids: old.youtube.madeForKids, short: old.youtube.short };
+      await ctx.db.delete(old._id);
     }
     const out: DraftView[] = [];
     for (const d of a.drafts) {

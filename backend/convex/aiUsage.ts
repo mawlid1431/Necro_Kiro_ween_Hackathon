@@ -4,7 +4,19 @@ import type { Id } from "./_generated/dataModel";
 import { fail, utcDay } from "./lib/auth";
 import { DAILY_AI_LIMITS, VOICE_SECONDS_PER_DAY } from "../lib/limits";
 
-const limitedTask = v.union(v.literal("seance"), v.literal("resurrect"), v.literal("doctor"), v.literal("ask"), v.literal("omen"), v.literal("opinion"), v.literal("grimoire"), v.literal("caption"));
+const limitedTask = v.union(v.literal("seance"), v.literal("resurrect"), v.literal("doctor"), v.literal("ask"), v.literal("omen"), v.literal("opinion"), v.literal("grimoire"), v.literal("caption"), v.literal("quality"));
+
+const TASK_NAMES: Record<keyof typeof DAILY_AI_LIMITS, string> = {
+  seance: "Séances",
+  resurrect: "Resurrects",
+  doctor: "Doctor notes",
+  ask: "questions",
+  omen: "Omen checks",
+  opinion: "Second Opinions",
+  grimoire: "Grimoire drafts",
+  caption: "AI captions",
+  quality: "AI quality reviews",
+};
 
 /**
  * Atomically checks today's count and inserts a pending row, so two fast clicks
@@ -19,7 +31,7 @@ export const reserve = internalMutation({
       .query("aiUsage")
       .withIndex("by_user_day_task", (q) => q.eq("userId", userId).eq("day", day).eq("task", task))
       .take(limit);
-    if (used.length >= limit) fail("LIMIT", `You have used all ${limit} of today's ${task === "seance" ? "Séances" : task === "resurrect" ? "Resurrects" : task === "ask" ? "questions" : task === "omen" ? "Omen checks" : task === "opinion" ? "Second Opinions" : task === "grimoire" ? "Grimoire drafts" : "Doctor notes"}. They reset at midnight UTC.`);
+    if (used.length >= limit) fail("LIMIT", `You have used all ${limit} of today's ${TASK_NAMES[task]}. They reset at midnight UTC.`);
     return await ctx.db.insert("aiUsage", { userId, task, model: "pending", inputTokens: 0, outputTokens: 0, day });
   },
 });
@@ -41,7 +53,7 @@ export const release = internalMutation({
 
 export async function usageToday(ctx: QueryCtx, userId: Id<"users">) {
   const day = utcDay();
-  const count = async (task: "seance" | "resurrect" | "doctor" | "ask" | "omen" | "opinion" | "grimoire" | "caption") =>
+  const count = async (task: keyof typeof DAILY_AI_LIMITS) =>
     (
       await ctx.db
         .query("aiUsage")
@@ -62,6 +74,7 @@ export async function usageToday(ctx: QueryCtx, userId: Id<"users">) {
     opinion: { used: await count("opinion"), limit: DAILY_AI_LIMITS.opinion },
     grimoire: { used: await count("grimoire"), limit: DAILY_AI_LIMITS.grimoire },
     caption: { used: await count("caption"), limit: DAILY_AI_LIMITS.caption },
+    quality: { used: await count("quality"), limit: DAILY_AI_LIMITS.quality },
     voiceMinutes: { used: Math.ceil(voiceSeconds / 60), limit: VOICE_SECONDS_PER_DAY / 60 },
   };
 }

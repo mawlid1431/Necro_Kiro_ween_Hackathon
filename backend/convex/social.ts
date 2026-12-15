@@ -10,6 +10,7 @@ import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
 import {
   ARTICLE_PLATFORMS,
+  cleanYouTubeTags,
   CONNECT_PLATFORMS,
   draftFor,
   finalPost,
@@ -34,6 +35,8 @@ import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/soci
 import { recordShared } from "./circle";
 import { editableError } from "../lib/social/postStatus";
 import { clip } from "../lib/text";
+import { factsOf, inspectLater } from "./media";
+import { checkPost } from "../lib/quality/check";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 export const PUBLISHES_PER_HOUR_PER_USER = 30;
@@ -121,6 +124,38 @@ export const disconnect = mutation({
     if (c) await ctx.db.delete(c._id);
   },
 });
+
+/**
+ * Resurrect → YouTube: post (now) or schedule (`at`) an article's YouTube draft. Built on the server from the saved
+ * draft (title, description, tags, the video the user attached), through composeFor, so it passes the same checks as
+ * any YouTube post. An article is not a video: without an attached video this refuses with a clear message.
+ */
+export const queueYouTubeDraft = mutation({
+  args: { draftId: v.id("drafts"), at: v.optional(v.number()) },
+  handler: async (ctx, { draftId, at }) => {
+    const user = await requireUser(ctx);
+    return await queueYouTubeDraftFor(ctx, user, draftId, at);
+  },
+});
+
+export async function queueYouTubeDraftFor(ctx: MutationCtx, user: Doc<"users">, draftId: Id<"drafts">, at: number | undefined, via?: string) {
+  const d = await requireOwned(ctx, user._id, draftId);
+  if (d.platform !== "youtube" || !d.youtube) fail("INVALID_INPUT", "That draft is not a YouTube draft.");
+  if (!d.youtube.videoId) fail("INVALID_INPUT", "YouTube needs a video. An article is not a video: attach your video file to this draft first.");
+  const item = await ctx.db.get(d.itemId);
+  if (!item || item.userId !== user._id) fail("NOT_FOUND", "That could not be found.");
+  const grave = await ctx.db.get(item.graveId);
+  const caption = finalPost("youtube", d.text, d.hashtags, item.link ?? grave?.siteUrl);
+  const youtube: YouTubeOptions = {
+    title: d.youtube.title,
+    privacy: d.youtube.privacy ?? "public",
+    madeForKids: d.youtube.madeForKids ?? false,
+    ...(d.youtube.short ? { short: true } : {}),
+    ...(d.youtube.tags.length ? { tags: d.youtube.tags } : {}),
+  };
+  const res = await composeFor(ctx, user, { caption, platforms: ["youtube"], storageId: d.youtube.videoId, at, youtube }, via, { itemId: item._id, draftId });
+  return res[0];
+}
 
 /** Latest "Post now" per platform for an article, live while it posts. */
 export const publishesForItem = query({
@@ -441,8 +476,8 @@ export type TimelineEntry = {
   imageUrl?: string; // manual post media URL (an image, or a video for YouTube)
   mediaId?: Id<"_storage">; // manual post media (kept when the post is edited)
   mediaType?: "image" | "video";
-  text?: string; // manual post: the caption as written (what Edit starts from)
-  youtube?: { title: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean };
+  text?: string; // the caption as written, before link and hashtags are added (what Edit starts from)
+  youtube?: YouTubeOptions;
   tiktok?: TikTokVideoOptions;
   platform: SocialPlatform;
   status: Doc<"publishes">["status"];
@@ -480,6 +515,9 @@ export const timeline = query({
         const text = r.text ?? "";
         const media = r.imageId ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", r.imageId!)).unique() : null;
         const mediaType = r.imageId ? (isVideoType(media?.contentType) ? "video" : "image") : undefined;
+        // A YouTube post resurrected from an article keeps its article as the source.
+        const fromItem = r.itemId ? await ctx.db.get(r.itemId) : null;
+        const fromGrave = fromItem ? await ctx.db.get(fromItem.graveId) : null;
         out.push({
           ...base,
           kind: "manual",
@@ -491,7 +529,9 @@ export const timeline = query({
           tiktok: r.tiktok,
           post: text,
           itemTitle: r.youtube?.title || firstLine(text) || (mediaType === "video" ? "Video post" : "Image post"),
-          source: "",
+          itemId: fromItem && fromItem.userId === user._id ? fromItem._id : undefined,
+          link: fromItem && fromItem.userId === user._id ? (fromItem.link ?? fromGrave?.siteUrl) : undefined,
+          source: fromItem && fromItem.userId === user._id ? (fromGrave?.customTitle ?? fromGrave?.title ?? "") : "",
         });
         continue;
       }
@@ -502,6 +542,7 @@ export const timeline = query({
       out.push({
         ...base,
         kind: "article",
+        text: r.text ?? draft.text,
         post: finalPost(r.platform, r.text ?? draft.text, draft.hashtags, link),
         itemId: item._id,
         itemTitle: item.title,
@@ -590,6 +631,7 @@ export const registerUpload = mutation({
     }
     if (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique()) fail("DUPLICATE", "Already uploaded.");
     await ctx.db.insert("uploads", { userId: user._id, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await inspectLater(ctx, storageId, type);
     return { storageId, url: await ctx.storage.getUrl(storageId), contentType: type };
   },
 });
@@ -640,7 +682,7 @@ export async function composeFor(
   via?: string,
   // MCP posting: join an existing post (update_post adding a platform), carry the idempotency key, and say which
   // Necro article the post is about. The app's composer passes none of these.
-  extra: { groupId?: string; idemKey?: string; itemId?: Id<"items"> } = {},
+  extra: { groupId?: string; idemKey?: string; itemId?: Id<"items">; draftId?: Id<"drafts"> } = {},
 ) {
   {
     const text = caption.trim();
@@ -675,7 +717,10 @@ export async function composeFor(
     }
     // TikTok choices are kept only for a TikTok video, exactly as the creator made them.
     const tk = chosen.includes("tiktok") && video && tiktok ? { ...tiktok } : undefined;
-    const yt = chosen.includes("youtube") && youtube ? { title: youtube.title.trim(), privacy: youtube.privacy, madeForKids: youtube.madeForKids, ...(youtube.short ? { short: true } : {}) } : undefined;
+    const ytTags = youtube?.tags ? cleanYouTubeTags(youtube.tags) : [];
+    const yt = chosen.includes("youtube") && youtube
+      ? { title: youtube.title.trim(), privacy: youtube.privacy, madeForKids: youtube.madeForKids, ...(youtube.short ? { short: true } : {}), ...(ytTags.length ? { tags: ytTags } : {}) }
+      : undefined;
     const pending = await ctx.db
       .query("publishes")
       .withIndex("by_user_status", (q) => q.eq("userId", user._id).eq("status", "scheduled"))
@@ -688,12 +733,29 @@ export async function composeFor(
     const keys = new Map(chosen.map((p) => [p, manualKey(p, text, upload?.contentHash ?? upload?.storageId)] as const));
     for (const p of chosen) await refuseDuplicate(ctx, user._id, keys.get(p)!, p);
 
-    const results: { platform: SocialPlatform; mode: "auto" | "reminder"; publishId: Id<"publishes"> }[] = [];
-    let groupId = extra.groupId;
+    const modes = new Map<SocialPlatform, "auto" | "reminder">();
     for (const platform of chosen) {
       let mode = modeFor(platform, await byUserPlatform(ctx, user._id, platform), platform === "tiktok" && !!tk);
       // Instagram only takes JPEG photos: a PNG becomes a reminder you share from your phone.
       if (platform === "instagram" && mode === "auto" && upload?.contentType !== "image/jpeg") mode = "reminder";
+      modes.set(platform, mode);
+      // A post that goes out on its own must pass the quality checks; a reminder is reviewed by the person sharing it.
+      if (mode === "auto") {
+        const critical = checkPost({
+          platform,
+          text,
+          hashtags: [],
+          youtube: platform === "youtube" ? yt : undefined,
+          media: upload ? { kind: video ? "video" : "image", contentType: upload.contentType, size: upload.size, facts: factsOf(upload) } : undefined,
+        }).issues.find((i) => i.severity === "critical");
+        if (critical) fail("INVALID_INPUT", `Quality check for ${NAMES[platform]}: ${critical.message} ${critical.fix}`);
+      }
+    }
+
+    const results: { platform: SocialPlatform; mode: "auto" | "reminder"; publishId: Id<"publishes"> }[] = [];
+    let groupId = extra.groupId;
+    for (const platform of chosen) {
+      const mode = modes.get(platform)!;
       const when = at ?? now;
       const publishId = await ctx.db.insert("publishes", {
         userId: user._id,
@@ -711,6 +773,7 @@ export async function composeFor(
         ...(via ? { via } : {}),
         ...(extra.idemKey ? { idemKey: extra.idemKey } : {}),
         ...(extra.itemId ? { itemId: extra.itemId } : {}),
+        ...(extra.draftId ? { draftId: extra.draftId } : {}),
       });
       groupId ??= publishId; // the rows of one call share the first row's id: the post's id in the MCP tools
       const jobId = at === undefined
@@ -760,15 +823,30 @@ export async function editScheduledFor(
   const groupId = first.groupId ?? first._id;
 
   if (live.some((r) => r.kind !== "manual")) {
-    if (changes.text !== undefined || changes.storageId !== undefined || changes.platforms !== undefined || changes.youtube !== undefined || changes.tiktok !== undefined) {
-      fail("INVALID_INPUT", "This post was scheduled from an article draft. Only its time can be changed here; edit the text in Witching Hour.");
+    // Article posts (Resurrect → Schedule): the caption and the time can change; the article, link card and account stay.
+    if (changes.storageId !== undefined || changes.platforms !== undefined || changes.youtube !== undefined || changes.tiktok !== undefined) {
+      fail("INVALID_INPUT", "This post was scheduled from an article. Only its caption and time can be changed.");
     }
-    if (changes.at === undefined) fail("INVALID_INPUT", "Nothing to change.");
-    checkTime(changes.at, Date.now());
+    if (changes.at === undefined && changes.text === undefined) fail("INVALID_INPUT", "Nothing to change.");
+    if (changes.at !== undefined) checkTime(changes.at, Date.now());
+    const text = changes.text?.trim();
     for (const r of live) {
-      if (r.jobId) await ctx.scheduler.cancel(r.jobId);
-      const jobId = await ctx.scheduler.runAt(changes.at, internal.socialNode.runScheduled, { publishId: r._id });
-      await ctx.db.patch(r._id, { at: changes.at, jobId, error: undefined });
+      if (text !== undefined) {
+        const draft = r.draftId ? await ctx.db.get(r.draftId) : null;
+        const item = r.itemId ? await ctx.db.get(r.itemId) : null;
+        const grave = item ? await ctx.db.get(item.graveId) : null;
+        const post = finalPost(r.platform, text, draft?.hashtags ?? [], item?.link ?? grave?.siteUrl);
+        if (!post.trim()) fail("INVALID_INPUT", "The post is empty.");
+        if (postLength(r.platform, post) > POST_LIMITS[r.platform]) fail("INVALID_INPUT", `Too long for ${NAMES[r.platform]}. Trim it to save.`);
+      }
+      const patch: Partial<Doc<"publishes">> = { error: undefined };
+      if (text !== undefined) patch.text = text;
+      if (changes.at !== undefined) {
+        if (r.jobId) await ctx.scheduler.cancel(r.jobId);
+        patch.jobId = await ctx.scheduler.runAt(changes.at, internal.socialNode.runScheduled, { publishId: r._id });
+        patch.at = changes.at;
+      }
+      await ctx.db.patch(r._id, patch);
     }
     return;
   }
@@ -789,7 +867,49 @@ export async function editScheduledFor(
     if (r.jobId) await ctx.scheduler.cancel(r.jobId);
     await ctx.db.delete(r._id); // never went out (all scheduled); if composeFor refuses, this whole edit rolls back
   }
-  await composeFor(ctx, user, next, via ?? first.via, { groupId, idemKey: first.idemKey, itemId: first.itemId });
+  await composeFor(ctx, user, next, via ?? first.via, { groupId, idemKey: first.idemKey, itemId: first.itemId, draftId: first.draftId });
+}
+
+/** Witching Hour → "Publish now" on a scheduled post: every account of it goes out right away. */
+export const publishNow = mutation({
+  args: { publishId: v.id("publishes") },
+  handler: async (ctx, { publishId }) => {
+    const user = await requireUser(ctx);
+    const p = await ownedPublish(ctx, user._id, publishId);
+    await publishNowFor(ctx, await groupRows(ctx, user._id, p.groupId ?? p._id));
+  },
+});
+
+/**
+ * Witching Hour → "Retry" on a failed post: a new row for the same content, sent now. The failed row stays in the
+ * history. Same caps and "one post, once" as a new post, so a retry can never send something that already went out.
+ */
+export const retryFailed = mutation({
+  args: { publishId: v.id("publishes") },
+  handler: async (ctx, { publishId }) => {
+    const user = await requireUser(ctx);
+    const p = await ownedPublish(ctx, user._id, publishId);
+    return await retryFor(ctx, user, p);
+  },
+});
+
+export async function retryFor(ctx: MutationCtx, user: Doc<"users">, p: Doc<"publishes">, via?: string): Promise<Id<"publishes">> {
+  if (p.status !== "failed") fail("INVALID_INPUT", "Only failed posts can be retried.");
+  if (p.kind === "manual" || !p.draftId) {
+    const res = await composeFor(ctx, user, { caption: p.text ?? "", platforms: [p.platform], storageId: p.imageId, youtube: p.youtube, tiktok: p.tiktok }, via ?? p.via, { itemId: p.itemId, draftId: p.draftId });
+    return res[0].publishId;
+  }
+  await checkHourlyCap(ctx, user._id, 1);
+  if (p.contentKey) await refuseDuplicate(ctx, user._id, p.contentKey, p.platform);
+  const now = Date.now();
+  const mode = modeFor(p.platform, await byUserPlatform(ctx, user._id, p.platform));
+  const id = await ctx.db.insert("publishes", {
+    userId: user._id, itemId: p.itemId, draftId: p.draftId, platform: p.platform, kind: "article", status: "scheduled",
+    createdAt: now, at: now, mode, text: p.text, contentKey: p.contentKey, ...(via ? { via } : {}),
+  });
+  const jobId = await ctx.scheduler.runAfter(0, internal.socialNode.runScheduled, { publishId: id });
+  await ctx.db.patch(id, { jobId, groupId: id });
+  return id;
 }
 
 /** Send a scheduled post now: each row's job is moved to "right away"; the scheduler then posts it or makes it due. */
@@ -867,6 +987,16 @@ export const postStateForItem = query({
         pending: pending ? { at: pending.at ?? pending.createdAt, status: pending.status as "scheduled" | "due" | "posting" } : undefined,
       });
     }
+    // YouTube from an article: a video post linked to this article (composeFor with itemId).
+    const yt = await ctx.db.query("publishes").withIndex("by_item", (q) => q.eq("itemId", itemId).eq("platform", "youtube")).take(50);
+    const mine = yt.filter((r) => r.userId === user._id);
+    const ytPosted = mine.filter((r) => r.status === "posted").sort((a, b) => (b.at ?? b.createdAt) - (a.at ?? a.createdAt))[0];
+    const ytPending = mine.find((r) => r.status === "scheduled" || r.status === "due" || r.status === "posting");
+    out.push({
+      platform: "youtube",
+      posted: ytPosted ? { at: ytPosted.at ?? ytPosted.createdAt, url: ytPosted.url } : undefined,
+      pending: ytPending ? { at: ytPending.at ?? ytPending.createdAt, status: ytPending.status as "scheduled" | "due" | "posting" } : undefined,
+    });
     return out;
   },
 });

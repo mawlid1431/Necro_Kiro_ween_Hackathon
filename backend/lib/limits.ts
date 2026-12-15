@@ -30,6 +30,7 @@ export const DAILY_AI_LIMITS = {
   opinion: 30, // Second Opinions (compare sources)
   grimoire: 10, // weekly newsletter drafts composed (AI or template)
   caption: 30, // AI captions for your own images (Witching Hour composer)
+  quality: 60, // AI quality reviews and refinements of posts (rule-based checks are unlimited)
 } as const;
 
 export type LimitedAiTask = keyof typeof DAILY_AI_LIMITS;

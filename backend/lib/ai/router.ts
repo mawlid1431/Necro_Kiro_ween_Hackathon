@@ -4,7 +4,7 @@
 // AllRungsFailed and the caller answers with Ghost mode, so users never see an AI error.
 import type { Rung } from "./providers";
 
-export type AiTask = "seance" | "resurrect" | "doctor" | "briefing" | "ask" | "omen" | "opinion" | "grimoire" | "caption";
+export type AiTask = "seance" | "resurrect" | "doctor" | "briefing" | "ask" | "omen" | "opinion" | "grimoire" | "caption" | "quality";
 export type Privacy = "public" | "private";
 
 export const TASK_PRIVACY: Record<AiTask, Privacy> = {
@@ -17,10 +17,11 @@ export const TASK_PRIVACY: Record<AiTask, Privacy> = {
   opinion: "public", // article text only
   grimoire: "private", // voice samples and reading history
   caption: "private", // the user's own photo and voice samples
+  quality: "private", // the user's unpublished post
 };
 
 /** A new task with no chain of its own borrows one with the same privacy, so it works without new env vars. */
-const CHAIN_FALLBACK: Partial<Record<AiTask, AiTask>> = { omen: "ask", opinion: "seance", grimoire: "resurrect" };
+const CHAIN_FALLBACK: Partial<Record<AiTask, AiTask>> = { omen: "ask", opinion: "seance", grimoire: "resurrect", quality: "resurrect" };
 
 /**
  * Built-in chains for tasks that need a special kind of model when no AI_CHAIN_<TASK> is set.

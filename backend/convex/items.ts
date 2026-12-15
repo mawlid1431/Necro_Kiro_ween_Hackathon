@@ -147,7 +147,7 @@ export const get = query({
     const item = await requireOwned(ctx, user._id, itemId);
     const grave = await ctx.db.get(item.graveId);
     const seance = await ctx.db.query("seances").withIndex("by_item", (q) => q.eq("itemId", itemId)).first();
-    const drafts = await ctx.db.query("drafts").withIndex("by_item", (q) => q.eq("itemId", itemId)).take(3);
+    const drafts = await ctx.db.query("drafts").withIndex("by_item", (q) => q.eq("itemId", itemId)).take(4);
     const kindred = await kindredFor(ctx, item);
     return {
       ...itemCard(item, grave ? (grave.customTitle ?? grave.title) : undefined),
@@ -159,7 +159,7 @@ export const get = query({
       seance: seance
         ? { summary: seance.summary, score: seance.score, reason: seance.reason, model: seance.model, ghost: seance.model.startsWith("ghost:") }
         : null,
-      drafts: drafts.map((d) => ({
+      drafts: await Promise.all(drafts.map(async (d) => ({
         _id: d._id,
         platform: d.platform,
         text: d.text,
@@ -167,7 +167,10 @@ export const get = query({
         status: d.status,
         ghost: d.model.startsWith("ghost:"),
         model: d.model,
-      })),
+        youtube: d.youtube
+          ? { ...d.youtube, videoUrl: d.youtube.videoId ? ((await ctx.storage.getUrl(d.youtube.videoId)) ?? undefined) : undefined }
+          : undefined,
+      }))),
     };
   },
 });
