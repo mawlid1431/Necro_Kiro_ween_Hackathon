@@ -19,6 +19,8 @@ export const collectionTopic = v.union(
 export const socialPlatform = v.union(v.literal("linkedin"), v.literal("x"), v.literal("instagram"), v.literal("tiktok"), v.literal("youtube"));
 // Accounts that can be connected (Settings → Connected accounts): the same list as the posting platforms.
 export const connectPlatform = socialPlatform;
+// A post's image or video: an `uploads` row (all media since Cloudinary), or the Convex storage id older posts kept.
+export const mediaId = v.union(v.id("uploads"), v.id("_storage"));
 // YouTube video details for a post that goes to YouTube (title; the caption is the description).
 export const youtubeOptions = v.object({
   title: v.string(),
@@ -269,7 +271,7 @@ export default defineSchema({
       title: v.string(),
       tags: v.array(v.string()),
       thumbnailIdea: v.optional(v.string()),
-      videoId: v.optional(v.id("_storage")),
+      videoId: v.optional(mediaId),
       privacy: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
       madeForKids: v.optional(v.boolean()),
       short: v.optional(v.boolean()),
@@ -408,7 +410,7 @@ export default defineSchema({
     keyId: v.union(v.id("apiKeys"), v.id("mcpGrants")),
     text: v.string(),
     platforms: v.array(socialPlatform),
-    imageId: v.optional(v.id("_storage")), // an image, or a video for YouTube
+    imageId: v.optional(mediaId), // an image, or a video for YouTube
     youtube: v.optional(youtubeOptions),
     tiktok: v.optional(tiktokVideoOptions),
     itemId: v.optional(v.id("items")),
@@ -510,10 +512,16 @@ export default defineSchema({
     .index("by_user_platform", ["userId", "platform"])
     .index("by_platform", ["platform"]),
 
-  // Images (and YouTube videos) uploaded in the Witching Hour composer or over MCP (owner check before use; deleted with the account).
+  // Post media (images and videos) from the Witching Hour composer or MCP: the row id is the media id posts and drafts
+  // use. The file lives on Cloudinary (`cloud`); `storageId` only while a file passes through Convex storage (the
+  // upload-link flows, or no Cloudinary keys). Deleted once no post needs it (convex/media.ts): the row stays as
+  // status "deleted" (a log line, no link) and is purged later.
   uploads: defineTable({
     userId: v.id("users"),
-    storageId: v.id("_storage"),
+    storageId: v.optional(v.id("_storage")),
+    status: v.optional(v.union(v.literal("ready"), v.literal("deleted"))), // absent = ready
+    deletedAt: v.optional(v.number()),
+    format: v.optional(v.string()), // e.g. "mp4", "webm", "png" (Cloudinary's answer)
     contentType: v.string(),
     size: v.number(),
     createdAt: v.number(),
@@ -538,13 +546,13 @@ export default defineSchema({
     ),
     inspectedAt: v.optional(v.number()),
     unreadable: v.optional(v.boolean()),
-    // Where the file waits until it is posted (convex/mediaNode.ts moves it out of Convex storage, which then no
-    // longer has it; storageId stays the id every post and draft uses). Absent until moved, or without Cloudinary keys.
+    // Where the file waits until it is posted. Absent only for a file still in Convex storage.
     cloud: v.optional(v.object({
       publicId: v.string(),
-      url: v.string(),
+      url: v.string(), // emptied once deleted
       resourceType: v.union(v.literal("image"), v.literal("video")),
     })),
+    destroyTries: v.optional(v.number()),
     offloadTries: v.optional(v.number()),
     offloadError: v.optional(v.string()),
   })
@@ -567,7 +575,7 @@ export default defineSchema({
     got: v.array(v.number()), // the chunk indexes received so far (any order; at most 200 for 100 MB)
     status: v.union(v.literal("open"), v.literal("assembling"), v.literal("done")),
     claimedAt: v.optional(v.number()), // when finish_video_upload started joining it
-    videoId: v.optional(v.id("_storage")),
+    videoId: v.optional(mediaId),
     createdAt: v.number(),
     expiresAt: v.number(),
   })
@@ -598,7 +606,8 @@ export default defineSchema({
     itemId: v.optional(v.id("items")), // absent for a manual post from the Witching Hour composer
     draftId: v.optional(v.id("drafts")),
     kind: v.optional(v.union(v.literal("article"), v.literal("manual"))),
-    imageId: v.optional(v.id("_storage")), // manual post media: an image, or a video for YouTube (see uploads.contentType)
+    imageId: v.optional(mediaId), // manual post media: an image, or a video for YouTube (see uploads.contentType)
+    mediaRemovedAt: v.optional(v.number()), // the media was deleted after the post was finished (convex/media.ts)
     youtube: v.optional(youtubeOptions), // YouTube rows: title, privacy, made for kids
     tiktok: v.optional(tiktokVideoOptions), // TikTok video rows: the creator's choices for this post
     platform: socialPlatform,

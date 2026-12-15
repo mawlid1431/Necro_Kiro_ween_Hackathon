@@ -7,7 +7,7 @@ import type { Id } from "./_generated/dataModel";
 import { fail } from "./lib/auth";
 import { audit, checkText, liveKey, mcpKeyId, writeKey } from "./mcpWrite";
 import { socialPlatform } from "./schema";
-import { mediaUrl } from "./media";
+import { mediaUrl, ownedMedia } from "./media";
 import { describeMedia, resolutionClass, type MediaFacts } from "../lib/media/mp4";
 import { checkPost, type QualityReport } from "../lib/quality/check";
 import { postDraftInput } from "./quality";
@@ -78,11 +78,9 @@ export const mediaRow = query({
   args: { ...keyed, mediaId: v.string() },
   handler: async (ctx, { secret, userId, keyId, mediaId }) => {
     await liveKey(ctx, secret, userId, keyId, false);
-    const id = ctx.db.system.normalizeId("_storage", mediaId);
-    if (!id) fail("NOT_FOUND", "No image or video with that id. Use an imageId / videoId from upload_post_image or upload_post_video.");
-    const u = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
-    if (!u || u.userId !== userId) fail("NOT_FOUND", "No image or video with that id.");
-    return { storageId: id, contentType: u.contentType, bytes: u.size, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, media: u.media ?? null, url: await mediaUrl(ctx, id) };
+    const u = await ownedMedia(ctx, userId, mediaId);
+    if (!u) fail("NOT_FOUND", "No image or video with that id. Use an imageId / videoId from upload_post_image or upload_post_video. Media is deleted once its post is finished.");
+    return { storageId: u._id, contentType: u.contentType, bytes: u.size, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, media: u.media ?? null, url: await mediaUrl(ctx, u._id) };
   },
 });
 
@@ -93,7 +91,7 @@ export const inspectMedia = action({
     let row = await ctx.runQuery(api.mcpQuality.mediaRow, a);
     const video = row.contentType.startsWith("video/");
     if (video && !row.inspected) {
-      await ctx.runAction(internal.media.inspect, { storageId: row.storageId });
+      await ctx.runAction(internal.media.inspect, { mediaId: row.storageId });
       row = await ctx.runQuery(api.mcpQuality.mediaRow, a);
     }
     const base = { mediaId: row.storageId, kind: video ? "video" : "image", contentType: row.contentType, bytes: row.bytes, previewUrl: row.url };

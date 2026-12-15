@@ -282,8 +282,8 @@ export const runScheduled = internalAction({
       if (row.imageId) {
         const [blob, url, upload] = await Promise.all([
           mediaBlob(ctx, row.imageId),
-          ctx.runQuery(internal.media.urlOf, { storageId: row.imageId }),
-          ctx.runQuery(internal.social.ownedUpload, { userId: row.userId, storageId: row.imageId }),
+          ctx.runQuery(internal.media.urlOf, { id: row.imageId }),
+          ctx.runQuery(internal.social.ownedUpload, { userId: row.userId, id: row.imageId }),
         ]);
         if (!blob || !url) return void (await failRow("The image or video for this post no longer exists."));
         const type = upload?.contentType || blob.type;

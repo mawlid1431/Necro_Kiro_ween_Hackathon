@@ -30,7 +30,7 @@ import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
 import { parseScheduleAt, zoned } from "../lib/social/time";
 import { clip } from "../lib/text";
-import { afterUpload, mediaUrl } from "./media";
+import { afterUpload, mediaRow, mediaUrl, ownedMedia } from "./media";
 
 /** Posts an AI assistant may create per key per hour (on top of the daily cap and the user's own hourly caps). */
 export const MCP_POSTS_PER_HOUR_PER_KEY = 10;
@@ -101,12 +101,11 @@ export function scheduleMs(iso: string | undefined): number | undefined {
 }
 
 /** An image id handed out by upload_post_image, owned by this user. */
-export async function ownedImage(ctx: MutationCtx, userId: Id<"users">, imageId: string | undefined): Promise<Id<"_storage"> | undefined> {
+export async function ownedImage(ctx: MutationCtx, userId: Id<"users">, imageId: string | undefined): Promise<Id<"uploads"> | undefined> {
   if (imageId === undefined) return undefined;
-  const id = ctx.db.system.normalizeId("_storage", imageId);
-  const up = id ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique() : null;
-  if (!id || !up || up.userId !== userId) fail("NOT_FOUND", "Unknown imageId/videoId. Upload it with upload_post_image or upload_post_video first.");
-  return id;
+  const up = await ownedMedia(ctx, userId, imageId);
+  if (!up) fail("NOT_FOUND", "Unknown imageId/videoId (or its post finished and the media was deleted). Upload it with upload_post_image or upload_post_video first.");
+  return up._id;
 }
 
 export async function ownedItem(ctx: MutationCtx, userId: Id<"users">, itemId: string | undefined): Promise<Id<"items"> | undefined> {
@@ -136,8 +135,8 @@ const DELIVERY_NOTE = {
 };
 
 /** "video" for a YouTube upload, "image" otherwise. */
-export async function mediaKind(ctx: QueryCtx | MutationCtx, storageId: Id<"_storage">): Promise<"image" | "video"> {
-  const up = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
+export async function mediaKind(ctx: QueryCtx | MutationCtx, id: string): Promise<"image" | "video"> {
+  const up = await mediaRow(ctx, id);
   return isVideoType(up?.contentType) ? "video" : "image";
 }
 
@@ -238,7 +237,7 @@ export const compose = mutation({
     ...keyed,
     text: v.string(),
     platforms: v.array(socialPlatform),
-    storageId: v.optional(v.id("_storage")), // older callers
+    storageId: v.optional(v.string()), // older callers
     imageId: v.optional(v.string()), // from upload_post_image
     atIso: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
@@ -259,7 +258,7 @@ export const compose = mutation({
     if (!chosen.length) fail("INVALID_INPUT", "Pick at least one platform: linkedin, x, instagram or tiktok.");
     checkText(text, chosen);
     const at = scheduleMs(atIso);
-    const image = storageId ?? (await ownedImage(ctx, userId, imageId));
+    const image = await ownedImage(ctx, userId, storageId ?? imageId);
     const itemId = await ownedItem(ctx, userId, sourceItemId);
     await countPosts(ctx, keyId, chosen.length);
     const user = await ctx.db.get(userId);
@@ -379,9 +378,12 @@ export const storageInfo = internalQuery({
     const id = ctx.db.system.normalizeId("_storage", storageId);
     if (!id) return null;
     const owner = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
-    if (owner) return { id, size: owner.size, contentType: owner.contentType, claimedBy: owner.userId === userId ? ("me" as const) : ("other" as const) };
+    if (owner) {
+      if (owner.userId !== userId) return { id, mediaId: null, size: 0, contentType: null, claimedBy: "other" as const };
+      return { id, mediaId: owner._id, size: owner.size, contentType: owner.contentType, claimedBy: "me" as const };
+    }
     const meta = await ctx.db.system.get(id);
-    return meta ? { id, size: meta.size, contentType: meta.contentType ?? null, claimedBy: null } : null;
+    return meta ? { id, mediaId: null, size: meta.size, contentType: meta.contentType ?? null, claimedBy: null } : null;
   },
 });
 
@@ -416,7 +418,7 @@ export const registerVideo = mutation({
     if (id && owner) {
       // Asked again after it was registered (and maybe already moved to Cloudinary): same answer.
       if (owner.userId !== userId) fail("NOT_FOUND", "No uploaded file with that storageId.");
-      return { videoId: id, previewUrl: await mediaUrl(ctx, id), contentType: owner.contentType, bytes: owner.size };
+      return { videoId: owner._id, previewUrl: await mediaUrl(ctx, owner._id), contentType: owner.contentType, bytes: owner.size };
     }
     const meta = id ? await ctx.db.system.get(id) : null;
     if (!id || !meta) fail("NOT_FOUND", "No uploaded file with that storageId. Call upload_post_video with no arguments and upload again.");
@@ -430,26 +432,35 @@ export const registerVideo = mutation({
           : `That file is not an MP4, MOV or WebM video (it arrived as ${type || "no Content-Type"}). Upload again with -H 'Content-Type: video/mp4'.`,
       );
     }
-    await ctx.db.insert("uploads", { userId, storageId: id, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
-    await afterUpload(ctx, id, type);
+    const mediaId = await ctx.db.insert("uploads", { userId, storageId: id, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await afterUpload(ctx, mediaId, type); // read here, then moved to Cloudinary; the Convex copy is deleted
     await audit(ctx, { userId, keyId, keyLabel: key.prefix, tool: "upload_post_video", status: "ok" });
-    return { videoId: id, previewUrl: await ctx.storage.getUrl(id), contentType: type, bytes: meta.size };
+    return { videoId: mediaId, previewUrl: await ctx.storage.getUrl(id), contentType: type, bytes: meta.size };
   },
 });
 
 /** Registers an image stored by mcpWriteNode for this user (same rules as the app's uploads). */
 export const registerImage = internalMutation({
   args: { userId: v.id("users"), storageId: v.id("_storage"), keyId: v.optional(mcpKeyId), keyLabel: v.optional(v.string()) },
-  handler: async (ctx, { userId, storageId, keyId, keyLabel }) => {
+  handler: async (ctx, { userId, storageId, keyId, keyLabel }): Promise<Id<"uploads">> => {
     const meta = await ctx.db.system.get(storageId);
     const type = (meta?.contentType ?? "").toLowerCase();
     if (!meta || !(IMAGE_TYPES as readonly string[]).includes(type) || meta.size > MAX_IMAGE_BYTES) {
       if (meta) await ctx.storage.delete(storageId);
       fail("INVALID_INPUT", "Use a PNG or JPG image up to 5 MB.");
     }
-    await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
-    await afterUpload(ctx, storageId, type);
+    const mediaId = await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await afterUpload(ctx, mediaId, type);
     if (keyId) await audit(ctx, { userId, keyId, keyLabel: keyLabel ?? "", tool: "upload_post_image", status: "ok" });
+    return mediaId;
+  },
+});
+
+/** An image or video that went straight to Cloudinary (mediaNode.storeMedia) shows in the audit log like the others. */
+export const auditUpload = internalMutation({
+  args: { userId: v.id("users"), keyId: mcpKeyId, keyLabel: v.string(), tool: v.string() },
+  handler: async (ctx, a) => {
+    await audit(ctx, { ...a, status: "ok" });
   },
 });
 

@@ -239,7 +239,10 @@ export const deleteBatch = internalMutation({
       await ctx.db.query("publishes").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH),
     ].flat();
     const uploads = await ctx.db.query("uploads").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH);
-    for (const u of uploads) await dropMedia(ctx, u);
+    for (const u of uploads) {
+      await dropMedia(ctx, u, "account deleted"); // the files go (Cloudinary deletes are retried on their own)
+      await ctx.db.delete(u._id);
+    }
     if (uploads.length) {
       await ctx.scheduler.runAfter(0, internal.users.deleteBatch, { userId });
       return;

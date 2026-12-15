@@ -2,7 +2,7 @@
 
 // MCP video tools, the heavy steps (Node: up to 100 MB in memory). finish_video_upload joins the chunks sent with
 // upload_video_chunk, checks the size and the sha256 given at start_video_upload, decides the type from the file's
-// own bytes, reads its real facts and stores it. upload_post_video with videoUrl downloads the file through the
+// own bytes, reads its real facts and stores it on Cloudinary (never in Convex storage). upload_post_video with videoUrl downloads the file through the
 // SSRF-safe fetcher (https only, private and internal networks blocked on every hop, 100 MB cap, time limit) and runs
 // the same checks. Either way the result is the videoId draft_post accepts as imageId. Nothing is posted here.
 
@@ -11,7 +11,7 @@ import { ConvexError, v } from "convex/values";
 import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { mcpKeyId } from "./mcpWrite";
-import { offloadNow } from "./mediaNode";
+import { storeMedia } from "./mediaNode";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
 import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
 import { sameFamily, sniffVideo, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
@@ -79,10 +79,10 @@ export const finishVideoUpload = action({
         );
       }
       const { type, facts } = await vet(new Blob(pieces), claim.mimeType);
-      const file = new Blob(pieces, { type });
-      const storageId = await ctx.storage.store(file);
-      const result = await ctx.runMutation(internal.mcpVideo.completeUpload, { uploadId, storageId, contentType: type, facts, keyLabel: claim.keyLabel });
-      return { ...result, previewUrl: (await offloadNow(ctx, storageId, file).catch(() => null)) ?? result.previewUrl };
+      const { row } = await storeMedia(ctx, { userId: a.userId, file: new Blob(pieces, { type }), contentType: type, facts, inspected: true, contentHash: sha256 });
+      const result = await ctx.runMutation(internal.mcpVideo.completeUpload, { uploadId, mediaId: row._id, keyLabel: claim.keyLabel });
+      if (!result) throw bad("This upload expired while Necro was putting it together. Start again with start_video_upload.", "NOT_FOUND");
+      return result;
     } catch (e) {
       logFailure("finish_video_upload", a.userId, messageOf(e));
       if (e instanceof ConvexError) {
@@ -131,10 +131,8 @@ export const storeVideoFromUrl = action({
         throw bad(`videoUrl answered with Content-Type ${contentType || "(none)"}, not a video. Give a direct link to the MP4, MOV or WebM file, not a web page.`);
       }
       const { type, facts } = await vet(blob, declared);
-      const file = new Blob([blob], { type });
-      const storageId = await ctx.storage.store(file);
-      const result = await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, storageId, contentType: type, facts, host: url.hostname });
-      return { ...result, previewUrl: (await offloadNow(ctx, storageId, file).catch(() => null)) ?? result.previewUrl };
+      const { row } = await storeMedia(ctx, { userId: a.userId, file: new Blob([blob], { type }), contentType: type, facts, inspected: true });
+      return await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, mediaId: row._id, host: url.hostname });
     } catch (e) {
       logFailure("upload_post_video:url", a.userId, messageOf(e));
       throw e;

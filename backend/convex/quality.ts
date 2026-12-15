@@ -6,7 +6,7 @@ import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser } from "./lib/auth";
 import { socialPlatform } from "./schema";
-import { factsOf, mediaUrl } from "./media";
+import { factsOf, mediaUrl, ownedMedia } from "./media";
 import { checkPost, type QualityInput, type QualityReport } from "../lib/quality/check";
 import type { MediaFacts } from "../lib/media/mp4";
 import { isVideoType, type SocialPlatform } from "../lib/social/post";
@@ -39,10 +39,9 @@ async function articleContext(ctx: QueryCtx, userId: Id<"users">, itemId: Id<"it
   return { link: item.link ?? grave?.siteUrl, sourceText: `${item.title}. ${plain(item.fullHtml ?? item.contentHtml)}` };
 }
 
-async function mediaContext(ctx: QueryCtx, userId: Id<"users">, storageId: Id<"_storage"> | undefined): Promise<QualityContext["media"]> {
-  if (!storageId) return undefined;
-  const u = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
-  if (!u || u.userId !== userId) return undefined;
+async function mediaContext(ctx: QueryCtx, userId: Id<"users">, id: string | undefined | null): Promise<QualityContext["media"]> {
+  const u = await ownedMedia(ctx, userId, id);
+  if (!u) return undefined;
   const video = isVideoType(u.contentType);
   return { kind: video ? "video" : "image", contentType: u.contentType, size: u.size, facts: factsOf(u), inspecting: video && !u.inspectedAt };
 }
@@ -74,7 +73,7 @@ export function draftInput(draft: Doc<"drafts">, platform: SocialPlatform, c: Qu
  * the editor but not saved yet (null: removed); left out, the draft's saved video is used.
  */
 export const contextForDraft = query({
-  args: { draftId: v.id("drafts"), platform: socialPlatform, video: v.optional(v.union(v.id("_storage"), v.null())) },
+  args: { draftId: v.id("drafts"), platform: socialPlatform, video: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { draftId, platform, video }): Promise<QualityContext | null> => {
     const user = await getCurrentUser(ctx);
     const draft = await ctx.db.get(draftId);
@@ -86,7 +85,7 @@ export const contextForDraft = query({
 });
 
 export const draftContextFor = internalQuery({
-  args: { userId: v.id("users"), draftId: v.id("drafts"), platform: socialPlatform, video: v.optional(v.union(v.id("_storage"), v.null())) },
+  args: { userId: v.id("users"), draftId: v.id("drafts"), platform: socialPlatform, video: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { userId, draftId, platform, video }): Promise<QualityContext | null> => {
     const draft = await ctx.db.get(draftId);
     if (!draft || draft.userId !== userId) return null;
@@ -172,10 +171,10 @@ export const reportFor = internalQuery({
 
 /** Facts about an uploaded image or video, read from the file (MCP inspect_media). */
 export const mediaFor = internalQuery({
-  args: { userId: v.id("users"), storageId: v.id("_storage") },
+  args: { userId: v.id("users"), storageId: v.string() },
   handler: async (ctx, { userId, storageId }) => {
-    const u = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
-    if (!u || u.userId !== userId) return null;
-    return { contentType: u.contentType, bytes: u.size, facts: factsOf(u) ?? null, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, url: await mediaUrl(ctx, storageId) };
+    const u = await ownedMedia(ctx, userId, storageId);
+    if (!u) return null;
+    return { contentType: u.contentType, bytes: u.size, facts: factsOf(u) ?? null, inspected: !!u.inspectedAt, unreadable: !!u.unreadable, url: await mediaUrl(ctx, u._id) };
   },
 });

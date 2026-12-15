@@ -12,7 +12,7 @@ import { fail } from "./lib/auth";
 import { hitLimit } from "./rateLimits";
 import { audit, liveKey, mcpKeyId, writeKey } from "./mcpWrite";
 import { MAX_UPLOADS_PER_DAY } from "./social";
-import { factsOf, factsValidator, mediaUrl } from "./media";
+import { dropMedia, factsOf, mediaRow, mediaUrl } from "./media";
 import {
   CHUNK_BASE64_MAX,
   CHUNK_BYTES,
@@ -72,9 +72,9 @@ export async function videoResult(ctx: QueryCtx | MutationCtx, row: Doc<"uploads
   const facts = factsOf(row);
   const verdict = videoVerdict(row.contentType as VideoType, facts);
   return {
-    videoId: row.storageId,
-    imageId: row.storageId,
-    previewUrl: await mediaUrl(ctx, row.storageId),
+    videoId: row._id,
+    imageId: row._id,
+    previewUrl: await mediaUrl(ctx, row._id),
     contentType: row.contentType,
     bytes: row.size,
     width: facts?.width ?? null,
@@ -87,27 +87,6 @@ export async function videoResult(ctx: QueryCtx | MutationCtx, row: Doc<"uploads
     ...(verdict.note ? { note: verdict.note } : {}),
     next: VIDEO_NEXT,
   };
-}
-
-/** Registers a checked video for the user, with the facts already read (so check_post_quality has them at once). */
-async function insertVideo(
-  ctx: MutationCtx,
-  a: { userId: Id<"users">; storageId: Id<"_storage">; contentType: string; facts?: Doc<"uploads">["media"] },
-): Promise<Doc<"uploads">> {
-  const meta = await ctx.db.system.get(a.storageId);
-  if (!meta) fail("NOT_FOUND", "The stored video is missing. Send it again.");
-  const now = Date.now();
-  const id = await ctx.db.insert("uploads", {
-    userId: a.userId,
-    storageId: a.storageId,
-    contentType: a.contentType,
-    size: meta.size,
-    createdAt: now,
-    contentHash: meta.sha256,
-    inspectedAt: now,
-    ...(a.facts ? { media: a.facts } : { unreadable: true }),
-  });
-  return (await ctx.db.get(id))!;
 }
 
 async function purgeFirst(ctx: MutationCtx, uploadId: Id<"videoUploads">) {
@@ -171,7 +150,7 @@ export const start = mutation({
 // ---------- upload_video_chunk ----------
 
 export const chunk = mutation({
-  args: { ...keyed, uploadId: v.string(), index: v.number(), dataBase64: v.string(), sha256: v.optional(v.string()) },
+  args: { ...keyed, uploadId: v.string(), index: v.number(), dataBase64: v.string(), sha256: v.optional(v.string()), chunkSha256: v.optional(v.string()) },
   handler: async (ctx, a) => {
     await liveKey(ctx, a.secret, a.userId, a.keyId, true);
     if (!(await hitLimit(ctx, `mcpchunk:${a.keyId}`, CHUNK_CALLS_PER_HOUR, HOUR))) {
@@ -200,10 +179,11 @@ export const chunk = mutation({
           `Cut the file at multiples of chunkSize (${up.chunkSize}) and send it again.`,
       );
     }
-    if (a.sha256 !== undefined) {
+    const chunkSha = a.chunkSha256 ?? a.sha256;
+    if (chunkSha !== undefined) {
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
       const hex = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
-      if (hex !== a.sha256.trim().toLowerCase()) fail("INVALID_INPUT", `Chunk ${index} arrived damaged: its SHA-256 does not match the sha256 sent with it. Send this chunk again.`);
+      if (hex !== chunkSha.trim().toLowerCase()) fail("INVALID_INPUT", `Chunk ${index} arrived damaged: its SHA-256 does not match the sha256 sent with it. Send this chunk again.`);
     }
 
     const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -219,6 +199,7 @@ export const chunk = mutation({
       index,
       replaced: !!existing,
       received: got.length,
+      nextIndex: missing.length ? missing[0] : null,
       chunkCount: up.chunkCount,
       bytesSoFar,
       totalBytes: up.totalBytes,
@@ -238,7 +219,7 @@ export const claimFinish = mutation({
     const key = await writeKey(ctx, a.secret, a.userId, a.keyId);
     const up = await ownedUpload(ctx, a.userId, a.uploadId);
     if (up.status === "done" && up.videoId) {
-      const row = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", up.videoId!)).unique();
+      const row = await mediaRow(ctx, up.videoId);
       if (row) return { done: true as const, result: await videoResult(ctx, row) };
     }
     if (up.status === "assembling" && (up.claimedAt ?? 0) > Date.now() - CLAIM_STALE_MS) {
@@ -275,17 +256,21 @@ export const chunkPage = internalQuery({
   },
 });
 
-/** The joined file is stored and checked: register it, mark the upload done and delete its chunks. */
+/**
+ * The joined file is checked and stored (Cloudinary): mark the upload done and delete its chunks. Null when the upload
+ * expired meanwhile; the stored file is then deleted at once.
+ */
 export const completeUpload = internalMutation({
-  args: { uploadId: v.id("videoUploads"), storageId: v.id("_storage"), contentType: v.string(), facts: v.optional(factsValidator), keyLabel: v.string() },
+  args: { uploadId: v.id("videoUploads"), mediaId: v.id("uploads"), keyLabel: v.string() },
   handler: async (ctx, a) => {
     const up = await ctx.db.get(a.uploadId);
+    const row = await ctx.db.get(a.mediaId);
+    if (!row) return null;
     if (!up || up.status !== "assembling") {
-      await ctx.storage.delete(a.storageId);
-      fail("NOT_FOUND", "This upload expired while Necro was putting it together. Start again with start_video_upload.");
+      await dropMedia(ctx, row, "upload expired");
+      return null;
     }
-    const row = await insertVideo(ctx, { userId: up.userId, storageId: a.storageId, contentType: a.contentType, facts: a.facts });
-    await ctx.db.patch(up._id, { status: "done", videoId: a.storageId });
+    await ctx.db.patch(up._id, { status: "done", videoId: row._id });
     await purgeFirst(ctx, up._id);
     await audit(ctx, { userId: up.userId, keyId: up.keyId, keyLabel: a.keyLabel, tool: "finish_video_upload", status: "ok", message: clip(`${up.fileName}, ${humanMb(row.size)}`, 200) });
     return await videoResult(ctx, row);
@@ -361,13 +346,12 @@ export const registerFetched = internalMutation({
     userId: v.id("users"),
     keyId: mcpKeyId,
     keyLabel: v.string(),
-    storageId: v.id("_storage"),
-    contentType: v.string(),
-    facts: v.optional(factsValidator),
+    mediaId: v.id("uploads"),
     host: v.string(),
   },
   handler: async (ctx, a) => {
-    const row = await insertVideo(ctx, a);
+    const row = await ctx.db.get(a.mediaId);
+    if (!row) fail("NOT_FOUND", "The stored video is missing. Send it again.");
     await audit(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: a.keyLabel, tool: "upload_post_video", status: "ok", message: clip(`from ${a.host}, ${humanMb(row.size)}`, 200) });
     return await videoResult(ctx, row);
   },

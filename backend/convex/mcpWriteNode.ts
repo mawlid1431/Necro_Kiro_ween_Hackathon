@@ -3,7 +3,8 @@
 // MCP write tools, image step (upload_post_image): an AI assistant hands Necro an image as base64 or an http(s) URL.
 // The key is checked first (posts:write, write-call cap); URLs go through the SSRF-safe fetcher (http/https only,
 // private and internal networks blocked, size capped while downloading); the type is decided from the file's own
-// bytes. The stored image then works exactly like an upload from the app's composer.
+// bytes. The checked image goes to Cloudinary (Convex storage only without Cloudinary keys) and then works exactly
+// like an upload from the app's composer.
 
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
@@ -11,7 +12,7 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
-import { offloadNow } from "./mediaNode";
+import { offloadNow, storeMedia } from "./mediaNode";
 import { createHash } from "node:crypto";
 import { decodeBase64Image, imageDamage, MCP_IMAGE_MAX_BYTES, MCP_IMAGE_TYPES, sniffImage } from "../lib/social/imageBytes";
 
@@ -46,7 +47,7 @@ export const storeImage = action({
   handler: async (
     ctx,
     { secret, userId, keyId, imageUrl, imageBase64, mimeType, uploadedStorageId, sha256 },
-  ): Promise<{ storageId: Id<"_storage">; imageId: Id<"_storage">; previewUrl: string | null; contentType: string; bytes: number }> => {
+  ): Promise<{ storageId: Id<"uploads">; imageId: Id<"uploads">; previewUrl: string | null; contentType: string; bytes: number }> => {
     const { keyLabel } = await ctx.runMutation(api.mcpWrite.startImageUpload, { secret, userId, keyId });
     if ([imageUrl, imageBase64, uploadedStorageId].filter(Boolean).length !== 1) {
       throw bad("Give exactly one of: storageId (from request_image_upload), imageUrl, or imageBase64 with mimeType.");
@@ -56,8 +57,8 @@ export const storeImage = action({
     if (uploadedStorageId) {
       const info = await ctx.runQuery(internal.mcpWrite.storageInfo, { userId, storageId: uploadedStorageId });
       if (!info || info.claimedBy === "other") throw bad("No uploaded file with that storageId. Call request_image_upload and upload again.", "NOT_FOUND");
-      if (info.claimedBy === "me") {
-        return { storageId: info.id, imageId: info.id, previewUrl: await ctx.runQuery(internal.media.urlOf, { storageId: info.id }), contentType: info.contentType ?? "", bytes: info.size };
+      if (info.claimedBy === "me" && info.mediaId) {
+        return { storageId: info.mediaId, imageId: info.mediaId, previewUrl: await ctx.runQuery(internal.media.urlOf, { id: info.mediaId }), contentType: info.contentType ?? "", bytes: info.size };
       }
       const blob = await ctx.storage.get(info.id);
       const raw = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
@@ -78,8 +79,9 @@ export const storeImage = action({
         id = await ctx.storage.store(new Blob([raw], { type: sniffed }));
         await ctx.storage.delete(info.id);
       }
-      await ctx.runMutation(internal.mcpWrite.registerImage, { userId, storageId: id, keyId, keyLabel });
-      return { storageId: id, imageId: id, previewUrl: (await offloadNow(ctx, id).catch(() => null)) ?? (await ctx.storage.getUrl(id)), contentType: sniffed, bytes: raw.length };
+      const mediaId = await ctx.runMutation(internal.mcpWrite.registerImage, { userId, storageId: id, keyId, keyLabel });
+      const cloudUrl = await offloadNow(ctx, mediaId, new Blob([raw], { type: sniffed })).catch(() => null);
+      return { storageId: mediaId, imageId: mediaId, previewUrl: cloudUrl ?? (await ctx.storage.getUrl(id)), contentType: sniffed, bytes: raw.length };
     }
     const declared = mimeType?.trim().toLowerCase().replace("image/jpg", "image/jpeg");
     if (declared !== undefined && !(MCP_IMAGE_TYPES as readonly string[]).includes(declared)) {
@@ -114,8 +116,10 @@ export const storeImage = action({
     if (declared && declared !== type) throw bad(`mimeType says ${declared} but the file is ${type}.`);
     checkWhole(bytes, type, sha256);
 
-    const storageId = await ctx.storage.store(new Blob([new Uint8Array(bytes)], { type }));
-    await ctx.runMutation(internal.mcpWrite.registerImage, { userId, storageId, keyId, keyLabel });
-    return { storageId, imageId: storageId, previewUrl: (await offloadNow(ctx, storageId).catch(() => null)) ?? (await ctx.storage.getUrl(storageId)), contentType: type, bytes: bytes.length };
+    await ctx.runQuery(internal.media.checkDailyUploads, { userId });
+    const contentHash = createHash("sha256").update(bytes).digest("hex");
+    const { row, url } = await storeMedia(ctx, { userId, file: new Blob([new Uint8Array(bytes)], { type }), contentType: type, contentHash });
+    await ctx.runMutation(internal.mcpWrite.auditUpload, { userId, keyId, keyLabel, tool: "upload_post_image" });
+    return { storageId: row._id, imageId: row._id, previewUrl: url, contentType: type, bytes: bytes.length };
   },
 });

@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { platform } from "./schema";
+import { mediaId, platform } from "./schema";
+import { ownedMedia } from "./media";
 import { fail, requireOwned, requireUser } from "./lib/auth";
 import { cleanHashtags, PLATFORM_LIMITS } from "../lib/ai/prompts";
 import { cleanYouTubeTags, isVideoType, youtubeOptionsError } from "../lib/social/post";
@@ -24,7 +25,7 @@ const youtubeDraftArgs = v.object({
   title: v.string(),
   tags: v.array(v.string()),
   thumbnailIdea: v.optional(v.string()),
-  videoId: v.optional(v.id("_storage")),
+  videoId: v.optional(mediaId),
   privacy: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
   madeForKids: v.optional(v.boolean()),
   short: v.optional(v.boolean()),
@@ -47,9 +48,10 @@ export const update = mutation({
       if (bad) fail("INVALID_INPUT", bad);
       if (yt.videoId) {
         // An article is not a video: the user attaches one they uploaded. It must be theirs, and a video.
-        const up = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", yt.videoId!)).unique();
-        if (!up || up.userId !== user._id) fail("NOT_FOUND", "That video could not be found. Upload it again.");
+        const up = await ownedMedia(ctx, user._id, yt.videoId);
+        if (!up) fail("NOT_FOUND", "That video could not be found. Upload it again.");
         if (!isVideoType(up.contentType)) fail("INVALID_INPUT", "YouTube needs a video file (MP4, MOV or WebM).");
+        yt.videoId = up._id;
       }
       await ctx.db.patch(draftId, { text, hashtags: tags, youtube: yt });
       return;

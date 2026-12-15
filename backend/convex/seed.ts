@@ -131,21 +131,22 @@ export const sampleVideoFor = internalQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }) => {
     const ups = await ctx.db.query("uploads").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
-    return ups.find((u) => u.contentHash === SAMPLE_VIDEO_SHA256)?.storageId ?? null;
+    return ups.find((u) => u.contentHash === SAMPLE_VIDEO_SHA256 && u.status !== "deleted")?._id ?? null;
   },
 });
 
 /** Records the stored sample video as the user's upload (like registerUpload after a real upload). */
 export const registerSampleVideo = internalMutation({
   args: { userId: v.id("users"), storageId: v.id("_storage"), size: v.number() },
-  handler: async (ctx, { userId, storageId, size }) => {
-    await ctx.db.insert("uploads", { userId, storageId, contentType: SAMPLE_VIDEO_TYPE, size, createdAt: Date.now(), contentHash: SAMPLE_VIDEO_SHA256 });
-    await afterUpload(ctx, storageId, SAMPLE_VIDEO_TYPE);
+  handler: async (ctx, { userId, storageId, size }): Promise<Id<"uploads">> => {
+    const id = await ctx.db.insert("uploads", { userId, storageId, contentType: SAMPLE_VIDEO_TYPE, size, createdAt: Date.now(), contentHash: SAMPLE_VIDEO_SHA256 });
+    await afterUpload(ctx, id, SAMPLE_VIDEO_TYPE);
+    return id;
   },
 });
 
 export const seedPosts = internalMutation({
-  args: { userId: v.id("users"), videoId: v.optional(v.id("_storage")) },
+  args: { userId: v.id("users"), videoId: v.optional(v.id("uploads")) },
   handler: async (ctx, { userId, videoId }) => {
     const now = Date.now();
     let created = 0;

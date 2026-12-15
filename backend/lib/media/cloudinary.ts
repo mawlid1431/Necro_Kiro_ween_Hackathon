@@ -1,13 +1,19 @@
-// Cloudinary: where post images and videos wait until they are posted (convex/mediaNode.ts moves them there from
-// Convex storage, convex/media.ts deletes them once nothing needs them). Signed REST calls, no SDK.
+// Cloudinary: where post images and videos live until they are posted (convex/mediaNode.ts uploads them,
+// convex/media.ts deletes them once nothing needs them). Signed REST calls, no SDK. Server only: the API secret never
+// leaves the backend (browser uploads get a one-off signature for one public_id, never the secret).
 // https://cloudinary.com/documentation/image_upload_api_reference
 
 export type CloudinaryConfig = { cloudName: string; apiKey: string; apiSecret: string };
 export type ResourceType = "image" | "video";
-export type CloudAsset = { publicId: string; url: string; resourceType: ResourceType; bytes: number };
+/** What Cloudinary itself read from the file (used when Necro's own MP4 reader can't, e.g. WebM). */
+export type CloudMeta = { width?: number; height?: number; durationSec?: number; fps?: number; hasAudio?: boolean; format?: string };
+export type CloudAsset = { publicId: string; url: string; resourceType: ResourceType; bytes: number; meta: CloudMeta; etag?: string };
 
-/** Free plan: 10 MB per image, 100 MB per video (one request; bigger files would need chunked uploads). */
-export const CLOUDINARY_MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+/** Every Necro post file: necro/posts/<userId>/<name>. */
+export const folderFor = (userId: string) => `necro/posts/${userId}`;
+/** Files above this go up in CHUNK_BYTES pieces (Cloudinary's large-file upload; each piece but the last ≥ 5 MB). */
+export const SINGLE_UPLOAD_MAX = 100 * 1024 * 1024;
+export const CHUNK_BYTES = 20 * 1024 * 1024;
 const UPLOAD_TIMEOUT_MS = 8 * 60_000;
 
 export function cloudinaryConfig(env: Record<string, string | undefined> = process.env): CloudinaryConfig | null {
@@ -27,44 +33,129 @@ export async function sign(params: Record<string, string | number>, apiSecret: s
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function signedForm(cfg: CloudinaryConfig, params: Record<string, string | number>): Promise<FormData> {
+const api = (cfg: CloudinaryConfig, path: string) => `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${path}`;
+
+async function signedFields(cfg: CloudinaryConfig, params: Record<string, string | number>): Promise<Record<string, string>> {
   const all = { ...params, timestamp: Math.floor(Date.now() / 1000) };
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(all)) out[k] = String(v);
+  return { ...out, api_key: cfg.apiKey, signature: await sign(all, cfg.apiSecret) };
+}
+
+function formOf(fields: Record<string, string>): FormData {
   const form = new FormData();
-  for (const [k, v] of Object.entries(all)) form.append(k, String(v));
-  form.append("api_key", cfg.apiKey);
-  form.append("signature", await sign(all, cfg.apiSecret));
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
   return form;
 }
 
-async function call(cfg: CloudinaryConfig, path: string, form: FormData, timeoutMs: number): Promise<Record<string, unknown>> {
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${path}`, {
-    method: "POST",
-    body: form,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+async function answer(res: Response, what: string): Promise<Record<string, unknown>> {
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const msg = (body.error as { message?: string } | undefined)?.message ?? `HTTP ${res.status}`;
-    throw new Error(`Cloudinary ${path}: ${msg}`);
+    throw new Error(`Cloudinary ${what}: ${msg}`);
   }
   return body;
 }
 
-/** Stores the file as is (no transformation) under `publicId`; uploading the same id again replaces it. */
-export async function uploadAsset(cfg: CloudinaryConfig, file: Blob, o: { resourceType: ResourceType; publicId: string }): Promise<CloudAsset> {
-  const form = await signedForm(cfg, { public_id: o.publicId, overwrite: "true" });
-  form.append("file", file, o.resourceType === "video" ? "upload.mp4" : "upload.jpg"); // without a file name it is not sent as a file part
-  const body = await call(cfg, `${o.resourceType}/upload`, form, UPLOAD_TIMEOUT_MS);
-  const url = typeof body.secure_url === "string" ? body.secure_url : "";
-  const bytes = typeof body.bytes === "number" ? body.bytes : -1;
-  if (!url.startsWith("https://")) throw new Error("Cloudinary upload: no secure_url in the answer");
-  if (bytes !== file.size) throw new Error(`Cloudinary upload: stored ${bytes} bytes, sent ${file.size}`);
-  return { publicId: String(body.public_id ?? o.publicId), url, resourceType: o.resourceType, bytes };
+const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+
+/** The facts in an upload answer or an Admin API resource. */
+export function metaOf(body: Record<string, unknown>): CloudMeta {
+  const video = body.video as { frame_rate?: unknown } | undefined;
+  const audio = body.audio as { codec?: unknown } | undefined;
+  const fps = num(body.frame_rate) ?? num(video?.frame_rate);
+  return {
+    width: num(body.width),
+    height: num(body.height),
+    durationSec: num(body.duration),
+    fps: fps !== undefined ? Math.round(fps * 100) / 100 : undefined,
+    hasAudio: audio ? !!audio.codec : undefined,
+    format: typeof body.format === "string" ? body.format : undefined,
+  };
 }
 
-/** Deletes the asset and its CDN copies. An asset that is already gone counts as deleted. */
+function assetOf(body: Record<string, unknown>, resourceType: ResourceType, publicId: string, size: number): CloudAsset {
+  const url = typeof body.secure_url === "string" ? body.secure_url : "";
+  const bytes = num(body.bytes) ?? -1;
+  if (!url.startsWith("https://")) throw new Error("Cloudinary upload: no secure_url in the answer");
+  if (bytes !== size) throw new Error(`Cloudinary upload: stored ${bytes} bytes, sent ${size}`);
+  return { publicId: String(body.public_id ?? publicId), url, resourceType, bytes, meta: metaOf(body), etag: typeof body.etag === "string" ? body.etag : undefined };
+}
+
+/**
+ * Stores the file as is (no transformation) under `publicId`; uploading the same id again replaces it. Big files go up
+ * in chunks with one X-Unique-Upload-Id (Cloudinary joins them; the last answer describes the whole file).
+ */
+export async function uploadAsset(cfg: CloudinaryConfig, file: Blob, o: { resourceType: ResourceType; publicId: string }): Promise<CloudAsset> {
+  const name = o.resourceType === "video" ? "upload.mp4" : "upload.jpg"; // without a file name it is not sent as a file part
+  const signal = AbortSignal.timeout(UPLOAD_TIMEOUT_MS);
+  if (file.size <= SINGLE_UPLOAD_MAX) {
+    const form = formOf(await signedFields(cfg, { public_id: o.publicId, overwrite: "true" }));
+    form.append("file", file, name);
+    const body = await answer(await fetch(api(cfg, `${o.resourceType}/upload`), { method: "POST", body: form, signal }), `${o.resourceType}/upload`);
+    return assetOf(body, o.resourceType, o.publicId, file.size);
+  }
+  const fields = await signedFields(cfg, { public_id: o.publicId, overwrite: "true" });
+  const uploadId = `necro-${crypto.randomUUID()}`;
+  let body: Record<string, unknown> = {};
+  for (let start = 0; start < file.size; start += CHUNK_BYTES) {
+    const end = Math.min(start + CHUNK_BYTES, file.size);
+    const form = formOf(fields);
+    form.append("file", file.slice(start, end), name);
+    const res = await fetch(api(cfg, `${o.resourceType}/upload`), {
+      method: "POST",
+      body: form,
+      signal,
+      headers: { "X-Unique-Upload-Id": uploadId, "Content-Range": `bytes ${start}-${end - 1}/${file.size}` },
+    });
+    body = await answer(res, `${o.resourceType}/upload (bytes ${start}-${end - 1})`);
+  }
+  return assetOf(body, o.resourceType, o.publicId, file.size);
+}
+
+/** A one-off signed upload a browser can POST a file to (multipart, field "file"): one public_id, never the secret. */
+export async function browserUpload(cfg: CloudinaryConfig, o: { resourceType: ResourceType; publicId: string }): Promise<{ url: string; fields: Record<string, string> }> {
+  return { url: api(cfg, `${o.resourceType}/upload`), fields: await signedFields(cfg, { public_id: o.publicId }) };
+}
+
+function basicAuth(cfg: CloudinaryConfig) {
+  return { Authorization: `Basic ${btoa(`${cfg.apiKey}:${cfg.apiSecret}`)}` };
+}
+
+/** The stored asset as Cloudinary describes it (Admin API), or null when there is none. */
+export async function getAsset(cfg: CloudinaryConfig, a: { publicId: string; resourceType: ResourceType }): Promise<CloudAsset | null> {
+  const res = await fetch(api(cfg, `resources/${a.resourceType}/upload/${a.publicId.split("/").map(encodeURIComponent).join("/")}`), {
+    headers: basicAuth(cfg),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (res.status === 404) return null;
+  const body = await answer(res, "resource");
+  const bytes = num(body.bytes) ?? 0;
+  return assetOf(body, a.resourceType, a.publicId, bytes);
+}
+
+/** Deletes the asset and its CDN copies. An asset that is already gone counts as deleted (deleting twice is fine). */
 export async function destroyAsset(cfg: CloudinaryConfig, a: { publicId: string; resourceType: ResourceType }): Promise<void> {
-  const form = await signedForm(cfg, { public_id: a.publicId, invalidate: "true" });
-  const body = await call(cfg, `${a.resourceType}/destroy`, form, 30_000);
+  const form = formOf(await signedFields(cfg, { public_id: a.publicId, invalidate: "true" }));
+  const body = await answer(await fetch(api(cfg, `${a.resourceType}/destroy`), { method: "POST", body: form, signal: AbortSignal.timeout(30_000) }), `${a.resourceType}/destroy`);
   if (body.result !== "ok" && body.result !== "not found") throw new Error(`Cloudinary destroy: ${String(body.result)}`);
+}
+
+/** How much is stored under a folder (Admin API listing, images and videos). */
+export async function usageUnder(cfg: CloudinaryConfig, prefix: string): Promise<{ images: number; videos: number; bytes: number; truncated: boolean }> {
+  const out = { images: 0, videos: 0, bytes: 0, truncated: false };
+  for (const type of ["image", "video"] as const) {
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      const q = new URLSearchParams({ prefix: `${prefix}/`, max_results: "500", ...(cursor ? { next_cursor: cursor } : {}) });
+      const body = await answer(await fetch(`${api(cfg, `resources/${type}/upload`)}?${q}`, { headers: basicAuth(cfg), signal: AbortSignal.timeout(30_000) }), "resources");
+      const list = (body.resources as { bytes?: number }[] | undefined) ?? [];
+      out[type === "image" ? "images" : "videos"] += list.length;
+      out.bytes += list.reduce((n, r) => n + (r.bytes ?? 0), 0);
+      cursor = typeof body.next_cursor === "string" ? body.next_cursor : undefined;
+      if (!cursor) break;
+      if (page === 9) out.truncated = true;
+    }
+  }
+  return out;
 }

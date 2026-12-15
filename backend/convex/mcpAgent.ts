@@ -26,7 +26,7 @@ import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
 import { clip } from "../lib/text";
-import { mediaUrl } from "./media";
+import { mediaRow, mediaUrl, type MediaId } from "./media";
 
 const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
 type KeyId = Id<"apiKeys"> | Id<"mcpGrants">;
@@ -520,7 +520,7 @@ async function deliveryFor(ctx: QueryCtx | MutationCtx, userId: Id<"users">, pla
 
 async function draftView(ctx: QueryCtx | MutationCtx, d: Doc<"postDrafts">) {
   const user = await userOf(ctx, d.userId);
-  const up = d.imageId ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", d.imageId!)).unique() : null;
+  const up = d.imageId ? await mediaRow(ctx, d.imageId) : null;
   const item = d.itemId ? await ctx.db.get(d.itemId) : null;
   const perPlatform = [];
   for (const p of d.platforms) {
@@ -564,13 +564,13 @@ async function checkDraft(
   userId: Id<"users">,
   text: string,
   platforms: SocialPlatform[],
-  imageId?: Id<"_storage">,
+  imageId?: MediaId,
   youtube?: YouTubeOptions,
   tiktok?: TikTokVideoOptions,
 ) {
   if (!platforms.length) fail("INVALID_INPUT", "Pick at least one platform: linkedin, x, instagram, tiktok or youtube.");
   checkText(text, platforms);
-  const contentType = imageId ? (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", imageId)).unique())?.contentType : undefined;
+  const contentType = imageId ? (await mediaRow(ctx, imageId))?.contentType : undefined;
   const video = isVideoType(contentType);
   for (const p of platforms) {
     if (p === "instagram" && !imageId) fail("INVALID_INPUT", "Instagram needs an image. Upload one with upload_post_image.");
@@ -901,7 +901,7 @@ export const previewForPage = query({
     const user = await getCurrentUser(ctx);
     if (!user) return null;
     const draftId = draftIdOf(ctx, postId);
-    let text: string, platforms: SocialPlatform[], imageId: Id<"_storage"> | undefined, itemId: Id<"items"> | undefined, status: string;
+    let text: string, platforms: SocialPlatform[], imageId: MediaId | undefined, itemId: Id<"items"> | undefined, status: string;
     let youtube: YouTubeOptions | undefined;
     let tiktok: TikTokVideoOptions | undefined;
     const d = draftId ? await ctx.db.get(draftId) : null;
@@ -928,7 +928,7 @@ export const previewForPage = query({
     const item = itemId ? await ctx.db.get(itemId) : null;
     const grave = item ? await ctx.db.get(item.graveId) : null;
     const delivery = [];
-    const mediaType = imageId ? (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", imageId!)).unique())?.contentType : undefined;
+    const mediaType = imageId ? (await mediaRow(ctx, imageId))?.contentType : undefined;
     for (const p of platforms) delivery.push(await deliveryFor(ctx, user._id, p, mediaType, !!tiktok));
     return {
       status,

@@ -85,7 +85,7 @@ export const review = action({
     text: v.string(),
     hashtags: v.array(v.string()),
     youtube: v.optional(youtubeOptions),
-    video: v.optional(v.union(v.id("_storage"), v.null())),
+    video: v.optional(v.union(v.string(), v.null())),
   },
   handler: async (ctx, { draftId, platform, text, hashtags, youtube, video }): Promise<ReviewedReport> => {
     const userId: Id<"users"> = await ctx.runQuery(internal.users.currentId, {});

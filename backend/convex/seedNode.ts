@@ -64,8 +64,8 @@ export const run = internalAction({
     let videoId = await ctx.runQuery(internal.seed.sampleVideoFor, { userId: who.userId });
     if (!videoId) {
       const bytes = Buffer.from(SAMPLE_VIDEO_BASE64, "base64");
-      videoId = await ctx.storage.store(new Blob([bytes], { type: SAMPLE_VIDEO_TYPE }));
-      await ctx.runMutation(internal.seed.registerSampleVideo, { userId: who.userId, storageId: videoId, size: bytes.length });
+      const storageId = await ctx.storage.store(new Blob([bytes], { type: SAMPLE_VIDEO_TYPE }));
+      videoId = await ctx.runMutation(internal.seed.registerSampleVideo, { userId: who.userId, storageId, size: bytes.length });
     }
     const posts = await ctx.runMutation(internal.seed.seedPosts, { userId: who.userId, videoId });
 

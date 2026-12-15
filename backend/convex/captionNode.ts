@@ -13,12 +13,12 @@ import { AllRungsFailed } from "../lib/ai/router";
 import { CAPTION_SYSTEM, CaptionSchema, captionPrompt, tidyCaption } from "../lib/ai/prompts";
 
 export const writeCaption = action({
-  args: { storageId: v.id("_storage"), note: v.optional(v.string()), maxChars: v.optional(v.number()) },
+  args: { storageId: v.string(), note: v.optional(v.string()), maxChars: v.optional(v.number()) },
   handler: async (ctx, { storageId, note, maxChars }): Promise<{ caption: string; hashtags: string[]; model: string }> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
-    const upload = await ctx.runQuery(internal.social.ownedUpload, { userId, storageId });
+    const upload = await ctx.runQuery(internal.social.ownedUpload, { userId, id: storageId });
     if (!upload) throw new ConvexError({ code: "NOT_FOUND", message: "That image could not be found. Upload it again." });
-    const blob = await mediaBlob(ctx, storageId);
+    const blob = await mediaBlob(ctx, upload._id);
     if (!blob) throw new ConvexError({ code: "NOT_FOUND", message: "That image could not be found. Upload it again." });
     const voice = await ctx.runQuery(internal.social.voiceOf, { userId });
 

@@ -5,7 +5,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { connectPlatform, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
+import { connectPlatform, mediaId, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
 import {
@@ -35,7 +35,7 @@ import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/soci
 import { recordShared } from "./circle";
 import { editableError } from "../lib/social/postStatus";
 import { clip } from "../lib/text";
-import { afterUpload, factsOf, mediaUrl, releaseLater } from "./media";
+import { afterUpload, factsOf, mediaRow, mediaUrl, ownedMedia, releaseLater, underDailyUploads, type MediaId } from "./media";
 import { checkPost } from "../lib/quality/check";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
@@ -444,7 +444,7 @@ export const editScheduled = mutation({
   args: {
     publishId: v.id("publishes"),
     text: v.optional(v.string()),
-    storageId: v.optional(v.id("_storage")),
+    storageId: v.optional(mediaId),
     platforms: v.optional(v.array(socialPlatform)),
     at: v.optional(v.number()),
     youtube: v.optional(youtubeOptions),
@@ -477,7 +477,8 @@ export type TimelineEntry = {
   _id: Id<"publishes">;
   kind: "article" | "manual";
   imageUrl?: string; // manual post media URL (an image, or a video for YouTube)
-  mediaId?: Id<"_storage">; // manual post media (kept when the post is edited)
+  mediaId?: MediaId; // manual post media (kept when the post is edited)
+  mediaRemoved?: boolean; // the post is finished and its media was deleted (Necro keeps media only while needed)
   mediaType?: "image" | "video";
   text?: string; // the caption as written, before link and hashtags are added (what Edit starts from)
   youtube?: YouTubeOptions;
@@ -516,7 +517,7 @@ export const timeline = query({
       const base = { _id: r._id, platform: r.platform, status: r.status, mode: r.mode ?? "auto", at: r.at ?? r.createdAt, url: r.url, error: r.error, note: r.note };
       if (r.kind === "manual" || !r.itemId || !r.draftId) {
         const text = r.text ?? "";
-        const media = r.imageId ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", r.imageId!)).unique() : null;
+        const media = r.imageId ? await mediaRow(ctx, r.imageId) : null;
         const mediaType = r.imageId ? (isVideoType(media?.contentType) ? "video" : "image") : undefined;
         // A YouTube post resurrected from an article keeps its article as the source.
         const fromItem = r.itemId ? await ctx.db.get(r.itemId) : null;
@@ -526,6 +527,7 @@ export const timeline = query({
           kind: "manual",
           imageUrl: r.imageId ? ((await mediaUrl(ctx, r.imageId)) ?? undefined) : undefined,
           mediaId: r.imageId,
+          mediaRemoved: !!r.mediaRemovedAt,
           mediaType,
           text,
           youtube: r.youtube,
@@ -605,16 +607,12 @@ export const claimScheduled = internalMutation({
 export { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, VIDEO_TYPES };
 export const MAX_UPLOADS_PER_DAY = 50;
 
-/** Step 1 of an upload: a short-lived URL the browser posts the file to. */
+/** Step 1 of an upload without Cloudinary keys (local dev): a short-lived URL the browser posts the file to. With keys the browser uploads to Cloudinary (mediaNode.uploadTicket). */
 export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
     const user = await requireUser(ctx);
-    const today = await ctx.db
-      .query("uploads")
-      .withIndex("by_user", (q) => q.eq("userId", user._id).gt("createdAt", Date.now() - 86_400_000))
-      .take(MAX_UPLOADS_PER_DAY);
-    if (today.length >= MAX_UPLOADS_PER_DAY) fail("LIMIT", `You can upload up to ${MAX_UPLOADS_PER_DAY} images a day.`);
+    await underDailyUploads(ctx, user._id);
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -634,18 +632,15 @@ export const registerUpload = mutation({
       fail("INVALID_INPUT", isVideoType(type) ? "Videos can be up to 100 MB (MP4, MOV or WebM)." : "Use a JPG or PNG image up to 8 MB, or an MP4, MOV or WebM video up to 100 MB.");
     }
     if (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique()) fail("DUPLICATE", "Already uploaded.");
-    await ctx.db.insert("uploads", { userId: user._id, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
-    await afterUpload(ctx, storageId, type);
-    return { storageId, url: await ctx.storage.getUrl(storageId), contentType: type };
+    const id = await ctx.db.insert("uploads", { userId: user._id, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
+    await afterUpload(ctx, id, type);
+    return { mediaId: id, url: await ctx.storage.getUrl(storageId), contentType: type };
   },
 });
 
 export const ownedUpload = internalQuery({
-  args: { userId: v.id("users"), storageId: v.id("_storage") },
-  handler: async (ctx, { userId, storageId }) => {
-    const u = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
-    return u && u.userId === userId ? u : null;
-  },
+  args: { userId: v.id("users"), id: v.string() },
+  handler: async (ctx, { userId, id }) => await ownedMedia(ctx, userId, id),
 });
 
 /**
@@ -656,7 +651,7 @@ export const composePost = mutation({
   args: {
     caption: v.string(),
     platforms: v.array(socialPlatform),
-    storageId: v.optional(v.id("_storage")),
+    storageId: v.optional(mediaId), // the media id from the upload (named storageId for older callers)
     at: v.optional(v.number()),
     youtube: v.optional(youtubeOptions),
     tiktok: v.optional(tiktokVideoOptions),
@@ -682,7 +677,7 @@ export async function composeFor(
     at,
     youtube,
     tiktok,
-  }: { caption: string; platforms: SocialPlatform[]; storageId?: Id<"_storage">; at?: number; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
+  }: { caption: string; platforms: SocialPlatform[]; storageId?: MediaId; at?: number; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
   via?: string,
   // MCP posting: join an existing post (update_post adding a platform), carry the idempotency key, and say which
   // Necro article the post is about. The app's composer passes none of these.
@@ -695,8 +690,8 @@ export async function composeFor(
     if (!text && !storageId) fail("INVALID_INPUT", "Add an image or a caption.");
     let upload: Doc<"uploads"> | null = null;
     if (storageId) {
-      upload = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique();
-      if (!upload || upload.userId !== user._id) fail("NOT_FOUND", "That image or video could not be found. Upload it again.");
+      upload = await ownedMedia(ctx, user._id, storageId);
+      if (!upload) fail("NOT_FOUND", "That image or video could not be found. Upload it again.");
     }
     const video = isVideoType(upload?.contentType);
     const now = Date.now();
@@ -734,7 +729,7 @@ export async function composeFor(
     // One post, once per account: the same caption and image cannot go to the same platform twice
     // (checked for every platform first, so nothing is created when one of them is a duplicate).
     // The image is identified by its content (SHA-256) when known, so a re-upload of the same picture still matches.
-    const keys = new Map(chosen.map((p) => [p, manualKey(p, text, upload?.contentHash ?? upload?.storageId)] as const));
+    const keys = new Map(chosen.map((p) => [p, manualKey(p, text, upload?.contentHash ?? upload?._id)] as const));
     for (const p of chosen) await refuseDuplicate(ctx, user._id, keys.get(p)!, p);
 
     const modes = new Map<SocialPlatform, "auto" | "reminder">();
@@ -770,7 +765,7 @@ export async function composeFor(
         at: when,
         mode,
         text,
-        imageId: upload?.storageId,
+        imageId: upload?._id,
         ...(platform === "youtube" && yt ? { youtube: yt } : {}),
         ...(platform === "tiktok" && tk ? { tiktok: tk } : {}),
         contentKey: keys.get(platform),
@@ -817,7 +812,7 @@ export async function editScheduledFor(
   ctx: MutationCtx,
   user: Doc<"users">,
   rows: Doc<"publishes">[],
-  changes: { text?: string; storageId?: Id<"_storage">; platforms?: SocialPlatform[]; at?: number; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
+  changes: { text?: string; storageId?: MediaId; platforms?: SocialPlatform[]; at?: number; youtube?: YouTubeOptions; tiktok?: TikTokVideoOptions },
   via?: string,
 ) {
   const blocked = editableError(statusesOf(rows), "edit");
