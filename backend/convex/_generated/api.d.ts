@@ -37,6 +37,8 @@ import type * as mcpAgent from "../mcpAgent.js";
 import type * as mcpOAuth from "../mcpOAuth.js";
 import type * as mcpOAuthNode from "../mcpOAuthNode.js";
 import type * as mcpQuality from "../mcpQuality.js";
+import type * as mcpVideo from "../mcpVideo.js";
+import type * as mcpVideoNode from "../mcpVideoNode.js";
 import type * as mcpWrite from "../mcpWrite.js";
 import type * as mcpWriteNode from "../mcpWriteNode.js";
 import type * as media from "../media.js";
@@ -94,6 +96,8 @@ declare const fullApi: ApiFromModules<{
   mcpOAuth: typeof mcpOAuth;
   mcpOAuthNode: typeof mcpOAuthNode;
   mcpQuality: typeof mcpQuality;
+  mcpVideo: typeof mcpVideo;
+  mcpVideoNode: typeof mcpVideoNode;
   mcpWrite: typeof mcpWrite;
   mcpWriteNode: typeof mcpWriteNode;
   media: typeof media;

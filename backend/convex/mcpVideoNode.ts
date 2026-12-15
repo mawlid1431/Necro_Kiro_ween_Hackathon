@@ -1,0 +1,138 @@
+"use node";
+
+// MCP video tools, the heavy steps (Node: up to 200 MB in memory). finish_video_upload joins the chunks sent with
+// upload_video_chunk, checks the size and the sha256 given at start_video_upload, decides the type from the file's
+// own bytes, reads its real facts and stores it. upload_post_video with videoUrl downloads the file through the
+// SSRF-safe fetcher (https only, private and internal networks blocked on every hop, 200 MB cap, time limit) and runs
+// the same checks. Either way the result is the videoId draft_post accepts as imageId. Nothing is posted here.
+
+import { createHash } from "node:crypto";
+import { ConvexError, v } from "convex/values";
+import { action } from "./_generated/server";
+import { api, internal } from "./_generated/api";
+import { mcpKeyId } from "./mcpWrite";
+import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
+import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
+import { sameFamily, sniffVideo, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
+import { MAX_VIDEO_BYTES } from "../lib/social/post";
+
+const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
+const bad = (message: string, code = "INVALID_INPUT") => new ConvexError({ code, message });
+const PAGE = 8;
+/** Content types a file server may send for a video file besides the video types themselves. */
+const GENERIC_TYPES = new Set(["application/octet-stream", "binary/octet-stream", "application/binary"]);
+
+type Result = Record<string, unknown> & { videoId: string };
+
+const messageOf = (e: unknown) => (e instanceof ConvexError && typeof (e.data as { message?: unknown })?.message === "string" ? (e.data as { message: string }).message : String(e));
+/** Upload failures go to the server log with the reason (the MCP route also writes a refused row to the audit log). */
+const logFailure = (step: string, userId: string, reason: string) => console.warn(JSON.stringify({ ev: "mcp-video", step, user: userId, reason: reason.slice(0, 300) }));
+
+/** The file's real type (from its bytes) and facts, after the checks every video from an assistant gets. */
+async function vet(blob: Blob, declared: VideoType | null): Promise<{ type: VideoType; facts?: MediaFacts }> {
+  const type = sniffVideo(new Uint8Array(await blob.slice(0, 64).arrayBuffer()));
+  if (!type) throw bad("The file is not an MP4, MOV or WebM video: its first bytes are not a video header.");
+  if (declared && !sameFamily(declared, type)) throw bad(`mimeType says ${declared}, but the file is ${type}. Send it with its real type.`);
+  let facts: MediaFacts | undefined;
+  if (type !== "video/webm") {
+    const reader: ByteReader = { size: blob.size, read: async (o, n) => new Uint8Array(await blob.slice(o, Math.min(o + n, blob.size)).arrayBuffer()) };
+    try {
+      facts = await inspectMp4(reader);
+    } catch {
+      facts = undefined;
+    }
+  }
+  const verdict = videoVerdict(type, facts);
+  if (verdict.errors.length) throw bad(verdict.errors.join(" "));
+  return { type, facts };
+}
+
+export const finishVideoUpload = action({
+  args: { ...keyed, uploadId: v.string() },
+  handler: async (ctx, a): Promise<Result> => {
+    const claim = await ctx.runMutation(api.mcpVideo.claimFinish, a);
+    if (claim.done) return { ...claim.result, alreadyFinished: true };
+    const { uploadId } = claim;
+    try {
+      const hash = createHash("sha256");
+      const pieces: Blob[] = [];
+      let size = 0;
+      for (let from = 0; from < claim.chunkCount; from += PAGE) {
+        const page = await ctx.runQuery(internal.mcpVideo.chunkPage, { uploadId, from, count: PAGE });
+        for (const [i, c] of page.entries()) {
+          if (c.index !== from + i) throw bad(`Chunk ${from + i} is missing. Start again with start_video_upload.`);
+          const bytes = new Uint8Array(c.data);
+          hash.update(bytes);
+          size += bytes.byteLength;
+          pieces.push(new Blob([bytes]));
+        }
+      }
+      if (size !== claim.totalBytes) {
+        throw bad(`The chunks add up to ${size} bytes, not the ${claim.totalBytes} given at start_video_upload. Start again with start_video_upload.`);
+      }
+      const sha256 = hash.digest("hex");
+      if (sha256 !== claim.sha256) {
+        throw bad(
+          `The video arrived damaged: its SHA-256 is ${sha256.slice(0, 16)}…, not the ${claim.sha256.slice(0, 16)}… given at start_video_upload. ` +
+            "A chunk was changed on the way (or sha256 is of another file). Start again with start_video_upload and send every chunk again.",
+        );
+      }
+      const { type, facts } = await vet(new Blob(pieces), claim.mimeType);
+      const storageId = await ctx.storage.store(new Blob(pieces, { type }));
+      return await ctx.runMutation(internal.mcpVideo.completeUpload, { uploadId, storageId, contentType: type, facts, keyLabel: claim.keyLabel });
+    } catch (e) {
+      logFailure("finish_video_upload", a.userId, messageOf(e));
+      if (e instanceof ConvexError) {
+        await ctx.runMutation(internal.mcpVideo.dropUpload, { uploadId }); // the file itself is wrong: start again
+        throw e;
+      }
+      await ctx.runMutation(internal.mcpVideo.releaseClaim, { uploadId }); // not the file's fault: the chunks stay
+      throw bad("Necro could not put the video together just now. Call finish_video_upload again.");
+    }
+  },
+});
+
+export const storeVideoFromUrl = action({
+  args: { ...keyed, videoUrl: v.string() },
+  handler: async (ctx, a): Promise<Result> => {
+    const { keyLabel } = await ctx.runMutation(api.mcpVideo.startUrlUpload, { secret: a.secret, userId: a.userId, keyId: a.keyId });
+    try {
+      let url: URL;
+      try {
+        url = new URL(a.videoUrl.trim());
+      } catch {
+        throw bad("videoUrl is not a valid URL.");
+      }
+      if (url.protocol !== "https:") throw bad("videoUrl must be an https:// link.", "BLOCKED");
+      let blob: Blob;
+      let contentType: string;
+      try {
+        const res = await safeFetch(url.toString(), {
+          blob: true,
+          httpsOnly: true,
+          maxBytes: MAX_VIDEO_BYTES,
+          timeoutMs: VIDEO_URL_TIMEOUT_MS,
+          accept: "video/mp4,video/quicktime,video/webm;q=0.9,*/*;q=0.1",
+        });
+        blob = res.blob!;
+        contentType = res.contentType.split(";")[0].trim().toLowerCase();
+      } catch (e) {
+        if (!(e instanceof SafeFetchError)) throw bad("The video could not be downloaded.");
+        if (e.code === "BLOCKED" || e.code === "BAD_URL") throw bad(`${e.message} Necro only downloads from public https addresses.`, "BLOCKED");
+        if (e.code === "TOO_LARGE") throw bad("The video at videoUrl is over 200 MB.");
+        if (e.code === "TIMEOUT") throw bad(`The download took longer than ${VIDEO_URL_TIMEOUT_MS / 1000} seconds. Use a faster host, or send the file with start_video_upload.`);
+        throw bad(`The video could not be downloaded: ${e.message}`);
+      }
+      const declared = videoTypeOf(contentType);
+      if (!declared && !GENERIC_TYPES.has(contentType)) {
+        throw bad(`videoUrl answered with Content-Type ${contentType || "(none)"}, not a video. Give a direct link to the MP4, MOV or WebM file, not a web page.`);
+      }
+      const { type, facts } = await vet(blob, declared);
+      const storageId = await ctx.storage.store(new Blob([blob], { type }));
+      return await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, storageId, contentType: type, facts, host: url.hostname });
+    } catch (e) {
+      logFailure("upload_post_video:url", a.userId, messageOf(e));
+      throw e;
+    }
+  },
+});

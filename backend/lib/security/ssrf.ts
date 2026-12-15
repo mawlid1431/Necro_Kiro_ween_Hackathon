@@ -22,6 +22,7 @@ export interface SafeFetchResult {
   body: string; // decoded text ("" when notModified)
   permanentRedirect: boolean; // true when every redirect hop was 301 or 308
   bytes?: Uint8Array; // the raw body, only when `raw` was asked for (images)
+  blob?: Blob; // the raw body, only when `blob` was asked for (videos: no second copy of a large file)
 }
 
 export interface SafeFetchOptions {
@@ -31,6 +32,8 @@ export interface SafeFetchOptions {
   timeoutMs?: number; // default 10 s
   maxRedirects?: number; // default 5
   raw?: boolean; // also return the raw bytes (for images)
+  blob?: boolean; // return the raw body as a Blob instead (for videos)
+  httpsOnly?: boolean; // refuse http:// on the first request and on every redirect
   userAgent?: string; // default: the Necro feed bot
   accept?: string; // default: feeds first, then HTML
 }
@@ -93,7 +96,7 @@ export function isBlockedIp(ip: string): boolean {
 
 // ---------- URL rules ----------
 
-export function checkUrl(input: string): URL {
+export function checkUrl(input: string, httpsOnly = false): URL {
   let url: URL;
   try {
     url = new URL(input.trim());
@@ -103,6 +106,7 @@ export function checkUrl(input: string): URL {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new SafeFetchError("BAD_URL", "Only http and https URLs are allowed.");
   }
+  if (httpsOnly && url.protocol !== "https:") throw new SafeFetchError("BLOCKED", "Only https links are allowed.");
   if (url.username || url.password) throw new SafeFetchError("BAD_URL", "URLs with credentials are not allowed.");
   const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
   if (port < 1024 && port !== 80 && port !== 443) throw new SafeFetchError("BLOCKED", "That port is not allowed.");
@@ -142,7 +146,8 @@ const ACCEPT =
 
 export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Promise<SafeFetchResult> {
   const { maxBytes = 5 * 1024 * 1024, timeoutMs = 10_000, maxRedirects = 5 } = opts;
-  let url = checkUrl(input);
+  const tooLarge = `The ${opts.raw || opts.blob ? "file" : "feed"} is larger than ${Math.round(maxBytes / 1_048_576)} MB.`;
+  let url = checkUrl(input, opts.httpsOnly);
   let permanent = true;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -170,7 +175,7 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
       await res.body?.cancel();
       if (!location) throw new SafeFetchError("NETWORK", "Redirect without a Location header.");
       if (res.status !== 301 && res.status !== 308) permanent = false;
-      url = checkUrl(new URL(location, url).toString()); // every hop is re-checked
+      url = checkUrl(new URL(location, url).toString(), opts.httpsOnly); // every hop is re-checked
       continue;
     }
 
@@ -195,10 +200,17 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
     const declared = Number(res.headers.get("content-length") ?? "0");
     if (declared > maxBytes) {
       await res.body?.cancel();
-      throw new SafeFetchError("TOO_LARGE", "The feed is larger than 5 MB.");
+      throw new SafeFetchError("TOO_LARGE", tooLarge);
     }
 
-    const bytes = await readCapped(res.body, maxBytes);
+    let chunks: Uint8Array[];
+    try {
+      chunks = await readCapped(res.body, maxBytes, tooLarge);
+    } catch (e) {
+      throw e instanceof SafeFetchError ? e : mapNetworkError(e); // a timeout or reset while the body was arriving
+    }
+    if (opts.blob) return { ...base, notModified: false, body: "", blob: new Blob(chunks as BlobPart[], { type: base.contentType }) };
+    const bytes = concat(chunks);
     if (opts.raw) return { ...base, notModified: false, body: "", bytes };
     return { ...base, notModified: false, body: decodeBody(bytes, base.contentType) };
   }
@@ -208,8 +220,8 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
 
 type ByteStream = { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } };
 
-async function readCapped(body: ByteStream | null, maxBytes: number): Promise<Uint8Array> {
-  if (!body) return new Uint8Array();
+async function readCapped(body: ByteStream | null, maxBytes: number, tooLarge: string): Promise<Uint8Array[]> {
+  if (!body) return [];
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -219,10 +231,15 @@ async function readCapped(body: ByteStream | null, maxBytes: number): Promise<Ui
     total += value.byteLength;
     if (total > maxBytes) {
       await reader.cancel();
-      throw new SafeFetchError("TOO_LARGE", "The feed is larger than 5 MB.");
+      throw new SafeFetchError("TOO_LARGE", tooLarge);
     }
     chunks.push(value);
   }
+  return chunks;
+}
+
+function concat(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((n, c) => n + c.byteLength, 0);
   const out = new Uint8Array(total);
   let offset = 0;
   for (const c of chunks) {

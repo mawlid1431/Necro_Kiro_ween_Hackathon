@@ -1,0 +1,458 @@
+// @vitest-environment node
+// Videos from an AI assistant whose sandbox reaches Necro's MCP endpoint but NOT its storage host (*.convex.cloud):
+// start_video_upload → upload_video_chunk → finish_video_upload, driven through the real MCP server (tools.ts) by a
+// real MCP client, with Convex bridged to convex-test. Also: one chunk through the SDK's real HTTP transport (its body
+// limit), every refusal (damaged, wrong type, too big, too small, out of order, another user), the 1-hour expiry,
+// upload_post_video with videoUrl (network mocked; private addresses refused before any request) and the old flow.
+import { convexTest } from "convex-test";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import schema from "../../convex/schema";
+import { api, internal } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { CHUNK_BASE64_MAX, CHUNK_BYTES, UPLOAD_TTL_MS, chunkCountFor, decodeBase64Chunk, sniffVideo, videoVerdict } from "../../lib/media/videoUpload";
+import { MAX_VIDEO_BYTES } from "../../lib/social/post";
+
+// The SSRF-safe fetcher's network (undici): a test answers instead, and every URL it was asked for is recorded.
+const net = vi.hoisted(() => ({ handler: null as null | ((url: string) => Response), calls: [] as string[] }));
+vi.mock("undici", async (importOriginal) => {
+  const real = await importOriginal<typeof import("undici")>();
+  return {
+    ...real,
+    fetch: (input: unknown, init: unknown) => {
+      net.calls.push(String(input));
+      if (!net.handler) return real.fetch(input as never, init as never); // only the opt-in live test
+      try {
+        return Promise.resolve(net.handler(String(input)));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    },
+  };
+});
+
+const modules = import.meta.glob("../../convex/**/*.*s");
+const SECRET = "s".repeat(40);
+const fixture = (name: string) => new Uint8Array(readFileSync(fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url))));
+const VERTICAL_720 = fixture("vertical720.mp4"); // 720×1280, 30 fps, 4 s, with audio
+const TINY = fixture("vertical.mp4"); // 180×320: below the 360 px minimum
+
+// The real Short from the brief: ~5 MB, 1080×1920, 30 fps, 60 s. Made once with ffmpeg; skipped where there is none.
+const SHORT_PATH = join(tmpdir(), "necro-short-1080x1920-60s.mp4");
+function realShort(): Uint8Array | null {
+  if (!existsSync(SHORT_PATH)) {
+    try {
+      execFileSync("ffmpeg", [
+        "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1080x1920:rate=30:duration=60", "-f", "lavfi", "-i", "sine=frequency=330:duration=60",
+        "-c:v", "libx264", "-preset", "veryfast", "-b:v", "600k", "-maxrate", "600k", "-bufsize", "1200k", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "64k", "-shortest", "-movflags", "+faststart", SHORT_PATH,
+      ], { stdio: "ignore", timeout: 120_000 });
+    } catch {
+      return null;
+    }
+  }
+  return new Uint8Array(readFileSync(SHORT_PATH));
+}
+const SHORT = realShort();
+
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+/** A valid MP4 made `total` bytes long with a trailing 'free' box (players and Necro's reader skip it). */
+function padded(video: Uint8Array, total: number): Uint8Array {
+  const out = new Uint8Array(total);
+  out.set(video);
+  new DataView(out.buffer).setUint32(video.length, total - video.length);
+  out.set([0x66, 0x72, 0x65, 0x65], video.length + 4);
+  return out;
+}
+
+beforeEach(() => {
+  process.env.MCP_SERVER_SECRET = SECRET;
+  net.handler = null;
+  net.calls = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  delete process.env.MCP_SERVER_SECRET;
+});
+
+type Call = (name: string, args?: Record<string, unknown>) => Promise<{ isError: boolean; data: any }>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+async function connect() {
+  const { buildServer } = await import("../../../frontend/app/api/mcp/tools");
+  const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+  const { InMemoryTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+
+  const t = convexTest(schema, modules);
+  const alice = t.withIdentity({ subject: "v_alice", tokenIdentifier: "clerk|v_alice" });
+  const userId = await alice.mutation(api.users.store, {});
+  await t.mutation(internal.apiKeys.insert, { userId, name: "Agent", hash: "a".repeat(64), prefix: "aaaaaaaa", scope: "write", expiresAt: Date.now() + 30 * 86_400_000 });
+  const who = await t.mutation(api.mcp.authenticate, { hash: "a".repeat(64), secret: SECRET });
+  if (!who.ok) throw new Error("auth");
+
+  type Run = (ref: unknown, args: unknown) => Promise<unknown>;
+  const loose = t as unknown as { query: Run; mutation: Run; action: Run };
+  const bridge = { query: loose.query, mutation: loose.mutation, action: loose.action };
+  const make = () => buildServer({ convex: bridge as never, secret: SECRET, userId, keyPrefix: who.prefix, keyId: who.keyId, scope: who.scope });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await make().connect(serverSide);
+  const client = new Client({ name: "sandboxed-agent", version: "1.0.0" });
+  await client.connect(clientSide);
+  const call: Call = async (name, args = {}) => {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { type: string; text: string }[] };
+    let data: unknown;
+    try {
+      data = JSON.parse(r.content[0].text);
+    } catch {
+      data = r.content[0].text;
+    }
+    return { isError: !!r.isError, data };
+  };
+  return { t, userId, keyId: who.keyId, call, make };
+}
+
+/** start → every chunk → the uploadId (asserting each step succeeded). */
+async function sendAll(call: Call, bytes: Uint8Array, over: Record<string, unknown> = {}) {
+  const s = await call("start_video_upload", { fileName: "clip.mp4", mimeType: "video/mp4", totalBytes: bytes.length, sha256: sha(bytes), ...over });
+  expect(s.isError, JSON.stringify(s.data)).toBe(false);
+  for (let i = 0; i < s.data.chunkCount; i++) {
+    const r = await call("upload_video_chunk", { uploadId: s.data.uploadId, index: i, dataBase64: b64(bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES)) });
+    expect(r.isError, JSON.stringify(r.data)).toBe(false);
+  }
+  return s.data.uploadId as string;
+}
+
+const tiktokChoices = { tiktokPrivacy: "SELF_ONLY", tiktokAllowComments: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokAiGenerated: true, tiktokConsent: true };
+
+describe("chunked video upload over MCP only (no request to *.convex.cloud)", () => {
+  it.skipIf(!SHORT)("a real ~5 MB 1080×1920 30 fps 60 s MP4 → videoId → YouTube Short + TikTok draft that passes the video checks", { timeout: 180_000 }, async () => {
+    const bytes = SHORT!;
+    // The sandbox: anything outside the MCP connection is refused, like *.convex.cloud answering 403.
+    const outside = vi.fn(async () => new Response("blocked by sandbox network policy", { status: 403 }));
+    vi.stubGlobal("fetch", outside);
+    const { call } = await connect();
+
+    const s = await call("start_video_upload", { fileName: "short.mp4", mimeType: "video/mp4", totalBytes: bytes.length, sha256: sha(bytes) });
+    expect(s.data).toMatchObject({ chunkSize: CHUNK_BYTES, chunkCount: chunkCountFor(bytes.length) });
+    expect(s.data.chunkCount).toBe(10);
+    let last: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    for (let i = 0; i < s.data.chunkCount; i++) {
+      const part = b64(bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+      last = (await call("upload_video_chunk", { uploadId: s.data.uploadId, index: i, dataBase64: part })).data;
+      expect(last).toMatchObject({ index: i, received: i + 1, replaced: false });
+      if (i === 4) expect((await call("upload_video_chunk", { uploadId: s.data.uploadId, index: 4, dataBase64: part })).data).toMatchObject({ replaced: true, received: 5 }); // a retry
+    }
+    expect(last).toMatchObject({ received: 10, bytesSoFar: bytes.length, next: expect.stringMatching(/finish_video_upload/) });
+
+    const done = await call("finish_video_upload", { uploadId: s.data.uploadId });
+    expect(done.isError, JSON.stringify(done.data)).toBe(false);
+    expect(done.data).toMatchObject({
+      videoId: expect.any(String),
+      contentType: "video/mp4",
+      bytes: bytes.length,
+      media: { width: 1080, height: 1920, fps: 30, hasAudio: true },
+      checks: { youtubeShort: { ok: true }, tiktok: { ok: true }, linkedin: { ok: true } },
+    });
+    expect(done.data.media.durationSec).toBeCloseTo(60, 0);
+    expect((await call("finish_video_upload", { uploadId: s.data.uploadId })).data).toMatchObject({ videoId: done.data.videoId, alreadyFinished: true });
+    expect((await call("inspect_media", { mediaId: done.data.videoId })).data.facts).toMatchObject({ width: 1080, height: 1920, resolution: "1080p", shortsEligible: true });
+
+    const draft = await call("draft_post", {
+      text: "Sixty seconds on how Necro turns feeds into posts. Made with an AI agent in a locked-down sandbox.",
+      platforms: ["youtube", "tiktok"],
+      imageId: done.data.videoId,
+      youtubeTitle: "Necro in 60 seconds",
+      youtubeShort: true,
+      ...tiktokChoices,
+    });
+    expect(draft.isError, JSON.stringify(draft.data)).toBe(false);
+    expect(draft.data).toMatchObject({ status: "draft", image: { imageId: done.data.videoId, kind: "video" }, youtube: { short: true } });
+
+    const q = await call("check_post_quality", { postId: draft.data.postId });
+    expect(q.isError, JSON.stringify(q.data)).toBe(false);
+    expect(q.data.platforms.map((p: { platform: string }) => p.platform).sort()).toEqual(["tiktok", "youtube"]);
+    for (const p of q.data.platforms as { platform: string; issues: { severity: string; area: string; message: string }[] }[]) {
+      const media = p.issues.filter((i) => i.area === "media");
+      expect(media.filter((i) => i.severity === "critical"), p.platform).toEqual([]);
+      expect(media.map((i) => i.message).join(" "), p.platform).not.toMatch(/could not be read|Short must|too small|frame rate/);
+    }
+    expect(outside).not.toHaveBeenCalled(); // nothing but MCP calls
+    expect(net.calls).toEqual([]);
+  });
+
+  it("one full chunk fits through the real MCP HTTP transport (4 MiB body limit); an oversized body gets 413", async () => {
+    const { WebStandardStreamableHTTPServerTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/server/webStandardStreamableHttp.js");
+    const { DEFAULT_MAX_REQUEST_BODY_SIZE } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/server/requestBody.js");
+    const { call, make } = await connect();
+    const post = async (body: string) => {
+      const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      await make().connect(transport);
+      return transport.handleRequest(new Request("http://localhost/api/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body }));
+    };
+    const bytes = padded(VERTICAL_720, CHUNK_BYTES + 1000);
+    const s = await call("start_video_upload", { fileName: "a.mp4", mimeType: "video/mp4", totalBytes: bytes.length, sha256: sha(bytes) });
+    const rpc = (dataBase64: string) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "upload_video_chunk", arguments: { uploadId: s.data.uploadId, index: 0, dataBase64 } } });
+
+    const body = rpc(b64(bytes.subarray(0, CHUNK_BYTES)));
+    expect(b64(bytes.subarray(0, CHUNK_BYTES)).length).toBe(CHUNK_BASE64_MAX);
+    expect(body.length).toBeLessThan(DEFAULT_MAX_REQUEST_BODY_SIZE / 5); // ~0.7 MB of a 4 MiB limit
+    const res = await post(body);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } };
+    expect(json.result.isError).toBeFalsy();
+    expect(JSON.parse(json.result.content[0].text)).toMatchObject({ received: 1, bytesSoFar: CHUNK_BYTES });
+
+    expect((await post(rpc("A".repeat(DEFAULT_MAX_REQUEST_BODY_SIZE)))).status).toBe(413);
+  });
+
+  it("chunks: in order, a retried index replaces it, base64 and exact sizes are checked; finish is idempotent", async () => {
+    const { t, call } = await connect();
+    const bytes = padded(VERTICAL_720, 2 * CHUNK_BYTES + 12_345); // 3 chunks
+    const s = (await call("start_video_upload", { fileName: "v.mp4", mimeType: "video/mp4", totalBytes: bytes.length, sha256: sha(bytes) })).data;
+    expect(s).toMatchObject({ chunkCount: 3, chunkSize: CHUNK_BYTES });
+    const part = (i: number) => b64(bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+    const send = (index: number, dataBase64 = part(index)) => call("upload_video_chunk", { uploadId: s.uploadId, index, dataBase64 });
+
+    expect((await send(1)).data).toMatchObject({ error: "INVALID_INPUT", message: "Chunks go in order: send chunk 0 next (chunk 1 comes later)." });
+    expect((await send(3, part(0))).data.message).toMatch(/^index must be a whole number from 0 to 2/);
+    expect((await send(0, "")).isError).toBe(true); // empty: refused by the tool's input schema
+    expect((await send(0, "not base64!!")).data.message).toMatch(/^Chunk 0 is not valid base64/);
+    expect((await send(0, b64(bytes.subarray(0, 1000)))).data.message).toMatch(/^Chunk 0 must be exactly 524288 bytes; it decoded to 1000/);
+    expect((await send(0, b64(new Uint8Array(CHUNK_BYTES)))).data).toMatchObject({ received: 1, replaced: false }); // wrong bytes, right size…
+    expect((await send(0)).data).toMatchObject({ received: 1, replaced: true, bytesSoFar: CHUNK_BYTES }); // …replaced by a retry
+    expect((await call("finish_video_upload", { uploadId: s.uploadId })).data.message).toBe("Missing chunks: Necro has 1 of 3. Send chunk 1 next with upload_video_chunk, then finish again.");
+    expect((await send(1, part(1).replace(/(.{76})/g, "$1\n"))).data).toMatchObject({ received: 2 }); // line-wrapped base64 is fine
+    expect((await send(2, b64(bytes.subarray(2 * CHUNK_BYTES, 2 * CHUNK_BYTES + 10)))).data.message).toMatch(/must be exactly 12345 bytes \(the last chunk is the rest of the file\)/);
+    expect((await send(2)).data).toMatchObject({ received: 3, bytesSoFar: bytes.length });
+
+    const done = await call("finish_video_upload", { uploadId: s.uploadId });
+    expect(done.data).toMatchObject({ contentType: "video/mp4", bytes: bytes.length, media: { width: 720, height: 1280 } });
+    expect(done.data.media.fps).toBeCloseTo(30, 0);
+    expect((await call("finish_video_upload", { uploadId: s.uploadId })).data.videoId).toBe(done.data.videoId);
+    expect((await send(0)).data.message).toMatch(/finished/);
+    await t.finishAllScheduledFunctions(() => {});
+    expect(await t.run((ctx) => ctx.db.query("videoUploadChunks").collect())).toEqual([]); // chunks are deleted once joined
+    const stored = await t.run(async (ctx) => sha(new Uint8Array(await (await ctx.storage.get(done.data.videoId as Id<"_storage">))!.arrayBuffer())));
+    expect(stored).toBe(sha(bytes)); // byte for byte
+  });
+});
+
+describe("clear refusals", () => {
+  it("a wrong sha256 is refused at finish and the upload is discarded", async () => {
+    const { call } = await connect();
+    const id = await sendAll(call, VERTICAL_720, { sha256: "0".repeat(64) });
+    const r = await call("finish_video_upload", { uploadId: id });
+    expect(r).toMatchObject({ isError: true, data: { error: "INVALID_INPUT", message: expect.stringMatching(/^The video arrived damaged: its SHA-256 is .* Start again with start_video_upload/) } });
+    expect((await call("finish_video_upload", { uploadId: id })).data.error).toBe("NOT_FOUND");
+  });
+
+  it("wrong or unsupported mime types, a file over 200 MB, a bad sha256 and an empty name are refused at start", async () => {
+    const { call } = await connect();
+    const ok = { fileName: "v.mp4", mimeType: "video/mp4", totalBytes: 1000, sha256: "a".repeat(64) };
+    const msg = async (over: Record<string, unknown>) => (await call("start_video_upload", { ...ok, ...over })).data.message as string;
+    expect(await msg({ mimeType: "video/avi" })).toBe("Only MP4, MOV or WebM videos can be posted: mimeType must be video/mp4, video/quicktime or video/webm (got video/avi).");
+    expect(await msg({ mimeType: "image/png" })).toMatch(/got image\/png/);
+    expect(await msg({ totalBytes: MAX_VIDEO_BYTES + 1 })).toBe("The video is 200 MB (209715201 bytes); the limit is 200 MB (209715200 bytes). Compress or trim it, then start again.");
+    expect(await msg({ totalBytes: 250 * 1_048_576 })).toMatch(/^The video is 250 MB \(262144000 bytes\); the limit is 200 MB/);
+    expect(await msg({ totalBytes: 0 })).toMatch(/^totalBytes must be/);
+    expect(await msg({ sha256: "xyz" })).toMatch(/^sha256 must be the 64-character hex SHA-256/);
+    expect(await msg({ fileName: "\u0000" })).toBe("Give the file's name, e.g. video.mp4.");
+    expect((await call("start_video_upload", { ...ok, mimeType: "video/quicktime" })).isError).toBe(false);
+  });
+
+  it("the file's own bytes decide: declared WebM but an MP4 arrives, or not a video at all, or under 360 px", async () => {
+    const { call } = await connect();
+    const asWebm = await sendAll(call, VERTICAL_720, { mimeType: "video/webm" });
+    expect((await call("finish_video_upload", { uploadId: asWebm })).data.message).toBe("mimeType says video/webm, but the file is video/mp4. Send it with its real type.");
+
+    const text = new TextEncoder().encode("<html>this is a web page, not a video</html>".repeat(50));
+    const page = await sendAll(call, text);
+    expect((await call("finish_video_upload", { uploadId: page })).data.message).toBe("The file is not an MP4, MOV or WebM video: its first bytes are not a video header.");
+
+    const tiny = await sendAll(call, TINY);
+    expect((await call("finish_video_upload", { uploadId: tiny })).data.message).toMatch(/^The video is 180×320: it must be at least 360 px on its shorter side/);
+
+    const cut = VERTICAL_720.subarray(0, 4000); // the start of an MP4 whose moov never arrived
+    const broken = await sendAll(call, cut);
+    expect((await call("finish_video_upload", { uploadId: broken })).data.message).toMatch(/^Necro could not read this video/);
+  });
+
+  it("only the user who started an upload can use it; read-only keys and other users' keys are refused on the server", async () => {
+    const { t, call } = await connect();
+    const id = await sendAll(call, VERTICAL_720);
+    const bobUser = t.withIdentity({ subject: "v_bob", tokenIdentifier: "clerk|v_bob" });
+    const bob = await bobUser.mutation(api.users.store, {});
+    await t.mutation(internal.apiKeys.insert, { userId: bob, name: "Bob", hash: "b".repeat(64), prefix: "bbbbbbbb", scope: "write", expiresAt: Date.now() + 86_400_000 });
+    const bw = await t.mutation(api.mcp.authenticate, { hash: "b".repeat(64), secret: SECRET });
+    if (!bw.ok) throw new Error("auth");
+    const b = { secret: SECRET, userId: bob, keyId: bw.keyId };
+    await expect(t.mutation(api.mcpVideo.chunk, { ...b, uploadId: id, index: 0, dataBase64: b64(VERTICAL_720) })).rejects.toThrow(/No upload with that uploadId/);
+    await expect(t.action(api.mcpVideoNode.finishVideoUpload, { ...b, uploadId: id })).rejects.toThrow(/No upload with that uploadId/);
+
+    const alice = await t.run((ctx) => ctx.db.query("videoUploads").first());
+    await t.mutation(internal.apiKeys.insert, { userId: alice!.userId, name: "Read", hash: "c".repeat(64), prefix: "cccccccc", scope: "read" });
+    const r = await t.mutation(api.mcp.authenticate, { hash: "c".repeat(64), secret: SECRET });
+    if (!r.ok) throw new Error("auth");
+    const ro = { secret: SECRET, userId: alice!.userId, keyId: r.keyId };
+    await expect(t.mutation(api.mcpVideo.start, { ...ro, fileName: "x.mp4", mimeType: "video/mp4", totalBytes: 10, sha256: "a".repeat(64) })).rejects.toThrow(/read only/);
+    await expect(t.mutation(api.mcpVideo.chunk, { ...ro, uploadId: id, index: 0, dataBase64: "AAAA" })).rejects.toThrow(/read only/);
+    await expect(t.mutation(api.mcpVideo.chunk, { ...ro, secret: "w".repeat(40), uploadId: id, index: 0, dataBase64: "AAAA" })).rejects.toThrow();
+    expect((await call("finish_video_upload", { uploadId: id })).isError).toBe(false); // Alice's own upload is untouched
+  });
+
+  it("at most 3 unfinished uploads at once", async () => {
+    const { call } = await connect();
+    const args = { fileName: "v.mp4", mimeType: "video/mp4", totalBytes: 1000, sha256: "a".repeat(64) };
+    for (let i = 0; i < 3; i++) expect((await call("start_video_upload", args)).isError).toBe(false);
+    expect((await call("start_video_upload", args)).data).toMatchObject({ error: "LIMIT", message: expect.stringMatching(/^You already have 3 unfinished video uploads/) });
+  });
+});
+
+describe("unfinished uploads are deleted after 1 hour", () => {
+  it("the scheduled expiry deletes the upload and its chunks; a late chunk is told to start again", async () => {
+    vi.useFakeTimers();
+    const { t, call } = await connect();
+    const bytes = padded(VERTICAL_720, CHUNK_BYTES + 5000);
+    const s = (await call("start_video_upload", { fileName: "v.mp4", mimeType: "video/mp4", totalBytes: bytes.length, sha256: sha(bytes) })).data;
+    expect((await call("upload_video_chunk", { uploadId: s.uploadId, index: 0, dataBase64: b64(bytes.subarray(0, CHUNK_BYTES)) })).data.received).toBe(1);
+    const count = () => t.run(async (ctx) => [(await ctx.db.query("videoUploads").collect()).length, (await ctx.db.query("videoUploadChunks").collect()).length]);
+    expect(await count()).toEqual([1, 1]);
+
+    vi.advanceTimersByTime(UPLOAD_TTL_MS - 60_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(await count()).toEqual([1, 1]); // not yet
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await count()).toEqual([0, 0]);
+    const late = await call("upload_video_chunk", { uploadId: s.uploadId, index: 1, dataBase64: b64(bytes.subarray(CHUNK_BYTES)) });
+    expect(late.data).toMatchObject({ error: "NOT_FOUND", message: "No upload with that uploadId. Unfinished uploads are deleted 1 hour after start_video_upload: start again." });
+  });
+
+  it("the cron sweep catches an expired upload whose own expiry did not run", async () => {
+    const { t, userId, keyId } = await connect();
+    await t.run(async (ctx) => {
+      const uploadId = await ctx.db.insert("videoUploads", {
+        userId, keyId, fileName: "old.mp4", mimeType: "video/mp4", totalBytes: 10, sha256: "a".repeat(64), chunkSize: CHUNK_BYTES, chunkCount: 1, received: 1,
+        status: "open", createdAt: Date.now() - 2 * UPLOAD_TTL_MS, expiresAt: Date.now() - UPLOAD_TTL_MS,
+      });
+      await ctx.db.insert("videoUploadChunks", { uploadId, index: 0, size: 10, data: new ArrayBuffer(10) });
+    });
+    await t.mutation(internal.mcpVideo.sweepExpired, {});
+    expect(await t.run(async (ctx) => [(await ctx.db.query("videoUploads").collect()).length, (await ctx.db.query("videoUploadChunks").collect()).length])).toEqual([0, 0]);
+  });
+});
+
+describe("upload_post_video with videoUrl", () => {
+  const serve = (body: Uint8Array, headers: Record<string, string> = { "content-type": "video/mp4" }, status = 200) => () =>
+    new Response(status === 200 ? (body as BodyInit) : null, { status, headers });
+
+  it("downloads a public https MP4 and returns a checked videoId", async () => {
+    const { call } = await connect();
+    net.handler = serve(VERTICAL_720);
+    const r = await call("upload_post_video", { videoUrl: "https://cdn.example.com/media/launch.mp4" });
+    expect(r.isError, JSON.stringify(r.data)).toBe(false);
+    expect(r.data).toMatchObject({ videoId: expect.any(String), contentType: "video/mp4", bytes: VERTICAL_720.length, media: { width: 720, height: 1280 } });
+    expect(net.calls).toEqual(["https://cdn.example.com/media/launch.mp4"]);
+    net.handler = serve(VERTICAL_720, { "content-type": "application/octet-stream" }); // a bucket that does not label files
+    expect((await call("upload_post_video", { videoUrl: "https://bucket.example.com/v" })).data.contentType).toBe("video/mp4");
+  });
+
+  it("refuses http://, localhost, 10.x, 169.254.x and other private addresses before any request", async () => {
+    const { call } = await connect();
+    net.handler = serve(VERTICAL_720);
+    const urls = [
+      "http://localhost/v.mp4", "http://example.com/v.mp4", "https://localhost/v.mp4", "https://app.localhost/v.mp4", "https://127.0.0.1/v.mp4",
+      "https://10.0.0.5/v.mp4", "https://169.254.169.254/latest/meta-data", "https://192.168.1.10/v.mp4", "https://172.16.0.1/v.mp4",
+      "https://100.64.0.1/v.mp4", "https://0.0.0.0/v.mp4", "https://[::1]/v.mp4", "https://[fe80::1]/v.mp4", "https://[::ffff:10.0.0.1]/v.mp4",
+      "https://metadata.internal/v.mp4", "https://printer.local/v.mp4",
+    ];
+    for (const videoUrl of urls) {
+      const r = await call("upload_post_video", { videoUrl });
+      expect(r.data.error, videoUrl).toBe("BLOCKED");
+    }
+    expect(net.calls).toEqual([]);
+  });
+
+  it("refuses redirects to private or http addresses, web pages, files over 200 MB, and says when the download timed out", async () => {
+    const { call } = await connect();
+    net.handler = serve(new Uint8Array(), { location: "https://169.254.169.254/latest" }, 302);
+    expect((await call("upload_post_video", { videoUrl: "https://short.example.com/a" })).data).toMatchObject({ error: "BLOCKED" });
+    net.handler = serve(new Uint8Array(), { location: "http://cdn.example.com/v.mp4" }, 301);
+    expect((await call("upload_post_video", { videoUrl: "https://short.example.com/b" })).data).toMatchObject({ error: "BLOCKED", message: expect.stringMatching(/^Only https links are allowed/) });
+    net.handler = serve(new TextEncoder().encode("<html></html>"), { "content-type": "text/html; charset=utf-8" });
+    expect((await call("upload_post_video", { videoUrl: "https://example.com/watch" })).data.message).toMatch(/^videoUrl answered with Content-Type text\/html, not a video/);
+    net.handler = serve(new Uint8Array(16), { "content-type": "video/mp4", "content-length": String(MAX_VIDEO_BYTES + 1) });
+    expect((await call("upload_post_video", { videoUrl: "https://example.com/huge.mp4" })).data.message).toBe("The video at videoUrl is over 200 MB.");
+    net.handler = () => {
+      throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    };
+    expect((await call("upload_post_video", { videoUrl: "https://slow.example.com/v.mp4" })).data.message).toMatch(/^The download took longer than 45 seconds/);
+    net.handler = serve(TINY);
+    expect((await call("upload_post_video", { videoUrl: "https://example.com/tiny.mp4" })).data.message).toMatch(/at least 360 px/);
+    expect((await call("upload_post_video", { videoUrl: "https://example.com/a.mp4", storageId: "abc" })).data.message).toBe("Give storageId or videoUrl, not both.");
+  });
+
+  it.skipIf(!process.env.NECRO_LIVE_VIDEO_URL)("live: a real public https MP4 (NECRO_LIVE_VIDEO_URL)", { timeout: 60_000 }, async () => {
+    const { call } = await connect();
+    const r = await call("upload_post_video", { videoUrl: process.env.NECRO_LIVE_VIDEO_URL });
+    console.log(JSON.stringify(r.data));
+    expect(r.isError, JSON.stringify(r.data)).toBe(false);
+    expect(r.data.videoId).toBeTruthy();
+  });
+});
+
+describe("the two-step upload is unchanged", () => {
+  it("upload_post_video {} → uploadUrl (now naming the chunked fallback), then { storageId } → videoId", async () => {
+    const { t, call } = await connect();
+    const first = await call("upload_post_video", {});
+    expect(first.data).toMatchObject({ uploadUrl: expect.any(String), next: expect.stringMatching(/start_video_upload/) });
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob([VERTICAL_720 as BlobPart], { type: "video/mp4" }))); // what the curl POST does
+    const r = await call("upload_post_video", { storageId });
+    expect(r.data).toMatchObject({ videoId: storageId, imageId: storageId, contentType: "video/mp4", bytes: VERTICAL_720.length });
+  });
+
+  it("the server instructions and tool descriptions tell an agent what to do when it can't reach the uploadUrl host", async () => {
+    const { buildServer } = await import("../../../frontend/app/api/mcp/tools");
+    const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+    const { InMemoryTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await buildServer({ convex: {} as never, secret: SECRET, userId: "u" as never, keyPrefix: "x", keyId: "k" as never, scope: "write" }).connect(b);
+    const client = new Client({ name: "t", version: "1" });
+    await client.connect(a);
+    expect(client.getInstructions()).toMatch(/If you can't reach the uploadUrl host .* use start_video_upload \/ upload_video_chunk \/ finish_video_upload instead/);
+    const tools = (await client.listTools()).tools;
+    expect(tools.find((x) => x.name === "upload_post_video")!.description).toMatch(/If you can't reach the uploadUrl host .*start_video_upload/);
+    for (const n of ["start_video_upload", "upload_video_chunk", "finish_video_upload"]) expect(tools.find((x) => x.name === n), n).toBeDefined();
+  });
+});
+
+describe("video checks (pure)", () => {
+  it("sniffs MP4, MOV and WebM from their bytes, and decodes base64 strictly", () => {
+    expect(sniffVideo(VERTICAL_720.subarray(0, 64))).toBe("video/mp4");
+    expect(sniffVideo(new Uint8Array([0, 0, 0, 20, ...new TextEncoder().encode("ftypqt  "), 0, 0, 0, 0]))).toBe("video/quicktime");
+    expect(sniffVideo(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...new TextEncoder().encode("....B\x82\x84webm")]))).toBe("video/webm");
+    expect(sniffVideo(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...new TextEncoder().encode("matroska")]))).toBeNull();
+    expect(sniffVideo(new TextEncoder().encode("GIF89a........"))).toBeNull();
+    expect(decodeBase64Chunk("AQID")).toEqual(new Uint8Array([1, 2, 3]));
+    for (const s of ["", "AQI", "AQ-D", "AQID===", "A=QD"]) expect(decodeBase64Chunk(s), s).toBeNull();
+  });
+
+  it("per-platform checks: Shorts vertical or square up to 3 min, TikTok 23-60 fps, LinkedIn MP4 3 s to 10 min", () => {
+    const f = { container: "mp4" as const, rotation: 0 as const, hasAudio: true };
+    const wide = videoVerdict("video/mp4", { ...f, width: 1920, height: 1080, durationSec: 200, fps: 15 });
+    expect(wide.errors).toEqual([]);
+    expect(wide.checks!.youtube.ok).toBe(true);
+    expect(wide.checks!.youtubeShort.problems).toEqual(["A Short must be vertical or square; this video is 16:9 horizontal.", "A Short can be up to 3 minutes; this video is 200 s."]);
+    expect(wide.checks!.tiktok.problems).toEqual(["TikTok takes 23 to 60 fps; this video is 15 fps."]);
+    const mov = videoVerdict("video/quicktime", { ...f, width: 1080, height: 1080, durationSec: 2, fps: 30 });
+    expect(mov.checks!.youtubeShort.ok).toBe(true);
+    expect(mov.checks!.linkedin.problems).toEqual(["LinkedIn takes MP4 videos only.", "LinkedIn videos must be 3 seconds to 10 minutes."]);
+    expect(videoVerdict("video/mp4", { ...f, width: 640, height: 300, durationSec: 0.5 }).errors).toHaveLength(2);
+    expect(videoVerdict("video/webm", undefined)).toMatchObject({ errors: [], checks: null, note: expect.stringMatching(/WebM/) });
+  });
+});

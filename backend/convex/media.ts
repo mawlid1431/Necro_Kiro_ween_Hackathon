@@ -29,7 +29,7 @@ export const inspect = internalAction({
   },
 });
 
-const factsValidator = v.object({
+export const factsValidator = v.object({
   width: v.number(),
   height: v.number(),
   rotation: v.number(),

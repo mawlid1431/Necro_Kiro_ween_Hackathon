@@ -539,6 +539,35 @@ export default defineSchema({
     .index("by_user", ["userId", "createdAt"])
     .index("by_storage", ["storageId"]),
 
+  // A video an AI assistant sends in chunks over MCP (convex/mcpVideo.ts), for sandboxes that cannot reach the storage
+  // upload URL. Chunks arrive in order; finish_video_upload joins them into one stored file (an `uploads` row) and
+  // the chunks are deleted. Unfinished uploads are deleted UPLOAD_TTL_MS (1 hour) after they start.
+  videoUploads: defineTable({
+    userId: v.id("users"),
+    keyId: v.union(v.id("apiKeys"), v.id("mcpGrants")),
+    fileName: v.string(),
+    mimeType: v.string(),
+    totalBytes: v.number(),
+    sha256: v.string(), // hex, as the assistant computed it from its file
+    chunkSize: v.number(),
+    chunkCount: v.number(),
+    received: v.number(), // chunks 0 … received-1 are in
+    status: v.union(v.literal("open"), v.literal("assembling"), v.literal("done")),
+    claimedAt: v.optional(v.number()), // when finish_video_upload started joining it
+    videoId: v.optional(v.id("_storage")),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_user_status", ["userId", "status"])
+    .index("by_expires", ["expiresAt"]),
+
+  videoUploadChunks: defineTable({
+    uploadId: v.id("videoUploads"),
+    index: v.number(),
+    size: v.number(),
+    data: v.bytes(), // up to CHUNK_BYTES (512 KiB): well under the 1 MiB document limit
+  }).index("by_upload_index", ["uploadId", "index"]),
+
   // One-time OAuth `state` (+ PKCE verifier), deleted on use, valid 15 minutes.
   oauthStates: defineTable({
     userId: v.id("users"),
