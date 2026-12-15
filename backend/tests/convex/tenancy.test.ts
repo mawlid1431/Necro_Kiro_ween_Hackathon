@@ -59,7 +59,7 @@ async function setup() {
   // A scheduled post on Alice's calendar, made through the app.
   await alice.mutation(api.social.schedule, { draftId: ids.draftId, platform: "linkedin", text: "Alice later", at: Date.now() + HOUR });
   const [publish] = await alice.query(api.social.timeline, { from: Date.now(), to: Date.now() + 2 * HOUR });
-  const postId = publish.groupId ?? publish._id;
+  const postId = publish._id; // a scheduled article post is its own group
   const aliceMcp = { secret: SECRET, userId: aliceId, keyId: aliceKey };
   const bobMcp = { secret: SECRET, userId: bobId, keyId: bobKey };
   return { t, alice, bob, aliceId, bobId, aliceMcp, bobMcp, publishId: publish._id, postId, ...ids };
