@@ -10,7 +10,8 @@ import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { CaptionStyles } from "@/components/calendar/CaptionStyles";
 import { emptyYouTube, YouTubeFields } from "@/components/calendar/YouTubeFields";
 import { emptyTikTok, TikTokFields, tiktokChoiceError, toTikTok, type TikTokChoice } from "@/components/calendar/TikTokFields";
-import { suggestedTime, toLocalInput } from "@/components/crypt/ScheduleControl";
+import { suggestedTime, WhenInput } from "@/components/crypt/ScheduleControl";
+import { useTimeZone } from "@/lib/useZone";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Notice, Textarea } from "@/components/ui/field";
@@ -18,10 +19,11 @@ import { composer as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "@/lib/post";
 import { cn } from "@/lib/utils";
-import { IMAGE_ACCEPT, MAX_IMAGE, MAX_VIDEO, uploadFile, VIDEO_ACCEPT } from "@/lib/upload";
+import { IMAGE_ACCEPT, MAX_IMAGE, MAX_VIDEO, VIDEO_ACCEPT } from "@/lib/upload";
+import { useMediaUpload } from "@/lib/useMediaUpload";
 import { ModelBadge } from "@/components/ui/model-badge";
 
-type Upload = { storageId: Id<"_storage">; url: string; contentType: string; name: string };
+type Upload = { mediaId: Id<"uploads">; url: string; contentType: string; name: string };
 
 const ACCEPT = [...IMAGE_ACCEPT, ...VIDEO_ACCEPT].join(",");
 
@@ -30,8 +32,7 @@ const ACCEPT = [...IMAGE_ACCEPT, ...VIDEO_ACCEPT].join(",");
  * to the accounts you pick, now or at a time. Connected accounts post on their own; the others become reminders.
  */
 export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const generateUploadUrl = useMutation(api.social.generateUploadUrl);
-  const registerUpload = useMutation(api.social.registerUpload);
+  const uploadMedia = useMediaUpload();
   const composePost = useMutation(api.social.composePost);
   const writeCaption = useAction(api.captionNode.writeCaption);
   const connections = useQuery(api.social.list, open ? {} : "skip");
@@ -51,8 +52,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const [captionModel, setCaptionModel] = useState<string | null>(null); // which model wrote the caption, shown under it
   const [chosen, setChosen] = useState<SocialPlatform[]>([]);
   const [later, setLater] = useState(false);
-  const [when, setWhen] = useState(() => toLocalInput(suggestedTime()));
-  const [minWhen] = useState(() => toLocalInput(Date.now() + 2 * 60_000));
+  const tz = useTimeZone();
+  const [when, setWhen] = useState(suggestedTime);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ platform: SocialPlatform; mode: "auto" | "reminder" }[] | null>(null);
@@ -78,10 +79,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setUploading(true);
     setProgress(0);
     try {
-      const url = await generateUploadUrl({});
-      const { storageId } = await uploadFile(url, file, setProgress, copy.uploadFailed);
-      const r = await registerUpload({ storageId });
-      setUpload({ storageId, url: URL.createObjectURL(file), contentType: r.contentType, name: file.name });
+      const r = await uploadMedia(file, setProgress, copy.uploadFailed);
+      setUpload({ mediaId: r.mediaId, url: URL.createObjectURL(file), contentType: r.contentType, name: file.name });
       // A video goes to YouTube: pick it for the user, and start the title from the file name.
       if (video) {
         setChosen((s) => (s.includes("youtube") ? s : [...s, "youtube"]));
@@ -103,7 +102,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setError(null);
     try {
       const limit = chosen.length ? Math.min(...chosen.map((p) => POST_LIMITS[p])) - 120 : 1000;
-      const r = await writeCaption({ storageId: upload.storageId, note: note || undefined, maxChars: Math.max(limit, 120) });
+      const r = await writeCaption({ storageId: upload.mediaId, note: note || undefined, maxChars: Math.max(limit, 120) });
       setCaption(r.hashtags.length ? `${r.caption}\n\n${r.hashtags.join(" ")}` : r.caption);
       setCaptionModel(r.model);
     } catch (e) {
@@ -144,8 +143,8 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     setSending(true);
     setError(null);
     try {
-      const at = later ? new Date(when).getTime() : undefined;
-      const r = await composePost({ caption, platforms: chosen, storageId: upload?.storageId, at, youtube: wantsYouTube ? youtube : undefined, tiktok: tiktokVideo ? toTikTok(tiktok) : undefined });
+      const at = later ? when : undefined;
+      const r = await composePost({ caption, platforms: chosen, storageId: upload?.mediaId, at, youtube: wantsYouTube ? youtube : undefined, tiktok: tiktokVideo ? toTikTok(tiktok) : undefined });
       setDone(r.map(({ platform, mode }) => ({ platform, mode })));
     } catch (e) {
       setError(errorMessage(e));
@@ -167,7 +166,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     >
       {done ? (
         <div className="flex flex-col gap-3">
-          <Notice tone="ok">{later ? copy.doneScheduled(new Date(when)) : copy.doneNow}</Notice>
+          <Notice tone="ok">{later ? copy.doneScheduled(new Date(when), tz) : copy.doneNow}</Notice>
           <ul className="flex flex-col gap-1 text-meta">
             {done.map((d) => (
               <li key={d.platform} className="flex items-center gap-2">
@@ -326,13 +325,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 <input type="radio" name="when" checked={later} onChange={() => setLater(true)} /> {copy.schedule}
               </label>
               {later ? (
-                <input
-                  type="datetime-local"
-                  value={when}
-                  min={minWhen}
-                  onChange={(e) => setWhen(e.target.value)}
-                  className="rounded-md border border-line bg-surface px-2 py-1.5 text-body"
-                />
+                <WhenInput value={when} onChange={setWhen} className="rounded-md border border-line bg-surface px-2 py-1.5 text-body" />
               ) : null}
             </div>
           </section>

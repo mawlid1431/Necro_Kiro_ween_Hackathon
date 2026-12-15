@@ -14,7 +14,7 @@ import { mcpKeyId } from "./mcpWrite";
 import { storeMedia } from "./mediaNode";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
 import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
-import { sameFamily, sniffVideo, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
+import { sameFamily, sniffVideo, VIDEO_URL_MAX_REDIRECTS, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
 import { MAX_VIDEO_BYTES } from "../lib/social/post";
 
 const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
@@ -115,6 +115,7 @@ export const storeVideoFromUrl = action({
           httpsOnly: true,
           maxBytes: MAX_VIDEO_BYTES,
           timeoutMs: VIDEO_URL_TIMEOUT_MS,
+          maxRedirects: VIDEO_URL_MAX_REDIRECTS,
           accept: "video/mp4,video/quicktime,video/webm;q=0.9,*/*;q=0.1",
         });
         blob = res.blob!;

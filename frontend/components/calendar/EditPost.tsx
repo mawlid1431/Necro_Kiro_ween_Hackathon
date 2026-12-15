@@ -8,7 +8,7 @@ import type { TimelineEntry } from "@backend/convex/social";
 import { CaptionStyles } from "@/components/calendar/CaptionStyles";
 import { emptyYouTube, YouTubeFields } from "@/components/calendar/YouTubeFields";
 import { fromTikTok, TikTokFields, tiktokChoiceError, toTikTok, type TikTokChoice } from "@/components/calendar/TikTokFields";
-import { toLocalInput } from "@/components/crypt/ScheduleControl";
+import { WhenInput } from "@/components/crypt/ScheduleControl";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Notice, Textarea } from "@/components/ui/field";
@@ -28,8 +28,7 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
   const [caption, setCaption] = useState(entry.text ?? entry.post);
   const [youtube, setYouTube] = useState<YouTubeOptions>(() => ({ ...emptyYouTube(), ...entry.youtube }));
   const [tiktok, setTikTok] = useState<TikTokChoice | null>(() => (entry.tiktok ? fromTikTok(entry.tiktok) : null));
-  const [when, setWhen] = useState(() => toLocalInput(entry.at));
-  const [minWhen] = useState(() => toLocalInput(Date.now() + 2 * 60_000));
+  const [when, setWhen] = useState(entry.at);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -44,7 +43,7 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
     setSaving(true);
     setError(null);
     try {
-      const at = new Date(when).getTime();
+      const at = when;
       await editScheduled({
         publishId: entry._id,
         text: caption !== (entry.text ?? entry.post) ? caption : undefined,
@@ -94,13 +93,7 @@ export function EditPost({ entry, open, onOpenChange }: { entry: TimelineEntry; 
 
           <label className="flex flex-col gap-1 text-meta">
             <span className="font-bold">{copy.when}</span>
-            <input
-              type="datetime-local"
-              value={when}
-              min={minWhen}
-              onChange={(e) => setWhen(e.target.value)}
-              className="w-fit rounded-md border border-line bg-surface px-2 py-1.5 text-body"
-            />
+            <WhenInput value={when} onChange={setWhen} className="w-fit rounded-md border border-line bg-surface px-2 py-1.5 text-body" />
           </label>
 
           {tooLong ? <Notice tone="error">{copy.tooLong(names.names[entry.platform])}</Notice> : null}

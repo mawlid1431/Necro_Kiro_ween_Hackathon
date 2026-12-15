@@ -11,20 +11,33 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/field";
 import { witching as copy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
+import { useTimeZone } from "@/lib/useZone";
+import { fromZoneInput, toZoneInput } from "@/lib/zone";
 
-/** "YYYY-MM-DDTHH:mm" in the viewer's local time, for <input type="datetime-local">. */
-export function toLocalInput(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-/** Next round hour at least 30 minutes away. */
+/** Next round hour at least 30 minutes away (an instant; WhenInput shows it in the user's zone). */
 export function suggestedTime(now = Date.now()): number {
   const d = new Date(now + 30 * 60_000);
   d.setMinutes(0, 0, 0);
   d.setHours(d.getHours() + 1);
   return d.getTime();
+}
+
+/** A date and time typed in the user's time zone (profile, else browser); `value` is the instant it means. */
+export function WhenInput({ value, onChange, className }: { value: number; onChange: (ms: number) => void; className?: string }) {
+  const tz = useTimeZone();
+  const [min] = useState(() => Date.now() + 2 * 60_000);
+  return (
+    <input
+      type="datetime-local"
+      value={toZoneInput(value, tz)}
+      min={toZoneInput(min, tz)}
+      onChange={(e) => {
+        const ms = fromZoneInput(e.target.value, tz);
+        if (Number.isFinite(ms)) onChange(ms);
+      }}
+      className={className}
+    />
+  );
 }
 
 /**
@@ -34,8 +47,8 @@ export function suggestedTime(now = Date.now()): number {
 export function ScheduleControl({ platform, draftId, text, disabled, auto }: { platform: SocialPlatform; draftId: Id<"drafts">; text: string; disabled: boolean; auto: boolean }) {
   const schedule = useMutation(api.social.schedule);
   const [open, setOpen] = useState(false);
-  const [when, setWhen] = useState(() => toLocalInput(suggestedTime()));
-  const [minWhen] = useState(() => toLocalInput(Date.now() + 2 * 60_000));
+  const tz = useTimeZone();
+  const [when, setWhen] = useState(suggestedTime);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ at: number; mode: "auto" | "reminder" } | null>(null);
@@ -45,7 +58,7 @@ export function ScheduleControl({ platform, draftId, text, disabled, auto }: { p
     setBusy(true);
     setError(null);
     try {
-      const at = new Date(when).getTime();
+      const at = when;
       const r = await schedule({ draftId, platform, text, at });
       setDone({ at, mode: r.mode });
       setOpen(false);
@@ -61,7 +74,7 @@ export function ScheduleControl({ platform, draftId, text, disabled, auto }: { p
       <Notice tone="ok">
         <span className="inline-flex flex-wrap items-center gap-2">
           <Check aria-hidden className="size-4" />
-          {done.mode === "auto" ? copy.scheduledAuto(new Date(done.at)) : copy.scheduledReminder(new Date(done.at))}
+          {done.mode === "auto" ? copy.scheduledAuto(new Date(done.at), tz) : copy.scheduledReminder(new Date(done.at), tz)}
           <Link href="/calendar" className="underline">
             {copy.openCalendar}
           </Link>
@@ -76,13 +89,7 @@ export function ScheduleControl({ platform, draftId, text, disabled, auto }: { p
         <div className="flex flex-col gap-2 rounded-md border border-line p-3">
           <label className="flex flex-col gap-1 text-meta font-semibold">
             {copy.when}
-            <input
-              type="datetime-local"
-              value={when}
-              min={minWhen}
-              onChange={(e) => setWhen(e.target.value)}
-              className="rounded-md border border-line bg-surface px-2 py-2 text-body"
-            />
+            <WhenInput value={when} onChange={setWhen} className="rounded-md border border-line bg-surface px-2 py-2 text-body" />
           </label>
           <p className="text-meta text-subtle">{isAuto ? copy.autoHint : platform === "tiktok" ? copy.tiktokReminderHint : copy.reminderHint}</p>
           <div className="flex gap-2">

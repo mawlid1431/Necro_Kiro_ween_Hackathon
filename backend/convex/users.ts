@@ -49,6 +49,7 @@ export const me = query({
       summaryLanguage: user.summaryLanguage ?? "English",
       displayName: user.displayName ?? null,
       privateMode: user.privateMode ?? false,
+      timezone: user.timezone ?? null, // IANA; the calendar shows times here (the browser's zone when unset)
       onboarded: user.onboardedAt !== undefined,
       // Usage is its own query (usage.today): keeping it out of `me` makes every page open faster
       // and stops every AI call from re-rendering everything that reads the profile.

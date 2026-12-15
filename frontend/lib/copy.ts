@@ -458,7 +458,8 @@ export const connectors = {
   justConnected: (p: string) => `${p} is connected. Post to it from Resurrect.`,
 } as const;
 
-const timeFmt = (d: Date) => d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** A post time, shown in the user's time zone (profile, else browser) when given. */
+const timeFmt = (d: Date, timeZone?: string) => d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone });
 
 export const witching = {
   scheduleForLater: "Schedule for later",
@@ -470,10 +471,11 @@ export const witching = {
   scheduleReminder: "Set reminder",
   scheduling: "Scheduling…",
   cancel: "Cancel",
-  scheduledAuto: (d: Date) => `Scheduled for ${timeFmt(d)}.`,
-  scheduledReminder: (d: Date) => `Reminder set for ${timeFmt(d)}.`,
+  scheduledAuto: (d: Date, tz?: string) => `Scheduled for ${timeFmt(d, tz)}.`,
+  scheduledReminder: (d: Date, tz?: string) => `Reminder set for ${timeFmt(d, tz)}.`,
   openCalendar: "Open Witching Hour",
   time: timeFmt,
+  mediaRemoved: "Media removed after posting (Necro keeps images and videos only while a post needs them).",
   today: "Today",
   prev: "Previous month",
   next: "Next month",
@@ -720,7 +722,7 @@ export const composer = {
   reconnectTag: "Reconnect YouTube in Settings to post automatically",
   tooLong: (p: string) => `The caption is too long for ${p}.`,
   doneNow: "Sent. Connected accounts are posting now; reminders are waiting in Up next.",
-  doneScheduled: (d: Date) => `Scheduled for ${d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`,
+  doneScheduled: (d: Date, tz?: string) => `Scheduled for ${timeFmt(d, tz)}.`,
   posting: "Posting now",
   willPost: "Posts automatically",
   reminder: "Reminder",

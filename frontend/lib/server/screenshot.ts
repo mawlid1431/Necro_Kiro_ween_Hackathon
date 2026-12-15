@@ -158,6 +158,8 @@ export async function screenshotPages(opts: {
   origin: string;
   clerkUserId: string;
   publicSlug: string | null;
+  /** The user's IANA time zone: the headless browser runs in UTC, so dates would show in UTC without it. */
+  timeZone?: string | null;
   requests: PageRequest[];
   options: ShotOptions;
 }): Promise<(Shot | { page: PageId; error: string })[]> {
@@ -171,6 +173,7 @@ export async function screenshotPages(opts: {
   try {
     const page = await browser.newPage();
     await page.setViewport({ width, height: HEIGHT, deviceScaleFactor: 1 });
+    if (opts.timeZone) await page.emulateTimezone(opts.timeZone).catch(() => {}); // an unknown zone keeps the page's fallback
     // The page's own theme switch (ThemeToggle.tsx) and no motion, so charts are drawn at once.
     await page.emulateMediaFeatures([
       { name: "prefers-color-scheme", value: options.theme },

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { connectors as names, home as copy, witching } from "@/lib/copy";
 import { cn } from "@/lib/utils";
 import { useMinute } from "@/lib/useMinute";
+import { useTimeZone } from "@/lib/useZone";
 
 const CHECKLIST_KEY = "necro.home.checklistHidden";
 const noSubscribe = () => () => {};
@@ -107,6 +108,7 @@ function Checklist({ c, onHide }: { c: OverviewData["checklist"]; onHide: () => 
 const STATUS_DOT: Record<string, string> = { scheduled: "bg-subtle", due: "bg-candle", posting: "bg-subtle", posted: "bg-ecto-dim", failed: "bg-danger" };
 
 function PostRow({ p }: { p: OverviewData["upNext"][number] }) {
+  const tz = useTimeZone();
   return (
     <li className="flex items-center gap-3">
       <PlatformIcon platform={p.platform} brand className="size-5 shrink-0" />
@@ -114,7 +116,7 @@ function PostRow({ p }: { p: OverviewData["upNext"][number] }) {
         <p className="truncate text-meta font-semibold text-ink">{p.title}</p>
         <p className="flex items-center gap-1.5 text-[0.75rem] text-subtle">
           <span className={cn("size-1.5 rounded-full", STATUS_DOT[p.status] ?? "bg-subtle")} aria-hidden />
-          {witching.status[p.status] ?? p.status} · {witching.time(new Date(p.at))}
+          {witching.status[p.status] ?? p.status} · {witching.time(new Date(p.at), tz)}
         </p>
       </div>
       {p.url ? (

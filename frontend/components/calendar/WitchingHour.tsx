@@ -7,7 +7,6 @@ import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, Share2 } from "l
 import { api } from "@backend/convex/_generated/api";
 import type { TimelineEntry } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
-import { toLocalInput } from "@/components/crypt/ScheduleControl";
 import { Composer } from "./Composer";
 import { EditPost } from "./EditPost";
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,8 @@ import { composer, connectors as names, editPost, witching as copy } from "@/lib
 import { errorMessage } from "@/lib/errors";
 import { shareByHand, shareSheet, type ShareImage } from "@/lib/share";
 import { cn } from "@/lib/utils";
+import { useTimeZone } from "@/lib/useZone";
+import { formatIn, fromZoneInput, hmIn, monthGridIn, monthLabel as monthName, sameDayIn, startOfDayIn, toZoneInput, wallTime } from "@/lib/zone";
 
 const DAY = 86_400_000;
 
@@ -30,13 +31,6 @@ function useNow(): number {
   return now;
 }
 
-const startOfDay = (ms: number) => {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-const sameDay = (a: number, b: number) => startOfDay(a) === startOfDay(b);
-const hm = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 const hostOf = (u?: string) => {
   try {
     return u ? new URL(u).hostname.replace(/^www\./, "") : "";
@@ -54,21 +48,13 @@ const STATUS_STYLE: Record<string, string> = {
   canceled: "bg-surface-muted text-subtle line-through",
 };
 
-/** The 6-week grid (Monday first) that contains `month`. */
-function monthGrid(year: number, month: number): number[] {
-  const first = new Date(year, month, 1);
-  const offset = (first.getDay() + 6) % 7; // Monday = 0
-  const start = new Date(year, month, 1 - offset).getTime();
-  return Array.from({ length: 42 }, (_, i) => new Date(start + i * DAY + 2 * 3_600_000).setHours(0, 0, 0, 0));
-}
-
-function Entry({ e, now }: { e: TimelineEntry; now: number }) {
+function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
   const cancel = useMutation(api.social.cancelScheduled);
   const reschedule = useMutation(api.social.reschedule);
   const markShared = useMutation(api.social.markShared);
   const { confirm } = useConfirm();
   const [moving, setMoving] = useState(false);
-  const [when, setWhen] = useState(() => toLocalInput(Math.max(e.at, now + 10 * 60_000)));
+  const [when, setWhen] = useState(() => Math.max(e.at, now + 10 * 60_000)); // an instant; shown and typed in tz
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -111,7 +97,7 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
         ) : null}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 text-meta">
-            <span className="font-semibold text-ink">{copy.time(new Date(e.at))}</span>
+            <span className="font-semibold text-ink">{copy.time(new Date(e.at), tz)}</span>
             {pending && minutes > 0 ? <span className="text-subtle">{copy.inMinutes(minutes)}</span> : null}
             <span className={cn("rounded-full px-2 py-0.5 text-[0.75rem] font-semibold", STATUS_STYLE[e.status])}>{copy.status[e.status] ?? e.status}</span>
             {pending ? <span className="text-[0.75rem] text-subtle">{e.mode === "auto" ? copy.autoTag : copy.reminderTag}</span> : null}
@@ -123,6 +109,7 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
             {names.names[e.platform]}
             {e.source ? ` · ${e.source}` : ""}
           </p>
+          {e.mediaRemoved ? <p className="text-[0.75rem] text-subtle">{copy.mediaRemoved}</p> : null}
           {open ? <p className="mt-2 rounded-md bg-surface-muted p-2 text-meta whitespace-pre-line text-copy">{e.post}</p> : null}
           {e.status === "failed" && e.error ? <p className="mt-1 text-meta text-danger">{e.error}</p> : null}
 
@@ -170,16 +157,19 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <input
                 type="datetime-local"
-                value={when}
-                min={toLocalInput(now + 2 * 60_000)}
-                onChange={(ev) => setWhen(ev.target.value)}
+                value={toZoneInput(when, tz)}
+                min={toZoneInput(now + 2 * 60_000, tz)}
+                onChange={(ev) => {
+                  const ms = fromZoneInput(ev.target.value, tz);
+                  if (Number.isFinite(ms)) setWhen(ms);
+                }}
                 className="rounded-md border border-line bg-surface px-2 py-1.5 text-meta"
               />
               <Button
                 size="sm"
                 onClick={() =>
                   void run(async () => {
-                    await reschedule({ publishId: e._id, at: new Date(when).getTime() });
+                    await reschedule({ publishId: e._id, at: when });
                     setMoving(false);
                   })
                 }
@@ -203,20 +193,22 @@ function Entry({ e, now }: { e: TimelineEntry; now: number }) {
 /** Witching Hour: the month calendar of scheduled and published posts, plus a live timeline. */
 export function WitchingHour() {
   const now = useNow();
+  const tz = useTimeZone();
   const [view, setView] = useState(() => {
-    const d = new Date();
-    return { y: d.getFullYear(), m: d.getMonth() };
+    const w = wallTime(Date.now(), tz);
+    return { y: w.y, m: w.m };
   });
-  const [selected, setSelected] = useState(() => startOfDay(Date.now()));
+  const [picked, setSelected] = useState(() => Date.now()); // any instant of the chosen day
+  const selected = startOfDayIn(picked, tz);
   // Home and the checklist link to /calendar?compose=1 to open the composer straight away.
   const params = useSearchParams();
   const [composing, setComposing] = useState(() => params.get("compose") === "1");
-  const cells = useMemo(() => monthGrid(view.y, view.m), [view]);
+  const cells = useMemo(() => monthGridIn(view.y, view.m, tz), [view, tz]);
   // Stable query ranges (not "now", which ticks), so the live subscription is not re-created every 30 s.
-  const monthRange = useMemo(() => ({ from: cells[0], to: cells[41] + DAY - 1 }), [cells]);
+  const monthRange = useMemo(() => ({ from: cells[0], to: cells[41] + DAY + 3_600_000 }), [cells]); // the last day may be 25 h (DST)
   const [listRange] = useState(() => {
-    const t = startOfDay(Date.now());
-    return { from: t - 60 * DAY, to: t + 91 * DAY };
+    const t = Date.now();
+    return { from: t - 61 * DAY, to: t + 91 * DAY };
   });
   const month = useQuery(api.social.timeline, monthRange);
   const list = useQuery(api.social.timeline, listRange);
@@ -224,16 +216,16 @@ export function WitchingHour() {
   const byDay = useMemo(() => {
     const m = new Map<number, TimelineEntry[]>();
     for (const e of month ?? []) {
-      const k = startOfDay(e.at);
+      const k = startOfDayIn(e.at, tz);
       m.set(k, [...(m.get(k) ?? []), e]);
     }
     for (const arr of m.values()) arr.sort((a, b) => a.at - b.at);
     return m;
-  }, [month]);
+  }, [month, tz]);
   const upNext = (list ?? []).filter((e) => e.status === "scheduled" || e.status === "due" || e.status === "posting").sort((a, b) => a.at - b.at);
   const past = (list ?? []).filter((e) => !(e.status === "scheduled" || e.status === "due" || e.status === "posting")).sort((a, b) => b.at - a.at);
   const dayItems = byDay.get(selected) ?? [];
-  const monthLabel = new Date(view.y, view.m, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const monthLabel = monthName(view.y, view.m);
   const shift = (d: number) => setView(({ y, m }) => ({ y: m + d < 0 ? y - 1 : m + d > 11 ? y + 1 : y, m: (m + d + 12) % 12 }));
 
   return (
@@ -245,7 +237,7 @@ export function WitchingHour() {
           <Button size="sm" onClick={() => setComposing(true)}>
             <Plus aria-hidden strokeWidth={2} /> {composer.open}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => { const d = new Date(); setView({ y: d.getFullYear(), m: d.getMonth() }); setSelected(startOfDay(Date.now())); }}>
+          <Button size="sm" variant="secondary" onClick={() => { const w = wallTime(Date.now(), tz); setView({ y: w.y, m: w.m }); setSelected(Date.now()); }}>
             {copy.today}
           </Button>
           <Button size="icon-sm" variant="ghost" aria-label={copy.prev} onClick={() => shift(-1)}>
@@ -267,8 +259,9 @@ export function WitchingHour() {
           <div className="grid grid-cols-7">
             {cells.map((day) => {
               const items = byDay.get(day) ?? [];
-              const inMonth = new Date(day).getMonth() === view.m;
-              const isToday = sameDay(day, now);
+              const date = wallTime(day, tz);
+              const inMonth = date.m === view.m;
+              const isToday = sameDayIn(day, now, tz);
               const isSel = day === selected;
               const due = items.some((e) => e.status === "due");
               return (
@@ -277,7 +270,7 @@ export function WitchingHour() {
                   type="button"
                   onClick={() => setSelected(day)}
                   aria-pressed={isSel}
-                  aria-label={`${new Date(day).toDateString()}: ${items.length}`}
+                  aria-label={`${formatIn(day, tz, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}: ${items.length}`}
                   className={cn(
                     "flex min-h-20 flex-col gap-1 border-r border-b border-line p-1.5 text-left transition-colors last:border-r-0 sm:min-h-24 [&:nth-child(7n)]:border-r-0",
                     inMonth ? "bg-surface" : "bg-surface-muted/50 text-subtle",
@@ -292,12 +285,12 @@ export function WitchingHour() {
                       due && !isToday ? "bg-amber-200 text-amber-950" : "",
                     )}
                   >
-                    {new Date(day).getDate()}
+                    {date.d}
                   </span>
                   {items.slice(0, 3).map((e) => (
                     <span key={e._id} className={cn("hidden items-center gap-1 truncate rounded px-1 py-0.5 text-[0.6875rem] font-semibold sm:flex", STATUS_STYLE[e.status])}>
                       <PlatformIcon platform={e.platform} className="size-3 shrink-0" />
-                      {hm(e.at)}
+                      {hmIn(e.at, tz)}
                     </span>
                   ))}
                   {items.length ? (
@@ -315,11 +308,11 @@ export function WitchingHour() {
         </div>
 
         <div>
-          <h3 className="mb-2 text-meta font-bold tracking-[0.08em] text-subtle uppercase">{new Date(selected).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</h3>
+          <h3 className="mb-2 text-meta font-bold tracking-[0.08em] text-subtle uppercase">{formatIn(selected, tz, { weekday: "long", day: "numeric", month: "long" })}</h3>
           {month === undefined ? null : dayItems.length ? (
             <ul className="flex flex-col gap-2">
               {dayItems.map((e) => (
-                <Entry key={e._id} e={e} now={now} />
+                <Entry key={e._id} e={e} now={now} tz={tz} />
               ))}
             </ul>
           ) : (
@@ -336,7 +329,7 @@ export function WitchingHour() {
           ) : upNext.length ? (
             <ul className="flex flex-col gap-2">
               {upNext.map((e) => (
-                <Entry key={e._id} e={e} now={now} />
+                <Entry key={e._id} e={e} now={now} tz={tz} />
               ))}
             </ul>
           ) : (
@@ -349,13 +342,13 @@ export function WitchingHour() {
           {list === undefined ? null : past.length ? (
             <ol className="relative flex flex-col gap-3 border-l-2 border-line pl-4">
               <li className="-ml-[1.4rem] flex items-center gap-2 text-[0.75rem] font-bold text-ecto-ink">
-                <span className="size-3 rounded-full bg-ecto ring-4 ring-ecto/25" aria-hidden /> {copy.now} · {hm(now)}
+                <span className="size-3 rounded-full bg-ecto ring-4 ring-ecto/25" aria-hidden /> {copy.now} · {hmIn(now, tz)}
               </li>
               {past.map((e) => (
                 <li key={e._id} className="relative">
                   <span className={cn("absolute top-2 -left-[1.42rem] size-2.5 rounded-full", e.status === "posted" ? "bg-ecto-dim" : e.status === "failed" ? "bg-danger" : "bg-subtle")} aria-hidden />
                   <ul>
-                    <Entry e={e} now={now} />
+                    <Entry e={e} now={now} tz={tz} />
                   </ul>
                 </li>
               ))}

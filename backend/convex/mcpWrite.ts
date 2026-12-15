@@ -498,7 +498,7 @@ export const screenshotGrant = mutation({
       fail("FORBIDDEN", "Screenshots need a real signed-in Necro account.");
     }
     await audit(ctx, { userId, keyId, keyLabel: key.prefix, tool: "screenshot_page", status: "ok", message: page.slice(0, 60) });
-    return { clerkId: user.clerkId, publicSlug: user.publicSlug ?? null };
+    return { clerkId: user.clerkId, publicSlug: user.publicSlug ?? null, timezone: user.timezone ?? null };
   },
 });
 

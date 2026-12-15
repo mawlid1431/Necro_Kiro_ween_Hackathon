@@ -13,7 +13,7 @@ import { buildServer, READ_ONLY_MESSAGE, readOnlyCall } from "./tools";
 // also enforces 60 requests a minute, before any MCP work happens.
 
 // Runs on the Node.js runtime (the default; `runtime` cannot be set with cacheComponents).
-export const maxDuration = 60;
+export const maxDuration = 300; // upload_post_video with videoUrl: up to 120 s download, then the Cloudinary upload
 
 function jsonRpcError(status: number, message: string, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message }, id: null }), {

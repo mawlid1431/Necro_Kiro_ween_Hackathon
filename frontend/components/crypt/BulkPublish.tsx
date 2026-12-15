@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CalendarClock, CheckCircle2, Loader2, Send, XCircle } from "lucide-react";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
-import { suggestedTime, toLocalInput } from "@/components/crypt/ScheduleControl";
+import { suggestedTime, WhenInput } from "@/components/crypt/ScheduleControl";
 import { Button } from "@/components/ui/button";
 import { bulk as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
@@ -33,8 +33,7 @@ export function BulkPublish({
 }) {
   const [selected, setSelected] = useState<Set<SocialPlatform>>(new Set());
   const [scheduling, setScheduling] = useState(false);
-  const [when, setWhen] = useState(() => toLocalInput(suggestedTime()));
-  const [minWhen] = useState(() => toLocalInput(Date.now() + 2 * 60_000));
+  const [when, setWhen] = useState(suggestedTime);
   const [busy, setBusy] = useState<null | "now" | "later">(null);
   const [results, setResults] = useState<Result[]>([]);
 
@@ -55,7 +54,7 @@ export function BulkPublish({
     if (!list.length) return;
     setBusy(kind);
     setResults([]);
-    const at = kind === "later" ? new Date(when).getTime() : undefined;
+    const at = kind === "later" ? when : undefined;
     const out: Result[] = [];
     // One by one, so the hourly cap and "one post, once" are checked against each post that just went in.
     for (const p of list) {
@@ -127,7 +126,7 @@ export function BulkPublish({
         <div className="flex flex-wrap items-end gap-2">
           <label className="flex flex-col gap-1 text-meta font-semibold">
             {copy.when}
-            <input type="datetime-local" value={when} min={minWhen} onChange={(e) => setWhen(e.target.value)} className="rounded-md border border-line bg-surface px-2 py-2 text-body" />
+            <WhenInput value={when} onChange={setWhen} className="rounded-md border border-line bg-surface px-2 py-2 text-body" />
           </label>
           <Button size="sm" onClick={() => void run("later")} disabled={!!busy || !when}>
             {busy === "later" ? <Loader2 aria-hidden className="animate-spin" /> : <CalendarClock aria-hidden strokeWidth={1.75} />}

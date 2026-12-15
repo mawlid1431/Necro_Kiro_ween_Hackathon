@@ -22,8 +22,10 @@ export const MAX_OPEN_UPLOADS = 3;
 export const CHUNK_CALLS_PER_HOUR = 1_200;
 /** The shorter side of a video, in pixels, below which no platform takes it (TikTok's minimum). */
 export const MIN_VIDEO_SIDE = 360;
-/** How long Necro waits for a videoUrl download. Below the MCP route's 60-second limit. */
-export const VIDEO_URL_TIMEOUT_MS = 45_000;
+/** How long Necro waits for a videoUrl download (the MCP route allows 300 s, which leaves room for the Cloudinary upload). */
+export const VIDEO_URL_TIMEOUT_MS = 120_000;
+/** Redirects a videoUrl may take; every hop is checked again (https, public address). */
+export const VIDEO_URL_MAX_REDIRECTS = 3;
 /** A finish_video_upload that has not ended after this long crashed (Convex actions stop at 10 minutes): it may run again. */
 export const CLAIM_STALE_MS = 10 * 60_000;
 

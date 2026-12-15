@@ -45,7 +45,7 @@ function QualityPanel({
   hashtags: string[];
   youtube?: YouTubeOptions;
   /** YouTube: the video attached in the editor (null: none); left out, the saved one. */
-  video?: Id<"_storage"> | null;
+  video?: string | null;
   onRefined?: (text: string) => void;
 }) {
   const context = useQuery(api.quality.contextForDraft, { draftId, platform, ...(video !== undefined ? { video } : {}) });

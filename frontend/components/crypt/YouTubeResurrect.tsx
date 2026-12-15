@@ -9,7 +9,7 @@ import type { Id } from "@backend/convex/_generated/dataModel";
 import type { ConnectionView, PostState } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { YouTubeFields } from "@/components/calendar/YouTubeFields";
-import { suggestedTime, toLocalInput } from "@/components/crypt/ScheduleControl";
+import { suggestedTime, WhenInput } from "@/components/crypt/ScheduleControl";
 import { QualityReport } from "@/components/crypt/QualityReport";
 import { Button } from "@/components/ui/button";
 import { Notice, Textarea } from "@/components/ui/field";
@@ -17,7 +17,8 @@ import { ModelBadge } from "@/components/ui/model-badge";
 import { connectors as names, resurrect as rcopy, youtubeResurrect as copy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
 import { finalPost, POST_LIMITS, postLength, youtubeOptionsError, type YouTubeOptions } from "@/lib/post";
-import { MAX_VIDEO, uploadFile, VIDEO_ACCEPT } from "@/lib/upload";
+import { MAX_VIDEO, VIDEO_ACCEPT, type MediaId } from "@/lib/upload";
+import { useMediaUpload } from "@/lib/useMediaUpload";
 import { cn } from "@/lib/utils";
 
 export type YouTubeDraftView = {
@@ -30,7 +31,7 @@ export type YouTubeDraftView = {
     title: string;
     tags: string[];
     thumbnailIdea?: string;
-    videoId?: Id<"_storage">;
+    videoId?: MediaId;
     videoUrl?: string;
     privacy?: "public" | "unlisted" | "private";
     madeForKids?: boolean;
@@ -60,8 +61,7 @@ export function YouTubeResurrect({
   const raise = useAction(api.aiNode.raiseYouTube);
   const update = useMutation(api.drafts.update);
   const queue = useMutation(api.social.queueYouTubeDraft);
-  const generateUploadUrl = useMutation(api.social.generateUploadUrl);
-  const registerUpload = useMutation(api.social.registerUpload);
+  const uploadMedia = useMediaUpload();
 
   const fileInput = useRef<HTMLInputElement>(null);
   const [raising, setRaising] = useState(false);
@@ -69,12 +69,11 @@ export function YouTubeResurrect({
   const [flash, setFlash] = useState<string | null>(null);
   const [description, setDescription] = useState(draft?.text ?? "");
   const [meta, setMeta] = useState<YouTubeOptions>(() => fromDraft(draft));
-  const [video, setVideo] = useState<{ id?: Id<"_storage">; url?: string }>({ id: draft?.youtube?.videoId, url: draft?.youtube?.videoUrl });
+  const [video, setVideo] = useState<{ id?: MediaId; url?: string }>({ id: draft?.youtube?.videoId, url: draft?.youtube?.videoUrl });
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [scheduling, setScheduling] = useState(false);
-  const [when, setWhen] = useState(() => toLocalInput(suggestedTime()));
-  const [minWhen] = useState(() => toLocalInput(Date.now() + 2 * 60_000));
+  const [when, setWhen] = useState(suggestedTime);
   const [busy, setBusy] = useState<null | "save" | "now" | "later">(null);
 
   // A fresh draft from the server (written again, or first written) replaces the local copy.
@@ -116,10 +115,8 @@ export function YouTubeResurrect({
     setUploading(true);
     setProgress(0);
     try {
-      const url = await generateUploadUrl({});
-      const { storageId } = await uploadFile(url, file, setProgress);
-      await registerUpload({ storageId });
-      setVideo({ id: storageId, url: URL.createObjectURL(file) });
+      const { mediaId } = await uploadMedia(file, setProgress);
+      setVideo({ id: mediaId, url: URL.createObjectURL(file) });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -160,7 +157,7 @@ export function YouTubeResurrect({
     try {
       if (!(await save())) return;
       if (kind === "save") return setFlash("saved");
-      const r = await queue({ draftId: draft._id, at: kind === "later" ? new Date(when).getTime() : undefined });
+      const r = await queue({ draftId: draft._id, at: kind === "later" ? when : undefined });
       setScheduling(false);
       setFlash(kind === "later" ? (r.mode === "auto" ? "scheduled" : "reminder") : r.mode === "auto" ? "sending" : "reminder");
     } catch (e) {
@@ -318,7 +315,7 @@ export function YouTubeResurrect({
           <div className="flex flex-wrap items-end gap-2 rounded-md border border-line p-3">
             <label className="flex flex-col gap-1 text-meta font-semibold">
               {copy.when}
-              <input type="datetime-local" value={when} min={minWhen} onChange={(e) => setWhen(e.target.value)} className="rounded-md border border-line bg-surface px-2 py-2 text-body" />
+              <WhenInput value={when} onChange={setWhen} className="rounded-md border border-line bg-surface px-2 py-2 text-body" />
             </label>
             <Button size="sm" onClick={() => void act("later")} disabled={!!busy || !when}>
               {busy === "later" ? <Loader2 aria-hidden className="animate-spin" /> : <CalendarClock aria-hidden strokeWidth={1.75} />}
