@@ -376,12 +376,13 @@ export const storageInfo = internalQuery({
   args: { userId: v.id("users"), storageId: v.string() },
   handler: async (ctx, { userId, storageId }) => {
     const id = ctx.db.system.normalizeId("_storage", storageId);
-    if (!id) return null;
-    const owner = await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique();
-    if (owner) {
-      if (owner.userId !== userId) return { id, mediaId: null, size: 0, contentType: null, claimedBy: "other" as const };
-      return { id, mediaId: owner._id, size: owner.size, contentType: owner.contentType, claimedBy: "me" as const };
+    const owner = id ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique() : await mediaRow(ctx, storageId);
+    if (owner && owner.status !== "deleted") {
+      // Sent again (with the storageId, or the imageId it became): the same image.
+      if (owner.userId !== userId) return { id: null, mediaId: null, size: 0, contentType: null, claimedBy: "other" as const };
+      return { id: null, mediaId: owner._id, size: owner.size, contentType: owner.contentType, claimedBy: "me" as const };
     }
+    if (!id) return null;
     const meta = await ctx.db.system.get(id);
     return meta ? { id, mediaId: null, size: meta.size, contentType: meta.contentType ?? null, claimedBy: null } : null;
   },

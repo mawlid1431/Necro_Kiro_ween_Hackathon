@@ -60,6 +60,7 @@ export const storeImage = action({
       if (info.claimedBy === "me" && info.mediaId) {
         return { storageId: info.mediaId, imageId: info.mediaId, previewUrl: await ctx.runQuery(internal.media.urlOf, { id: info.mediaId }), contentType: info.contentType ?? "", bytes: info.size };
       }
+      if (!info.id) throw bad("No uploaded file with that storageId. Call request_image_upload and upload again.", "NOT_FOUND");
       const blob = await ctx.storage.get(info.id);
       const raw = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
       const sniffed = raw ? sniffImage(raw) : null;

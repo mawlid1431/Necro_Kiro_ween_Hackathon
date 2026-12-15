@@ -943,8 +943,9 @@ export function buildServer(ctx: ToolContext): McpServer {
     {
       title: "Send a video through MCP calls only (step 1 of 3)",
       description:
-        "If you cannot reach the uploadUrl host of upload_post_video (e.g. HTTP 403 from *.convex.cloud), upload with " +
-        "start_video_upload → upload_video_chunk (repeat) → finish_video_upload. Everything goes through this MCP connection. " +
+        "For a video file only you have (made in your sandbox), or when upload_post_video's uploadUrl answers HTTP 403. " +
+        "If you cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload. " +
+        "Everything goes through this MCP connection. " +
         "1. start_video_upload with the file's name, mimeType (video/mp4, video/quicktime or video/webm), totalBytes and sha256 (hex " +
         `SHA-256 of the whole file) → uploadId, chunkSize (default ${KIB} KiB; ask for a smaller chunkSize if each tool call you make ` +
         "must be small) and chunkCount. 2. upload_video_chunk for every index from 0 to chunkCount - 1. 3. finish_video_upload → " +

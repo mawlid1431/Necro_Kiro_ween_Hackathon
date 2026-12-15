@@ -261,7 +261,7 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     }
     const stored = () =>
       t.run(async (ctx) => ({
-        uploads: (await ctx.db.query("uploads").collect()).map((u) => ({ cloud: !!u.cloud })),
+        uploads: (await ctx.db.query("uploads").collect()).map((u) => ({ cloud: !!u.cloud, status: u.status ?? "ready", url: u.cloud?.url ? "kept" : "none" })),
         chunks: (await ctx.db.query("videoUploadChunks").collect()).length,
         convexFiles: (await ctx.db.system.query("_storage").collect()).length,
       }));
@@ -271,7 +271,7 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     expect(done.isError, JSON.stringify(done.data)).toBe(false);
     expect(done.data.previewUrl).toMatch(/^https:\/\/res\.cloudinary\.test\/necro-test\/video\/upload\//);
     expect([...cloud.assets.values()].map((a) => a.bytes)).toEqual([VERTICAL_720]);
-    expect(await stored()).toEqual({ uploads: [{ cloud: true }], chunks: 0, convexFiles: 0 });
+    expect(await stored()).toEqual({ uploads: [{ cloud: true, status: "ready", url: "kept" }], chunks: 0, convexFiles: 0 });
 
     // 2. Scheduled for later: it stays on Cloudinary, even through the hourly sweep a day later.
     const draft = await call("draft_post", {
@@ -303,7 +303,12 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     expect(JSON.parse(sent.find((r) => r.url.includes("/video/init/"))!.body!).source_info.video_size).toBe(VERTICAL_720.length);
     expect(cloud.assets.size).toBe(0);
     expect(cloud.calls).toContain("destroy video");
-    expect(await stored()).toEqual({ uploads: [], chunks: 0, convexFiles: 0 });
+    // Only a "deleted" row stays (no link, kept 30 days for the log); the post says its media was removed.
+    expect(await stored()).toEqual({ uploads: [{ cloud: true, status: "deleted", url: "none" }], chunks: 0, convexFiles: 0 });
+    expect(await t.run(async (ctx) => (await ctx.db.query("publishes").collect()).map((r) => [r.imageId, !!r.mediaRemovedAt]))).toEqual([
+      [undefined, true],
+      [undefined, true],
+    ]);
   });
 
   it("one full chunk fits through the real MCP HTTP transport (4 MiB body limit); an oversized body gets 413", async () => {
@@ -345,7 +350,8 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     expect((await send(0, "not base64!!")).data.message).toMatch(/^Chunk 0 is not valid base64/);
     expect((await send(0, b64(bytes.subarray(0, 1000)))).data.message).toMatch(/^Chunk 0 must be exactly 524288 bytes; it decoded to 1000/);
     expect((await send(0, part(0), { sha256: "0".repeat(64) })).data.message).toBe("Chunk 0 arrived damaged: its SHA-256 does not match the sha256 sent with it. Send this chunk again.");
-    expect((await send(1)).data).toMatchObject({ received: 1, missing: [0, 2], missingCount: 2, bytesSoFar: CHUNK_BYTES, next: "Send chunk 0 next." }); // out of order is fine
+    expect((await send(1)).data).toMatchObject({ received: 1, nextIndex: 0, missing: [0, 2], missingCount: 2, bytesSoFar: CHUNK_BYTES, next: "Send chunk 0 next." }); // out of order is fine
+    expect((await send(1, part(1), { chunkSha256: "f".repeat(64) })).data.message).toMatch(/^Chunk 1 arrived damaged/); // chunkSha256 = sha256
     expect((await send(0, b64(new Uint8Array(CHUNK_BYTES)))).data).toMatchObject({ received: 2, replaced: false, missing: [2] }); // wrong bytes, right size…
     expect((await send(0, part(0).replace(/(.{76})/g, "$1\n"), { sha256: sha(raw(0)) })).data).toMatchObject({ received: 2, replaced: true }); // …replaced by a retry (line-wrapped base64 is fine)
     expect((await call("finish_video_upload", { uploadId: s.uploadId })).data).toMatchObject({
@@ -353,7 +359,7 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
       message: "Missing chunks: 2 (Necro has 2 of 3). Send them with upload_video_chunk, then finish again.",
     });
     expect((await send(2, b64(bytes.subarray(2 * CHUNK_BYTES, 2 * CHUNK_BYTES + 10)))).data.message).toMatch(/must be exactly 12345 bytes \(the last chunk is the rest of the file\)/);
-    expect((await send(2)).data).toMatchObject({ received: 3, bytesSoFar: bytes.length, missing: [], missingCount: 0 });
+    expect((await send(2, part(2), { chunkSha256: sha(raw(2)) })).data).toMatchObject({ received: 3, nextIndex: null, bytesSoFar: bytes.length, missing: [], missingCount: 0 });
 
     const done = await call("finish_video_upload", { uploadId: s.uploadId });
     expect(done.data).toMatchObject({ contentType: "video/mp4", bytes: bytes.length, width: 720, height: 1280, hasAudio: true });
@@ -362,7 +368,10 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     expect((await send(0)).data.message).toMatch(/finished/);
     await t.finishAllScheduledFunctions(() => {});
     expect(await t.run((ctx) => ctx.db.query("videoUploadChunks").collect())).toEqual([]); // chunks are deleted once joined
-    const stored = await t.run(async (ctx) => sha(new Uint8Array(await (await ctx.storage.get(done.data.videoId as Id<"_storage">))!.arrayBuffer())));
+    const stored = await t.run(async (ctx) => {
+      const row = await ctx.db.get(done.data.videoId as Id<"uploads">);
+      return sha(new Uint8Array(await (await ctx.storage.get(row!.storageId!))!.arrayBuffer())); // no Cloudinary keys here: kept in Convex
+    });
     expect(stored).toBe(sha(bytes)); // byte for byte
   });
 });
@@ -531,7 +540,7 @@ describe("upload_post_video with videoUrl", () => {
     net.handler = () => {
       throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
     };
-    expect((await call("upload_post_video", { videoUrl: "https://slow.example.com/v.mp4" })).data.message).toMatch(/^The download took longer than 45 seconds/);
+    expect((await call("upload_post_video", { videoUrl: "https://slow.example.com/v.mp4" })).data.message).toMatch(/^The download took longer than 120 seconds/);
     net.handler = serve(TINY);
     expect((await call("upload_post_video", { videoUrl: "https://example.com/tiny.mp4" })).data.message).toMatch(/at least 360 px/);
     expect((await call("upload_post_video", { videoUrl: "https://example.com/a.mp4", storageId: "abc" })).data.message).toBe("Give storageId or videoUrl, not both.");
@@ -553,7 +562,10 @@ describe("the two-step upload is unchanged", () => {
     expect(first.data).toMatchObject({ uploadUrl: expect.any(String), next: expect.stringMatching(/start_video_upload/) });
     const storageId = await t.run((ctx) => ctx.storage.store(new Blob([VERTICAL_720 as BlobPart], { type: "video/mp4" }))); // what the curl POST does
     const r = await call("upload_post_video", { storageId });
-    expect(r.data).toMatchObject({ videoId: storageId, imageId: storageId, contentType: "video/mp4", bytes: VERTICAL_720.length });
+    expect(r.data).toMatchObject({ contentType: "video/mp4", bytes: VERTICAL_720.length });
+    expect(r.data.imageId).toBe(r.data.videoId);
+    expect((await t.run((ctx) => ctx.db.get(r.data.videoId as Id<"uploads">)))?.storageId).toBe(storageId); // the media id of that file
+    expect((await call("upload_post_video", { storageId })).data.videoId).toBe(r.data.videoId); // asked again: same answer
   });
 
   it("the server instructions and tool descriptions tell an agent what to do when it can't reach the uploadUrl host", async () => {
@@ -567,9 +579,13 @@ describe("the two-step upload is unchanged", () => {
     const wording = "If you cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload. Everything goes through this MCP connection.";
     expect(client.getInstructions()).toContain(wording);
     const tools = (await client.listTools()).tools;
-    for (const n of ["upload_post_video", "start_video_upload"]) {
-      expect(tools.find((x) => x.name === n)!.description, n).toMatch(/If you cannot reach the uploadUrl host .*upload with start_video_upload → upload_video_chunk \(repeat\) → finish_video_upload\. Everything goes through this MCP connection\./);
-    }
+    for (const n of ["upload_post_video", "start_video_upload"]) expect(tools.find((x) => x.name === n)!.description, n).toContain(wording);
+    // The order an agent should try: videoUrl, then the chunked tools, then the uploadUrl.
+    const video = tools.find((x) => x.name === "upload_post_video")!.description!;
+    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. "));
+    expect(video.indexOf("B. ")).toBeLessThan(video.indexOf("C. Call with no arguments for a one-time uploadUrl"));
+    const chunk = tools.find((x) => x.name === "upload_video_chunk")!;
+    expect(Object.keys((chunk.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(["uploadId", "index", "dataBase64", "chunkSha256"]));
     for (const n of ["start_video_upload", "upload_video_chunk", "finish_video_upload"]) expect(tools.find((x) => x.name === n), n).toBeDefined();
   });
 });
