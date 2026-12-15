@@ -204,16 +204,19 @@ export const registerBrowserUpload = action({
 
 // ---------- how much is stored ----------
 
+type Kept = { files: number; images: number; videos: number; bytes: number; inConvexStorage: number; deletedLast30Days: number; oldestKeptAt: number | null };
+type StorageReport = { kept: Kept & { mb: number }; cloudinary: Record<string, unknown> | null; rule: string };
+
 /** For the MCP tool get_media_storage and Settings: what Necro keeps for this user, and what Cloudinary holds. */
 export const storageReport = action({
   args: { secret: v.optional(v.string()), userId: v.optional(v.id("users")), keyId: v.optional(v.union(v.id("apiKeys"), v.id("mcpGrants"))) },
-  handler: async (ctx, a) => {
+  handler: async (ctx, a): Promise<StorageReport> => {
     let userId: Id<"users">;
     if (a.secret && a.userId && a.keyId) {
       await ctx.runQuery(api.mcpWrite.assertReadKey, { secret: a.secret, userId: a.userId, keyId: a.keyId });
       userId = a.userId;
     } else userId = await ctx.runQuery(internal.users.currentId, {});
-    const necro = await ctx.runQuery(internal.media.storageOf, { userId });
+    const necro: Kept = await ctx.runQuery(internal.media.storageOf, { userId });
     const cfg = cloudinaryConfig();
     const mb = (b: number) => Math.round((b / 1_048_576) * 10) / 10;
     let cloudinary: Record<string, unknown> | null = null;

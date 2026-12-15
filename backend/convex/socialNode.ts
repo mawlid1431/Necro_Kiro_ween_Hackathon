@@ -9,7 +9,8 @@ import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, socialPlatform } from "./schema";
-import { mediaBlob } from "./media";
+import { factsOf, mediaBlob } from "./media";
+import { checkPost } from "../lib/quality/check";
 import { fail } from "./lib/auth";
 import { randomToken, seal, unseal } from "../lib/social/crypto";
 import { signedImageUrl } from "../lib/social/imageSig";
@@ -287,6 +288,16 @@ export const runScheduled = internalAction({
         ]);
         if (!blob || !url) return void (await failRow("The image or video for this post no longer exists."));
         const type = upload?.contentType || blob.type;
+        // The real facts (read from the file, maybe after the post was scheduled) must still pass before it goes out.
+        const critical = checkPost({
+          platform: row.platform,
+          text: row.text ?? "",
+          hashtags: [],
+          youtube: row.youtube,
+          media: { kind: isVideoType(type) ? "video" : "image", contentType: type, size: upload?.size ?? blob.size, facts: factsOf(upload) },
+          automatic: true,
+        }).issues.find((i) => i.severity === "critical" && i.area === "media");
+        if (critical) return void (await failRow(`Quality check before posting: ${critical.message} ${critical.fix}`));
         if (isVideoType(type)) video = { blob, type }; // streamed to YouTube as is, never copied
         else image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: type || "image/jpeg", url };
       }
