@@ -20,7 +20,10 @@ function ticketOf(req: Request): string | null {
   return url.searchParams.get("ticket") ?? req.headers.get("x-necro-upload-ticket");
 }
 
-async function auth(req: Request) {
+type AuthOk = { secret: string; userId: ReturnType<typeof verifyMediaTicket> extends infer T ? NonNullable<T>["userId"] : never; keyId: NonNullable<ReturnType<typeof verifyMediaTicket>>["keyId"]; convex: ReturnType<typeof convexServer> };
+type AuthFail = { error: Response };
+
+async function auth(req: Request): Promise<AuthOk | AuthFail> {
   const ticket = ticketOf(req);
   if (!ticket) return { error: json(401, { error: "UNAUTHORIZED", message: "Pass ticket= from upload_post_video (or X-Necro-Upload-Ticket)." }) };
   let secret: string;
