@@ -241,15 +241,18 @@ assistant show you the exact image before you approve the post.
 
 ### How a video gets into Necro (and what to do when the upload link is blocked)
 
-`upload_post_video {}` returns a one-time `uploadUrl` on Convex storage (`*.convex.cloud`). Assistants whose sandbox
-only allows the MCP connection get HTTP 403 there. The server instructions and tool descriptions tell them: **"If you
-cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload.
-Everything goes through this MCP connection."**
+`upload_post_video {}` prefers a one-time **Cloudinary** signed upload (`api.cloudinary.com`) when `CLOUDINARY_*` is
+set; otherwise it falls back to Convex storage (`*.convex.cloud`). Assistants whose sandbox only allows the MCP
+connection get HTTP 403 on those hosts. The server instructions and tool descriptions tell them: **"If you cannot
+reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload.
+Everything goes through this MCP connection."** A ~5 MB video is about 10 tool calls of 512 KiB — not one giant
+base64 message.
 
 | Route | Calls | Notes |
 |---|---|---|
-| Storage link (fastest) | `upload_post_video {}` → `curl -X POST -H 'Content-Type: video/mp4' --data-binary @v.mp4 '<uploadUrl>'` → `upload_post_video { storageId }` | Unchanged |
-| MCP only (`convex/mcpVideo.ts`, `mcpVideoNode.ts`) | `start_video_upload` → `upload_video_chunk` for every index → `finish_video_upload` | Chunks of 512 KiB by default (`chunkSize` 16 KiB–512 KiB). A 512 KiB chunk is ~0.7 MB of JSON; the live endpoint takes up to 4.5 MB (Vercel answers `413 FUNCTION_PAYLOAD_TOO_LARGE` above that) and the MCP SDK 4 MiB |
+| Cloudinary signed (preferred) | `upload_post_video {}` → multipart POST to `api.cloudinary.com` with returned `fields` + file → `upload_post_video { cloudPublicId }` | Avoids `*.convex.cloud`; still needs Cloudinary allowlisted if the sandbox blocks outbound HTTP |
+| MCP only (`convex/mcpVideo.ts`, `mcpVideoNode.ts`) | `start_video_upload` → `upload_video_chunk` for every index → `finish_video_upload` | No extra host. Chunks of 512 KiB by default (`chunkSize` 16 KiB–512 KiB). A 512 KiB chunk is ~0.7 MB of JSON; the live endpoint takes up to 4.5 MB (Vercel answers `413 FUNCTION_PAYLOAD_TOO_LARGE` above that) and the MCP SDK 4 MiB |
+| Convex storage link | `upload_post_video {}` (no Cloudinary) → `curl` raw bytes to `uploadUrl` → `upload_post_video { storageId }` | `*.convex.cloud`; often blocked in claude.ai sandboxes |
 | Public link | `upload_post_video { videoUrl }` | https only on every redirect, private/local/link-local addresses blocked (`lib/security/ssrf.ts`), 100 MB cap, 45 s limit, Content-Type must be a video or octet-stream |
 
 Chunks live in `videoUploadChunks` (one ≤512 KiB `bytes` row each) until `finish_video_upload` joins them in a Node

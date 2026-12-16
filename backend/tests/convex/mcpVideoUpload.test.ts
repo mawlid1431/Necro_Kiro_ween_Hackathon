@@ -543,7 +543,9 @@ describe("upload_post_video with videoUrl", () => {
     expect((await call("upload_post_video", { videoUrl: "https://slow.example.com/v.mp4" })).data.message).toMatch(/^The download took longer than 120 seconds/);
     net.handler = serve(TINY);
     expect((await call("upload_post_video", { videoUrl: "https://example.com/tiny.mp4" })).data.message).toMatch(/at least 360 px/);
-    expect((await call("upload_post_video", { videoUrl: "https://example.com/a.mp4", storageId: "abc" })).data.message).toBe("Give storageId or videoUrl, not both.");
+    expect((await call("upload_post_video", { videoUrl: "https://example.com/a.mp4", storageId: "abc" })).data.message).toBe(
+      "Give only one of storageId, cloudPublicId, or videoUrl.",
+    );
   });
 
   it.skipIf(!process.env.NECRO_LIVE_VIDEO_URL)("live: a real public https MP4 (NECRO_LIVE_VIDEO_URL)", { timeout: 60_000 }, async () => {
@@ -556,7 +558,7 @@ describe("upload_post_video with videoUrl", () => {
 });
 
 describe("the two-step upload is unchanged", () => {
-  it("upload_post_video {} → uploadUrl (now naming the chunked fallback), then { storageId } → videoId", async () => {
+  it("upload_post_video {} → Convex uploadUrl when Cloudinary is off, then { storageId } → videoId", async () => {
     const { t, call } = await connect();
     const first = await call("upload_post_video", {});
     expect(first.data).toMatchObject({ uploadUrl: expect.any(String), next: expect.stringMatching(/start_video_upload/) });
@@ -568,6 +570,30 @@ describe("the two-step upload is unchanged", () => {
     expect((await call("upload_post_video", { storageId })).data.videoId).toBe(r.data.videoId); // asked again: same answer
   });
 
+  it("upload_post_video {} prefers a Cloudinary signed ticket, then cloudPublicId registers the video", async () => {
+    Object.assign(process.env, CLOUD);
+    const cloud = fakeCloudinary();
+    vi.stubGlobal("fetch", cloudFetch(cloud));
+    const { call, userId } = await connect();
+    const first = await call("upload_post_video", {});
+    expect(first.data).toMatchObject({
+      uploadUrl: expect.stringContaining("api.cloudinary.com"),
+      host: "api.cloudinary.com",
+      publicId: expect.stringMatching(new RegExp(`^necro/posts/${userId}/`)),
+      fields: expect.objectContaining({ public_id: first.data.publicId, signature: expect.any(String) }),
+      next: expect.stringMatching(/cloudPublicId|start_video_upload/),
+    });
+    // What the assistant's curl does: multipart POST of the signed fields + file.
+    const form = new FormData();
+    for (const [name, value] of Object.entries(first.data.fields as Record<string, string>)) form.append(name, value);
+    form.append("file", new File([VERTICAL_720 as BlobPart], "clip.mp4", { type: "video/mp4" }));
+    expect((await cloud.handle(first.data.uploadUrl, { method: "POST", body: form }))!.ok).toBe(true);
+    const r = await call("upload_post_video", { cloudPublicId: first.data.publicId });
+    expect(r.isError, JSON.stringify(r.data)).toBe(false);
+    expect(r.data).toMatchObject({ videoId: expect.any(String), contentType: "video/mp4", bytes: VERTICAL_720.length });
+    expect(cloud.assets.has(first.data.publicId)).toBe(true);
+  });
+
   it("the server instructions and tool descriptions tell an agent what to do when it can't reach the uploadUrl host", async () => {
     const { buildServer } = await import("../../../frontend/app/api/mcp/tools");
     const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
@@ -576,14 +602,17 @@ describe("the two-step upload is unchanged", () => {
     await buildServer({ convex: {} as never, secret: SECRET, userId: "u" as never, keyPrefix: "x", keyId: "k" as never, scope: "write" }).connect(b);
     const client = new Client({ name: "t", version: "1" });
     await client.connect(a);
-    const wording = "If you cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload. Everything goes through this MCP connection.";
+    const wording =
+      "If you cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload. Everything goes through this MCP connection.";
     expect(client.getInstructions()).toContain(wording);
+    expect(client.getInstructions()).toMatch(/never claim a multi-megabyte video is too large for chunked upload/i);
     const tools = (await client.listTools()).tools;
     for (const n of ["upload_post_video", "start_video_upload"]) expect(tools.find((x) => x.name === n)!.description, n).toContain(wording);
     // The order an agent should try: videoUrl, then the chunked tools, then the uploadUrl.
     const video = tools.find((x) => x.name === "upload_post_video")!.description!;
     expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. A file only you have"));
-    expect(video.indexOf("B. A file only you have")).toBeLessThan(video.indexOf("C. Call with no arguments for a one-time uploadUrl"));
+    expect(video.indexOf("B. A file only you have")).toBeLessThan(video.indexOf("C. Call with no arguments for a one-time signed uploadUrl"));
+    expect(video).toMatch(/never claim chunked upload is too large/);
     const chunk = tools.find((x) => x.name === "upload_video_chunk")!;
     expect(Object.keys((chunk.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(["uploadId", "index", "dataBase64", "chunkSha256"]));
     for (const n of ["start_video_upload", "upload_video_chunk", "finish_video_upload"]) expect(tools.find((x) => x.name === n), n).toBeDefined();
