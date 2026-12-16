@@ -40,6 +40,9 @@ const PUSH = [
   "TIKTOK_CLIENT_SECRET",
   "YOUTUBE_CLIENT_ID", // Google Cloud OAuth client (Web application), YouTube Data API v3 enabled
   "YOUTUBE_CLIENT_SECRET",
+  "CLOUDINARY_CLOUD_NAME",
+  "CLOUDINARY_API_KEY",
+  "CLOUDINARY_API_SECRET",
 ];
 
 const prod = process.argv.includes("--prod");
