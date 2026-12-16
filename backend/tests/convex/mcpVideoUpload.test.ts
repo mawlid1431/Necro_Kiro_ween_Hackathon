@@ -602,20 +602,45 @@ describe("the two-step upload is unchanged", () => {
     await buildServer({ convex: {} as never, secret: SECRET, userId: "u" as never, keyPrefix: "x", keyId: "k" as never, scope: "write" }).connect(b);
     const client = new Client({ name: "t", version: "1" });
     await client.connect(a);
-    const wording =
-      "If you cannot reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload. Everything goes through this MCP connection.";
-    expect(client.getInstructions()).toContain(wording);
-    expect(client.getInstructions()).toMatch(/never claim a multi-megabyte video is too large for chunked upload/i);
+    expect(client.getInstructions()).toMatch(/\/api\/mcp\/media/);
+    expect(client.getInstructions()).toMatch(/never claim it is too large/i);
     const tools = (await client.listTools()).tools;
-    for (const n of ["upload_post_video", "start_video_upload"]) expect(tools.find((x) => x.name === n)!.description, n).toContain(wording);
-    // The order an agent should try: videoUrl, then the chunked tools, then the uploadUrl.
     const video = tools.find((x) => x.name === "upload_post_video")!.description!;
-    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. A file only you have"));
-    expect(video.indexOf("B. A file only you have")).toBeLessThan(video.indexOf("C. Call with no arguments for a one-time signed uploadUrl"));
-    expect(video).toMatch(/never claim chunked upload is too large/);
+    expect(video).toMatch(/\/api\/mcp\/media/);
+    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. Call with no arguments"));
+    expect(video).toMatch(/Do NOT refuse as too large/);
     const chunk = tools.find((x) => x.name === "upload_video_chunk")!;
     expect(Object.keys((chunk.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(["uploadId", "index", "dataBase64", "chunkSha256"]));
     for (const n of ["start_video_upload", "upload_video_chunk", "finish_video_upload"]) expect(tools.find((x) => x.name === n), n).toBeDefined();
+  });
+
+  it("upload_post_video {} with origin returns same-host /api/mcp/media ticket (claude.ai path)", async () => {
+    const { buildServer } = await import("../../../frontend/app/api/mcp/tools");
+    const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+    const { InMemoryTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+    const { t, userId, keyId } = await connect();
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await buildServer({
+      convex: t as never,
+      secret: SECRET,
+      userId,
+      keyPrefix: "aaaaaaaa",
+      keyId,
+      scope: "write",
+      origin: "https://necro.malitos.tech",
+    }).connect(b);
+    const client = new Client({ name: "t", version: "1" });
+    await client.connect(a);
+    const r = (await client.callTool({ name: "upload_post_video", arguments: {} })) as { isError?: boolean; content: { type: string; text: string }[] };
+    const data = JSON.parse(r.content[0].text);
+    expect(r.isError).toBeFalsy();
+    expect(data).toMatchObject({
+      uploadUrl: "https://necro.malitos.tech/api/mcp/media",
+      host: "necro.malitos.tech",
+      ticket: expect.stringMatching(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
+      chunkSize: CHUNK_BYTES,
+      next: expect.stringMatching(/split -b|Do NOT use api\.cloudinary\.com/),
+    });
   });
 });
 
