@@ -68,12 +68,12 @@ export const storeRendered = action({
     height: v.number(),
     durationSec: v.number(),
   },
-  handler: async (ctx, a) => {
+  handler: async (ctx, a): Promise<{ videoId: string }> => {
     await ctx.runQuery(api.mcpWrite.assertWriteKey, { secret: a.secret, userId: a.userId, keyId: a.keyId });
     const row = await ctx.runQuery(internal.mcpVideoRender.get, { renderId: a.renderId });
     if (!row || row.userId !== a.userId) throw new Error("Unknown render.");
     if (!a.publicId.startsWith(`${folderFor(a.userId)}/`)) throw new Error("Bad publicId.");
-    const media = await ctx.runMutation(internal.media.registerCloud, {
+    const mediaId = await ctx.runMutation(internal.media.registerCloud, {
       userId: a.userId,
       contentType: "video/mp4",
       size: a.bytes,
@@ -93,7 +93,7 @@ export const storeRendered = action({
     await ctx.runMutation(internal.mcpVideoRender.mark, {
       renderId: a.renderId,
       status: "done",
-      videoId: media._id,
+      videoId: mediaId._id,
       durationSec: a.durationSec,
       width: a.width,
       height: a.height,
@@ -104,6 +104,6 @@ export const storeRendered = action({
       keyLabel: "render",
       tool: "create_video_from_script",
     });
-    return { videoId: media._id };
+    return { videoId: mediaId._id };
   },
 });
