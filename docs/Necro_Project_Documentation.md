@@ -191,7 +191,7 @@ flowchart TD
 ```mermaid
 flowchart TB
   BR["Browser<br/>Necro UI + /u upload"]
-  MC["MCP clients<br/>Kiro, Claude, Cursor, ChatGPT"]
+  MC["MCP clients<br/>Kiro, Claude, Cursor, Grok, ChatGPT"]
   CK["Clerk<br/>sign-in, JWT"]
 
   subgraph Vercel["Vercel: Next.js 16 (frontend/)"]

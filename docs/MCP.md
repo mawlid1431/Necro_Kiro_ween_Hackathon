@@ -1,13 +1,13 @@
 # Talk to the Dead: Necro's MCP server
 
-Connect an AI assistant (Kiro, Claude, any MCP client) to your Necro account. It can read your feeds and, with a
-"read and write" key, post or schedule to the social accounts you connected in Necro, for example a poster you just
-designed with it.
+Connect an AI assistant (Kiro, Claude, Cursor, Grok, any MCP client) to your Necro account. It can read your feeds and,
+with a "read and write" key, post or schedule to the social accounts you connected in Necro, for example a poster you
+just designed with it.
 
 - **Endpoint:** `POST https://necro.malitos.tech/api/mcp` (Streamable HTTP, stateless, JSON responses)
 - **Auth:** `Authorization: Bearer necro_sk_...`, a personal key created in **Settings → MCP keys**
 - **User guide:** [necro.malitos.tech/docs](https://necro.malitos.tech/docs), step by step for Kiro, Claude Code, Claude,
-  Cursor, ChatGPT and VS Code, with copyable configs and a prompt that lets a coding agent set itself up
+  Cursor, Grok, ChatGPT and VS Code, with copyable configs and a prompt that lets a coding agent set itself up
 - **Keys:** revoke any time; a revoked key can then be deleted for good (with its usage counts) in Settings → MCP keys
 - **Limits:** 60 requests a minute per key; per key with posting on: 20 posts a day and 10 an hour (one per account a
   post goes to) and 60 posting calls an hour (Convex env vars `MCP_POSTS_PER_DAY`, `MCP_WRITE_CALLS_PER_HOUR`);
@@ -81,6 +81,29 @@ Create the key in Necro **Settings → MCP keys** (it is shown once). Keep it ou
 claude mcp add --transport http necro https://necro.malitos.tech/api/mcp --header "Authorization: Bearer necro_sk_..."
 ```
 
+**Cursor:** put this in `~/.cursor/mcp.json` (Cursor Settings → MCP → Add new global MCP server) and set
+`NECRO_API_KEY`:
+
+```json
+{
+  "mcpServers": {
+    "necro": {
+      "url": "https://necro.malitos.tech/api/mcp",
+      "headers": { "Authorization": "Bearer ${env:NECRO_API_KEY}" }
+    }
+  }
+}
+```
+
+**Grok CLI:**
+
+```bash
+grok mcp add --transport http necro https://necro.malitos.tech/api/mcp --header "Authorization: Bearer necro_sk_..."
+```
+
+Or under `[mcp_servers.necro]` in `~/.grok/config.toml` with `url` and
+`headers = { Authorization = "Bearer ${NECRO_API_KEY}" }`.
+
 **Claude Desktop** and other clients that only start local servers: use `mcp-remote` (Settings shows this config
 with your app's address):
 
@@ -96,14 +119,15 @@ with your app's address):
 }
 ```
 
-**ChatGPT and claude.ai (OAuth, no key needed).** These connectors sign in with OAuth 2.1 instead of a key:
+**ChatGPT, claude.ai and Grok (OAuth, no key needed).** These connectors sign in with OAuth 2.1 instead of a key:
 
 1. In ChatGPT: *Settings → Apps & Connectors → Advanced → Developer mode* on, then *Create* a connector. In claude.ai:
-   *Settings → Connectors → Add custom connector*.
+   *Settings → Connectors → Add custom connector*. In Grok: [grok.com/connectors](https://grok.com/connectors) →
+   *New Connector* → *Custom*.
 2. URL: `https://necro.malitos.tech/api/mcp` (also shown in Necro *Settings → Connected apps*). Authentication: OAuth.
    Leave client id and secret empty: Necro supports Client ID Metadata Documents (ChatGPT's default) and Dynamic Client
-   Registration.
-3. You are sent to Necro's **Connect ChatGPT to Necro** page (sign in first if needed). Choose **Read only** or
+   Registration. Grok also accepts a personal key in the connector dialog if you prefer that over OAuth.
+3. You are sent to Necro's **Connect … to Necro** page (sign in first if needed). Choose **Read only** or
    **Read and write** (same meaning as the key types above; read only is preselected), then **Allow**.
 4. The app now lists the tools. A read-only connection never sees `add_grave` or the posting tools.
 
@@ -127,7 +151,7 @@ Prefer the production build: the dev server reloads on every file change, which 
 Safety and scale notes for OAuth:
 - **Same checks as keys.** Every MCP request re-resolves the token in Convex (revocation and expiry apply on the next
   request), with 60 requests a minute per connection; write tools are re-checked on the server (`mcpWrite.liveKey`).
-- **Shared-IP clients.** ChatGPT and Claude call from shared server IPs, so nothing is limited per IP for existing
+- **Shared-IP clients.** ChatGPT, Claude and Grok call from shared server IPs, so nothing is limited per IP for existing
   users. Identical registrations reuse one client id; only *new* distinct apps are limited (60 an hour per caller,
   1,000 in total). Client metadata documents are fetched at most once a day per app (cached, 60 fetches an hour per
   host), through the same SSRF-safe fetcher as feeds.
@@ -204,9 +228,11 @@ write function re-checks the scope itself. Every tool carries MCP annotations (`
 | `cancel_post` | `postId`, `confirm` | Discards a draft or cancels a scheduled post |
 | `retry_post` | `postId` | Sends the failed platforms again |
 
-**Delivery, said plainly:** LinkedIn posts on its own when connected. X, Instagram and TikTok are `reminder` deliveries
-while they are "coming soon" (no app credentials on the server): the user is reminded to share them, and every draft
-says so in `deliveryNote`. Nothing is ever reported as posted unless the platform answered.
+**Delivery, said plainly:** when a platform's app keys are on the server and the user has connected an account,
+LinkedIn, X, Instagram (JPEG feed image) and YouTube post on their own (`delivery: "auto"`). TikTok videos also post
+on their own after the user answers TikTok's creator choices. Instagram video/Reels, non-JPEG Instagram images, TikTok
+images, and any platform without keys or without a connection stay `reminder`: the user is reminded to share them, and
+every draft says so in `deliveryNote`. Nothing is ever reported as posted unless the platform answered.
 
 **Not available, and why:** there is no `generate_briefing` (the app has no briefing generator yet: `briefings` is only
 read), and theme, notifications and default post platforms are not stored on the server (theme lives in the browser;

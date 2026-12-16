@@ -15,7 +15,7 @@ Necro brings RSS back with today's technology and closes the loop from **reading
 - **Resurrect**: turns an article into posts for LinkedIn, X, Instagram and TikTok **in your own writing voice**, with a preview that matches the real post. Post straight to a connected account, copy, or open the platform's own composer with the text ready.
 - **Witching Hour**: a live calendar and timeline of your posts. Schedule for later, or upload your own image, let AI write the caption in your voice, pick accounts, and post now or at a time. Connected accounts post on their own; the rest remind you when it's time, with one-tap sharing. Each post goes out once, never twice.
 - **Home**: one live overview of your feeds, unread and risen posts, your posts, connected accounts and the tools you used today, a 14-day activity chart, your MCP keys and their usage, and a getting-started checklist.
-- **Docs**: a public page that connects Kiro, Claude, Cursor, ChatGPT or VS Code to Necro in about a minute, with copyable configs. Light and dark mode on every page.
+- **Docs**: a public page that connects Kiro, Claude, Cursor, Grok, ChatGPT or VS Code to Necro in about a minute, with copyable configs. Light and dark mode on every page.
 - **Talk to the Dead**: an MCP server, so Kiro or any AI assistant can list, read, summarise and draft from your feeds.
 - **Feed Doctor**: explains broken or moved feeds in plain words and suggests a fix.
 - **Covens, Omens, Grimoire, Kindred, Second Opinion**: shared feed collections, topic alerts, a weekly newsletter, the same story grouped across sources, and a second AI view on an article.
@@ -43,7 +43,7 @@ Necro brings RSS back with today's technology and closes the loop from **reading
 - The whole loop works on the live site: follow → rise live → read → summary → posts in your voice → share.
 - 302 automated backend tests in 33 files, including property-based tests and per-user isolation tests.
 - Layouts checked with no horizontal overflow from 320 px phones to 7680 px (8K) screens.
-- An MCP server, so your AI assistant can work with your own reading list, and a public Docs page that connects Kiro, Claude, Cursor or ChatGPT in about a minute (with a prompt your coding agent can follow to set itself up).
+- An MCP server, so your AI assistant can work with your own reading list, and a public Docs page that connects Kiro, Claude, Cursor, Grok or ChatGPT in about a minute (with a prompt your coding agent can follow to set itself up).
 - Privacy by design: hashed API keys, sanitised article HTML, prompt-injection delimiting, no tracking.
 
 ## What we learned

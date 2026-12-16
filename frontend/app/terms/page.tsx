@@ -18,7 +18,7 @@ export default function TermsPage() {
       <h2>The service</h2>
       <p>
         Necro lets you follow RSS and Atom feeds, read articles, get AI summaries, create social-post drafts, connect your
-        own social accounts to post or schedule posts, images and videos to them, and connect AI assistants (such as Kiro, Claude, Cursor or ChatGPT) through its
+        own social accounts to post or schedule posts, images and videos to them, and connect AI assistants (such as Kiro, Claude, Cursor, Grok or ChatGPT) through its
         MCP server, with a personal key or by signing in with Necro. It is free and provided as is. We
         may change or stop features, and we apply fair-use limits (for example on AI requests and posts per hour).
       </p>

@@ -70,7 +70,7 @@ function Section({ id, title, icon: Icon, lead, children }: { id: string; title:
 
 const card = "rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]";
 
-/** Public docs: how to connect Kiro, Claude, Cursor, ChatGPT and other MCP clients to Necro. */
+/** Public docs: how to connect Kiro, Claude, Cursor, Grok, ChatGPT and other MCP clients to Necro. */
 export function Docs() {
   const url = MCP_URL;
   const clients = docsClients(url);

@@ -6,10 +6,12 @@ import { docs } from "@/lib/copy";
 
 type Video = { kind: "iframe"; src: string; thumb: string | null } | { kind: "file"; src: string; thumb: null };
 
-/** Turn a YouTube, Vimeo or direct .mp4/.webm link into something we can play in a frame. */
+/** Turn a YouTube, Vimeo, site-relative or absolute .mp4/.webm link into something we can play. */
 function parseVideo(raw: string): Video | null {
   const url = raw.trim();
   if (!url) return null;
+  // Site-relative file (e.g. /docs/tutorial.mp4) — no host to parse.
+  if (url.startsWith("/") && /\.(mp4|webm|mov)$/i.test(url)) return { kind: "file", src: url, thumb: null };
   try {
     const u = new URL(url);
     const host = u.hostname.replace(/^www\.|^m\./, "");

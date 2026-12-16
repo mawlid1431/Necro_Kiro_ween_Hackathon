@@ -128,7 +128,7 @@ export const landing = {
       { key: "summon", title: "1. Follow what you love", body: "Paste any website, like a blog or a news site. Necro finds its feed for you. Or bring back your old reader's export in one file." },
       { key: "seance", title: "2. Understand it fast", body: "New posts arrive in one calm, chronological reader. Each gets three key points and a score for how much it matters to you." },
       { key: "resurrect", title: "3. Share it your way", body: "Turn an article into posts that sound like you, see exactly how they will look, then post now or schedule them in the Witching Hour." },
-      { key: "mcp", title: "4. Bring your AI assistant", body: "Connect Kiro, Claude, Cursor or ChatGPT in a minute. Ask what rose today, or let it draft and schedule posts, with your OK each time." },
+      { key: "mcp", title: "4. Bring your AI assistant", body: "Connect Kiro, Claude, Cursor, Grok or ChatGPT in a minute. Ask what rose today, or let it draft and schedule posts, with your OK each time." },
     ],
   },
   who: {
@@ -145,7 +145,7 @@ export const landing = {
     items: [
       { q: "What is RSS, and do I need to know?", a: "RSS is how websites announce new posts. You don't need to know anything about it: paste a website's address and Necro finds the feed for you." },
       { q: "Is Necro free?", a: "Yes. Necro is free to use, with fair daily limits on AI features so it stays fast for everyone." },
-      { q: "Can I use it with Kiro, Claude, Cursor or ChatGPT?", a: "Yes. Necro has an MCP server, so your AI assistant can read your feeds, summaries and posts. The Docs page shows how to connect each one in about a minute, with configs you can copy." },
+      { q: "Can I use it with Kiro, Claude, Cursor, Grok or ChatGPT?", a: "Yes. Necro has an MCP server, so your AI assistant can read your feeds, summaries and posts. The Docs page shows how to connect each one in about a minute, with configs you can copy." },
       { q: "Will it post anything without me?", a: "Never on its own. Necro posts only when you press Post now, when a post you scheduled is due, or when you approve a post your AI assistant prepared. The same post can never go out twice." },
       { q: "Which networks can I share to?", a: "LinkedIn, X, Instagram, TikTok and YouTube (videos and Shorts). Connected LinkedIn, X, Instagram and YouTube accounts post directly, and so do TikTok videos once you pick TikTok's options. TikTok images, and any account you have not connected, get a reminder so you can share it yourself in one tap." },
       { q: "Is my data private?", a: "Your reading stays yours. Social account access is encrypted, we show no ads, and AI assistants see your account only through a key or connection you create and can revoke at any time. You can export or delete everything whenever you like." },
@@ -908,8 +908,8 @@ export const settings = {
   never: "never",
   config: "Client config",
   apps: "Connected apps",
-  appsHint: "ChatGPT, Claude and other apps you approved through \"Sign in with Necro\". Disconnect one to stop it at once.",
-  appsEmpty: "No apps connected yet. In ChatGPT or Claude, add a custom connector with the URL below and sign in.",
+  appsHint: "ChatGPT, Claude, Grok and other apps you approved through \"Sign in with Necro\". Disconnect one to stop it at once.",
+  appsEmpty: "No apps connected yet. In ChatGPT, Claude or Grok, add a custom connector with the URL below and sign in.",
   connectorUrl: "Connector URL",
   connected: (d: string) => `Connected ${d}`,
   disconnect: "Disconnect",
@@ -918,7 +918,7 @@ export const settings = {
   export: "Export OPML",
 } as const;
 
-/** The "Sign in with Necro" consent page an AI app (ChatGPT, Claude) sends the user to. */
+/** The "Sign in with Necro" consent page an AI app (ChatGPT, Claude, Grok) sends the user to. */
 export const consent = {
   title: (app: string) => `Connect ${app} to Necro`,
   intro: (app: string) => `${app} wants to use your Necro graveyard through Talk to the Dead (MCP).`,
@@ -1121,15 +1121,15 @@ export const docs = {
   navLabel: "Docs",
   overline: "Docs · MCP",
   title: "Connect your AI assistant",
-  lead: "Necro speaks MCP, the open standard AI assistants use to reach your tools. Connect Kiro, Claude, Cursor, ChatGPT or any MCP client, then ask it about your feeds or let it post for you.",
+  lead: "Necro speaks MCP, the open standard AI assistants use to reach your tools. Connect Kiro, Claude, Cursor, Grok, ChatGPT or any MCP client, then ask it about your feeds or let it post for you.",
   endpoint: "MCP endpoint",
-  // Tutorial video at the top of Docs. Paste a YouTube, Vimeo or .mp4 link in NEXT_PUBLIC_TUTORIAL_VIDEO_URL.
+  // Tutorial video at the top of Docs. Override with a YouTube/Vimeo/.mp4 link via NEXT_PUBLIC_TUTORIAL_VIDEO_URL.
   video: {
-    url: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_URL ?? "",
+    url: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_URL || "/docs/tutorial.mp4",
     overline: "Video tutorial",
     title: "How to use Necro",
     body: "Summon feeds, read in the Crypt, schedule posts and connect your AI, in one short walkthrough.",
-    duration: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_DURATION ?? "",
+    duration: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_DURATION || "2:30",
     play: "Play the Necro tutorial video",
     soon: "The video tutorial is coming soon.",
   },
@@ -1156,15 +1156,15 @@ export const docs = {
   start: {
     title: "Quick start",
     steps: [
-      { title: "Pick your assistant", body: "Kiro, Claude Code, Cursor and VS Code use a personal key. ChatGPT and Claude (web and desktop) sign in with Necro instead." },
+      { title: "Pick your assistant", body: "Kiro, Claude Code, Cursor, Grok CLI and VS Code use a personal key. ChatGPT, Claude and Grok (web) sign in with Necro instead." },
       { title: "Get access", body: "Create a key in Settings → MCP keys, or press Connect in your assistant and approve Necro's sign-in page." },
       { title: "Paste the config", body: "Copy the snippet for your client below. Then ask: “What rose in my graveyard today?”" },
     ],
   },
   ways: {
     title: "Two ways to connect",
-    key: { title: "Personal key", tag: "Kiro · Claude Code · Cursor · VS Code", body: "Create a key in Settings and put it in your client's config. Best for coding assistants and anything that runs on your computer." },
-    oauth: { title: "Sign in with Necro", tag: "ChatGPT · Claude", body: "No key to copy. Add Necro as a custom connector, sign in, choose Read only or Read and write, then Allow." },
+    key: { title: "Personal key", tag: "Kiro · Claude Code · Cursor · Grok CLI · VS Code", body: "Create a key in Settings and put it in your client's config. Best for coding assistants and anything that runs on your computer." },
+    oauth: { title: "Sign in with Necro", tag: "ChatGPT · Claude · Grok", body: "No key to copy. Add Necro as a custom connector, sign in, choose Read only or Read and write, then Allow." },
   },
   key: {
     title: "Create a key",
@@ -1179,7 +1179,7 @@ export const docs = {
   authOauth: "Sign in with Necro",
   agent: {
     title: "Let your agent do it",
-    lead: "Using Kiro, Claude Code or Cursor? Copy this prompt into your agent's chat. It sets up the connection for you, keeps your key out of your project, and checks that it works.",
+    lead: "Using Kiro, Claude Code, Cursor or Grok CLI? Copy this prompt into your agent's chat. It sets up the connection for you, keeps your key out of your project, and checks that it works.",
     copy: "Copy prompt",
   },
   try: {
@@ -1212,11 +1212,11 @@ export const docs = {
   },
   posting: {
     title: "Post from your assistant",
-    lead: "Make a poster or a post with Claude, ChatGPT or Kiro, then say \"post it\" or \"schedule it\". It goes through the same queue, scheduler and history as New post in Necro, and shows up live in Witching Hour and on Home. Nothing is ever published before you see it and say yes.",
+    lead: "Make a poster or a post with Claude, ChatGPT, Cursor, Grok or Kiro, then say \"post it\" or \"schedule it\". It goes through the same queue, scheduler and history as New post in Necro, and shows up live in Witching Hour and on Home. Nothing is ever published before you see it and say yes.",
     steps: [
       { title: "Turn on posting", body: "Settings → MCP keys → Allow posting on the key or app you use. Then reconnect it." },
       { title: "Draft it", body: "upload_post_image for the picture, then draft_post (or generate_post_from_item for an article, in your voice). This only makes a draft: nothing is sent." },
-      { title: "See it, then say yes in the chat", body: "Your assistant shows you the final text, image and time and asks, e.g. \"Schedule this to LinkedIn for Thu 9:00 AM?\". You just answer yes in Claude, ChatGPT or Kiro: there is nothing to approve inside Necro. get_page_image with page post-preview shows exactly how it will look." },
+      { title: "See it, then say yes in the chat", body: "Your assistant shows you the final text, image and time and asks, e.g. \"Schedule this to LinkedIn for Thu 9:00 AM?\". You just answer yes in the chat: there is nothing to approve inside Necro. get_page_image with page post-preview shows exactly how it will look." },
       { title: "Schedule, post, move or cancel", body: "After your yes: schedule_post with a time and zone, e.g. 2026-11-26T09:00:00+08:00 (it runs at that minute), or publish_post to send it now. reschedule_post, update_post and cancel_post change it while it is scheduled. Each of these carries confirm: true, which tells Necro you said yes. get_post then shows the live link." },
     ],
     routesTitle: "How the image gets to Necro",
@@ -1234,7 +1234,7 @@ export const docs = {
     ] as [string, string][],
     videoNote: "Every route checks the video itself: MP4, MOV or WebM up to 100 MB, at least 360 px on its shorter side and at least a second long. The answer gives its real size, length and frame rate and whether it fits a YouTube Short, TikTok and LinkedIn. Uploading never posts anything, and unfinished uploads are deleted after an hour. Images and videos are kept only while a post needs them: they wait on Cloudinary until the post goes out (or is cancelled), then they are deleted. A failed post keeps its media for 7 days so it can be retried; an upload never used is deleted after 24 hours.",
     platformsTitle: "Which accounts",
-    platforms: "Name a platform (\"post to LinkedIn\") and only that one is used. Say \"my accounts\" and the assistant uses your connected ones. Connected LinkedIn and YouTube accounts post on their own, and so do TikTok videos after you answer TikTok's questions (who can see it, comments, Duet, Stitch, disclosure) and agree to its consent line. Other platforms and TikTok images are reminders in Witching Hour, and the assistant is told to say so plainly. Facebook is not supported yet.",
+    platforms: "Name a platform (\"post to LinkedIn\") and only that one is used. Say \"my accounts\" and the assistant uses your connected ones. Connected LinkedIn, Instagram (JPEG feed image), X and YouTube accounts post on their own, and so do TikTok videos after you answer TikTok's questions (who can see it, comments, Duet, Stitch, disclosure) and agree to its consent line. Instagram Reels/video, non-JPEG Instagram images, TikTok images, and any account you have not connected are reminders in Witching Hour, and the assistant is told to say so plainly. Facebook is not supported yet.",
   },
   pictures: {
     title: "Screenshots of your Necro",
@@ -1274,10 +1274,14 @@ export const docs = {
       ["mark_read / mark_unread / star / unstar / mark_all_read", "write", "Reading state (mark_all_read needs confirm)"],
       ["set_interests / set_voice / set_omens", "write", "Finish setup: interests, voice, watched topics"],
       ["update_settings / set_briefing_time", "write", "Language, time zone, Morning Séance hour, name, private mode"],
+      ["get_tiktok_creator_info", "read", "TikTok audience and options before an auto video post"],
+      ["check_post_quality", "read", "Whether an image or video fits each platform"],
       ["upload_post_image", "write", "Add a PNG or JPEG (up to 5 MB): a file, a link or base64"],
+      ["create_video_from_script / get_render_status", "write", "Render a Short from a JSON recipe; poll until videoId"],
+      ["request_upload_link / get_upload_status", "write", "One-tap link the user opens to upload a video; poll for videoId"],
       ["upload_post_video", "write", "Add an MP4, MOV or WebM (up to 100 MB): a one-time upload link, or a public https videoUrl"],
       ["start_video_upload / upload_video_chunk / finish_video_upload", "write", "Send a video through the MCP connection only, in pieces, when the upload link cannot be reached"],
-      ["draft_post / generate_post_from_item", "write", "Make a draft (nothing is sent)"],
+      ["draft_post / generate_post_from_item / refine_post", "write", "Make or refine a draft (nothing is sent)"],
       ["schedule_post / reschedule_post", "write", "Queue a draft at an exact minute, or move it"],
       ["publish_post", "write", "Publish now (confirm)"],
       ["update_post / cancel_post / retry_post", "write", "Edit, cancel (confirm) or retry a failed post"],
@@ -1508,6 +1512,31 @@ export function docsClients(url: string): DocsClient[] {
       code: { lang: "json", text: JSON.stringify({ mcpServers: { necro: { url, headers: { Authorization: "Bearer ${env:NECRO_API_KEY}" } } } }, null, 2) },
     },
     {
+      id: "grok",
+      name: "Grok",
+      auth: "oauth",
+      where: "grok.com/connectors",
+      steps: [
+        "Open grok.com/connectors → New Connector → Custom.",
+        "Paste the URL below. When Grok asks for authentication, choose OAuth (or paste a Necro personal key if you prefer).",
+        "Sign in to Necro, choose Read only or Read and write, then Allow.",
+        "In a chat, turn on Necro from the connectors / tools menu.",
+      ],
+      code: { lang: "url", text: url },
+    },
+    {
+      id: "grok-cli",
+      name: "Grok CLI",
+      auth: "key",
+      where: "Terminal · ~/.grok/config.toml",
+      steps: [
+        "Create a personal key in Necro Settings → MCP keys and set NECRO_API_KEY.",
+        "Run the command below once (user-level). Or add the same url + Authorization header under [mcp_servers.necro] in ~/.grok/config.toml.",
+        "Run grok mcp list (or grok mcp doctor necro) to confirm tools load.",
+      ],
+      code: { lang: "bash", text: `grok mcp add --transport http necro ${url} --header "Authorization: Bearer necro_sk_..."` },
+    },
+    {
       id: "chatgpt",
       name: "ChatGPT",
       auth: "oauth",
@@ -1575,6 +1604,8 @@ export function docsAgentPrompt(url: string): string {
     `   - Kiro: ~/.kiro/settings/mcp.json -> {"mcpServers":{"necro":{"url":"${url}","headers":{"Authorization":"Bearer \${NECRO_API_KEY}"}}}}`,
     `   - Cursor: ~/.cursor/mcp.json -> {"mcpServers":{"necro":{"url":"${url}","headers":{"Authorization":"Bearer \${env:NECRO_API_KEY}"}}}}`,
     `   - Claude Code: run: claude mcp add --transport http --scope user necro ${url} --header "Authorization: Bearer $NECRO_API_KEY"`,
+    `   - Grok CLI: run: grok mcp add --transport http necro ${url} --header "Authorization: Bearer $NECRO_API_KEY"`,
+    `   - Grok (web): open grok.com/connectors → New Connector → Custom → paste ${url} and sign in with Necro (OAuth)`,
     `   - A client that only runs local servers: npx -y mcp-remote ${url} --header "Authorization: Bearer \${NECRO_API_KEY}"`,
     "   Keep any servers already in the file; only add necro.",
     "2. Never write the raw key into a file that git tracks, and do not print it back to me.",

@@ -1,6 +1,6 @@
 # Connectors: post straight to LinkedIn, X, Instagram and TikTok
 
-Status: building (2026-11-22)
+Status: live (Instagram, TikTok and YouTube auto-post when keys + account are connected; X needs app keys; Instagram feed is JPEG only — Reels/video still reminder)
 
 ## Goal
 

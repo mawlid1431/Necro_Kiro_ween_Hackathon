@@ -8,7 +8,7 @@ import { docs } from "@/lib/copy";
 
 export const metadata: Metadata = {
   title: docs.navLabel,
-  description: "Connect Kiro, Claude, Cursor, ChatGPT or any MCP client to Necro.",
+  description: "Connect Kiro, Claude, Cursor, Grok, ChatGPT or any MCP client to Necro.",
 };
 
 /** Public docs (no sign-in needed): connecting an AI assistant to Necro over MCP. */

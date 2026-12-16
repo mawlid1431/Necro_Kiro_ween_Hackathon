@@ -94,7 +94,7 @@ Each folder keeps its own `node_modules` on purpose. Vercel builds `frontend/`, 
 ├─ frontend/                Next.js 16 app (Vercel)
 │  ├─ app/
 │  │  ├─ page.tsx           Landing (hero, how it works, showcase, who it's for, FAQ)
-│  │  ├─ docs/              Public Docs: connect Kiro, Claude, Cursor, ChatGPT, VS Code (copyable configs + agent prompt)
+│  │  ├─ docs/              Public Docs: connect Kiro, Claude, Cursor, Grok, ChatGPT, VS Code (copyable configs + agent prompt)
 │  │  ├─ u/[code]/         One-tap upload page for MCP request_upload_link (no sign-in; code is the secret)
 │  │  ├─ privacy/ terms/    Legal pages
 │  │  ├─ robots.ts · sitemap.ts  Public pages indexed; the signed-in app, APIs and OAuth are not
@@ -143,7 +143,7 @@ Each folder keeps its own `node_modules` on purpose. Vercel builds `frontend/`, 
 flowchart TB
   subgraph Clients
     B["Browser<br/>Necro UI + /u/[code] upload"]
-    M["MCP clients<br/>Kiro, Claude, Cursor, ChatGPT"]
+    M["MCP clients<br/>Kiro, Claude, Cursor, Grok, ChatGPT"]
   end
 
   subgraph Vercel["Vercel: frontend/"]
@@ -374,7 +374,7 @@ Tools: dozens of read tools for every key (`get_dashboard`, `get_analytics`, `ge
 
 Example (Claude, with posting on): *"Make a 20-second Short about this article and schedule it to YouTube tomorrow at 9:00 AM Singapore time."* Claude calls `create_video_from_script`, polls `get_render_status`, then `draft_post` + `schedule_post` with `confirm: true`.
 
-**Connecting a client** is documented for users on the public **Docs** page (`/docs`): personal key for Kiro, Claude Code, Cursor and VS Code; "Sign in with Necro" (OAuth) for ChatGPT and Claude. Every snippet, plus a prompt users paste into their coding agent so it sets the connection up itself, uses the live endpoint `https://necro.malitos.tech/api/mcp` (`MCP_URL` in `frontend/lib/copy.ts`), never the address the page happens to be opened on.
+**Connecting a client** is documented for users on the public **Docs** page (`/docs`): personal key for Kiro, Claude Code, Cursor, Grok CLI and VS Code; "Sign in with Necro" (OAuth) for ChatGPT, Claude and Grok (web custom connector at grok.com/connectors). Every snippet, plus a prompt users paste into their coding agent so it sets the connection up itself, uses the live endpoint `https://necro.malitos.tech/api/mcp` (`MCP_URL` in `frontend/lib/copy.ts`), never the address the page happens to be opened on.
 
 **MCP keys in Settings:** create (shown once), revoke, and **delete** a revoked key for good (`apiKeys.remove`, which also deletes its usage rows; an active key must be revoked first).
 
@@ -429,9 +429,9 @@ flowchart LR
 
 - **Home** (`/dashboard`, where sign-in lands; the logo always goes to the landing page `/`): a live overview of your feeds, unread and risen posts, your posts (up next and recent), connected accounts and AI tools used today, with a getting-started checklist and alerts that link to where you fix things (`backend/convex/dashboard.ts`).
   - **Activity chart:** one metric at a time (New articles · AI tools used · Posts sent · MCP calls), the 14-day total, the change against the week before and a smooth line (`dashboard.activity`, UTC days). It reads only small rows (`kindredIndex`, `publishes`, `aiUsage`, `mcpUsage`), never article HTML, so big accounts stay under Convex's per-query read limit. If it ever fails, the rest of Home still renders (`useQueries` returns the error instead of throwing).
-  - **MCP keys & usage:** calls per day, active / can-post / revoked-or-expired counts, and each active key with scope, last use, expiry and its calls in 14 days. Calls through OAuth connections (ChatGPT, Claude) are not counted yet.
+  - **MCP keys & usage:** calls per day, active / can-post / revoked-or-expired counts, and each active key with scope, last use, expiry and its calls in 14 days. Calls through OAuth connections (ChatGPT, Claude, Grok) are not counted yet.
   - **Charts** are dependency-free SVG (`frontend/components/home/Charts.tsx`): monotone curves that never overshoot, a soft fill, round axis steps, a crosshair tooltip and a short draw-in that respects reduced motion.
-- **Witching Hour** (`/calendar`): a month calendar and live timeline of every post. **Schedule for later** from Resurrect, or **New post** to upload JPG/PNG or MP4/MOV/WebM, write a caption or press **Write with AI**, pick accounts, and post now or at a time. Connected LinkedIn, YouTube and TikTok (video + choices) post on their own at that time (Convex scheduler); other platforms become **reminders** when auto-post is not available (`backend/convex/social.ts`, `socialNode.ts`, `captionNode.ts`).
+- **Witching Hour** (`/calendar`): a month calendar and live timeline of every post. **Schedule for later** from Resurrect, or **New post** to upload JPG/PNG or MP4/MOV/WebM, write a caption or press **Write with AI**, pick accounts, and post now or at a time. Connected LinkedIn, X, Instagram (JPEG feed), YouTube and TikTok (video + choices) post on their own at that time (Convex scheduler); Instagram Reels/video, non-JPEG Instagram images, TikTok images and any platform without a connection become **reminders** (`backend/convex/social.ts`, `socialNode.ts`, `captionNode.ts`).
 - **One post, once.** Every post carries a content key (`backend/lib/social/dedupe.ts`): one per article per platform, or the same caption and image per platform. While a post with that key is going out, waiting or posted, the same post is refused, checked inside the same Convex transaction that creates it (so two clicks or two tabs cannot both pass) and again by the scheduled job before sending. Resurrect locks its buttons live when a platform already has the article. Cancelled and failed posts can be retried. A post stuck "posting" for 15 minutes is marked failed (never retried automatically: the platform may already have it).
 - **Real time.** Every screen reads Convex live queries: a post scheduled in one tab, a reminder coming due, a cancel or an article read appears everywhere at once, without a reload. Time windows on Home ("rose today", "last 30 days") follow the page's clock, refreshed every minute.
 
