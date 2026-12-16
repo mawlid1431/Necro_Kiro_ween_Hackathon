@@ -20,29 +20,26 @@ function ticketOf(req: Request): string | null {
   return url.searchParams.get("ticket") ?? req.headers.get("x-necro-upload-ticket");
 }
 
-type AuthOk = { secret: string; userId: ReturnType<typeof verifyMediaTicket> extends infer T ? NonNullable<T>["userId"] : never; keyId: NonNullable<ReturnType<typeof verifyMediaTicket>>["keyId"]; convex: ReturnType<typeof convexServer> };
-type AuthFail = { error: Response };
-
-async function auth(req: Request): Promise<AuthOk | AuthFail> {
+async function auth(req: Request): Promise<{ ok: true; secret: string; userId: string; keyId: string; convex: ReturnType<typeof convexServer> } | { ok: false; response: Response }> {
   const ticket = ticketOf(req);
-  if (!ticket) return { error: json(401, { error: "UNAUTHORIZED", message: "Pass ticket= from upload_post_video (or X-Necro-Upload-Ticket)." }) };
+  if (!ticket) return { ok: false, response: json(401, { error: "UNAUTHORIZED", message: "Pass ticket= from upload_post_video (or X-Necro-Upload-Ticket)." }) };
   let secret: string;
   try {
     secret = serverSecret("MCP_SERVER_SECRET");
   } catch {
-    return { error: json(503, { error: "NOT_CONFIGURED", message: "The MCP server is not configured." }) };
+    return { ok: false, response: json(503, { error: "NOT_CONFIGURED", message: "The MCP server is not configured." }) };
   }
   const who = verifyMediaTicket(secret, ticket);
-  if (!who) return { error: json(401, { error: "UNAUTHORIZED", message: "Upload ticket expired or invalid. Call upload_post_video again." }) };
-  return { secret, userId: who.userId, keyId: who.keyId, convex: convexServer() };
+  if (!who) return { ok: false, response: json(401, { error: "UNAUTHORIZED", message: "Upload ticket expired or invalid. Call upload_post_video again." }) };
+  return { ok: true, secret, userId: who.userId, keyId: who.keyId, convex: convexServer() };
 }
 
 /** Start a chunked upload, or finish one. */
 export async function POST(req: Request): Promise<Response> {
   const a = await auth(req);
-  if ("error" in a) return a.error;
+  if (!a.ok) return a.response;
   const { secret, userId, keyId, convex } = a;
-  const k = { secret, userId, keyId };
+  const k = { secret, userId: userId as never, keyId: keyId as never };
 
   let body: Record<string, unknown>;
   try {
@@ -89,7 +86,7 @@ export async function POST(req: Request): Promise<Response> {
 /** One binary chunk (not base64): bridges into mcpVideo.chunk. */
 export async function PUT(req: Request): Promise<Response> {
   const a = await auth(req);
-  if ("error" in a) return a.error;
+  if (!a.ok) return a.response;
   const { secret, userId, keyId, convex } = a;
   const url = new URL(req.url);
   const uploadId = url.searchParams.get("uploadId") ?? "";
@@ -107,8 +104,8 @@ export async function PUT(req: Request): Promise<Response> {
   try {
     const result = await convex.mutation(api.mcpVideo.chunk, {
       secret,
-      userId,
-      keyId,
+      userId: userId as never,
+      keyId: keyId as never,
       uploadId,
       index,
       dataBase64,
