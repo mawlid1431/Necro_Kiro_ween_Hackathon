@@ -48,7 +48,7 @@ export async function POST(req: Request): Promise<Response> {
     const cfg = cloudinaryConfig();
     if (!cfg) throw new Error("Cloudinary is not configured on the website.");
     const publicId = `${folderFor(row.userId)}/render_${row._id}`;
-    const asset = await uploadAsset(cfg, new Blob([bytes], { type: "video/mp4" }), { resourceType: "video", publicId });
+    const asset = await uploadAsset(cfg, new Blob([Buffer.from(bytes)], { type: "video/mp4" }), { resourceType: "video", publicId });
     const stored = await convex.action(api.mcpVideoRenderNode.storeRendered, {
       secret,
       userId: row.userId,
