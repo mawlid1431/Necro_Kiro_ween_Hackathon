@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { Clock, Play } from "lucide-react";
-import { Dialog } from "@/components/ui/dialog";
 import { docs } from "@/lib/copy";
 
 type Video = { kind: "iframe"; src: string; thumb: string | null } | { kind: "file"; src: string; thumb: null };
@@ -36,69 +35,63 @@ function parseVideo(raw: string): Video | null {
   return null;
 }
 
-/** "Watch the tutorial" card at the top of Docs: a framed poster that opens the video in a player dialog. */
+/** "Watch the tutorial" at the top of Docs: real poster + inline player. Hidden until NEXT_PUBLIC_TUTORIAL_VIDEO_URL is set. */
 export function TutorialVideo() {
   const copy = docs.video;
-  const [open, setOpen] = useState(false);
+  const [playing, setPlaying] = useState(false);
   const video = parseVideo(copy.url);
+  if (!video) return null;
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => video && setOpen(true)}
-        disabled={!video}
-        aria-label={video ? copy.play : copy.soon}
-        className="group relative block aspect-video w-full overflow-hidden sm:aspect-[2/1] lg:aspect-[21/9] rounded-2xl border border-line bg-midnight text-left shadow-[var(--card-shadow)] ring-ecto-dim transition-[transform,box-shadow] focus-visible:ring-2 focus-visible:outline-none enabled:hover:-translate-y-0.5 enabled:hover:shadow-xl disabled:cursor-default"
-      >
-        {video?.thumb ? (
-          // eslint-disable-next-line @next/next/no-img-element -- remote video poster, no optimisation needed
-          <img src={video.thumb} alt="" className="absolute inset-0 size-full object-cover opacity-70 transition-opacity group-hover:opacity-85" />
+    <div className="overflow-hidden rounded-2xl border border-line bg-midnight shadow-[var(--card-shadow)]">
+      <div className="relative aspect-video w-full overflow-hidden bg-black sm:aspect-[2/1] lg:aspect-[21/9]">
+        {playing ? (
+          video.kind === "file" ? (
+            <video src={video.src} controls autoPlay playsInline className="absolute inset-0 size-full" />
+          ) : (
+            <iframe
+              src={video.src}
+              title={copy.title}
+              className="absolute inset-0 size-full"
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          )
         ) : (
-          <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgb(134_239_172/0.35),transparent_55%),radial-gradient(ellipse_at_80%_90%,rgb(134_239_172/0.18),transparent_50%)]" />
-        )}
-        <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-midnight/90 via-midnight/30 to-transparent" />
-
-        <span className="absolute inset-0 grid place-items-center">
-          <span className="grid size-16 place-items-center rounded-full bg-ecto text-on-ecto shadow-glow transition-transform group-enabled:group-hover:scale-110 sm:size-20">
-            <Play aria-hidden className="ml-1 size-7 fill-current sm:size-8" />
-          </span>
-        </span>
-
-        <span className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-4 sm:p-5">
-          <span className="min-w-0">
-            <span className="block text-overline font-bold tracking-wide text-ecto uppercase">{copy.overline}</span>
-            <span className="mt-1 block font-display text-h3 leading-tight font-bold text-white">{copy.title}</span>
-            <span className="mt-1 block text-meta text-white/75">{video ? copy.body : copy.soon}</span>
-          </span>
-          {copy.duration ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 text-[0.75rem] font-semibold text-white backdrop-blur">
-              <Clock aria-hidden className="size-3.5" /> {copy.duration}
+          <button
+            type="button"
+            onClick={() => setPlaying(true)}
+            aria-label={copy.play}
+            className="group absolute inset-0 block size-full text-left transition-[transform,box-shadow] focus-visible:ring-2 focus-visible:ring-ecto-dim focus-visible:outline-none"
+          >
+            {video.thumb ? (
+              // eslint-disable-next-line @next/next/no-img-element -- remote video poster, no optimisation needed
+              <img src={video.thumb} alt="" className="absolute inset-0 size-full object-cover opacity-80 transition-opacity group-hover:opacity-95" />
+            ) : (
+              <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_30%_20%,rgb(134_239_172/0.35),transparent_55%),radial-gradient(ellipse_at_80%_90%,rgb(134_239_172/0.18),transparent_50%)]" />
+            )}
+            <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-midnight/90 via-midnight/30 to-transparent" />
+            <span className="absolute inset-0 grid place-items-center">
+              <span className="grid size-16 place-items-center rounded-full bg-ecto text-on-ecto shadow-glow transition-transform group-hover:scale-110 sm:size-20">
+                <Play aria-hidden className="ml-1 size-7 fill-current sm:size-8" />
+              </span>
             </span>
-          ) : null}
-        </span>
-      </button>
-
-      {video ? (
-        <Dialog open={open} onOpenChange={setOpen} title={copy.title} className="max-w-4xl p-3 sm:p-4">
-          <div className="aspect-video w-full overflow-hidden rounded-lg bg-black">
-            {open ? (
-              video.kind === "file" ? (
-                <video src={video.src} controls autoPlay playsInline className="size-full" />
-              ) : (
-                <iframe
-                  src={video.src}
-                  title={copy.title}
-                  className="size-full"
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  allowFullScreen
-                  referrerPolicy="strict-origin-when-cross-origin"
-                />
-              )
-            ) : null}
-          </div>
-        </Dialog>
-      ) : null}
-    </>
+            <span className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-4 sm:p-5">
+              <span className="min-w-0">
+                <span className="block text-overline font-bold tracking-wide text-ecto uppercase">{copy.overline}</span>
+                <span className="mt-1 block font-display text-h3 leading-tight font-bold text-white">{copy.title}</span>
+                <span className="mt-1 block text-meta text-white/75">{copy.body}</span>
+              </span>
+              {copy.duration ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/50 px-2.5 py-1 text-[0.75rem] font-semibold text-white backdrop-blur">
+                  <Clock aria-hidden className="size-3.5" /> {copy.duration}
+                </span>
+              ) : null}
+            </span>
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
