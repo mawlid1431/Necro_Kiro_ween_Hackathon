@@ -11,7 +11,8 @@ export type ErrorCode =
   | "INVALID_INPUT"
   | "AI_UNAVAILABLE"
   | "FORBIDDEN"
-  | "CONFIRM_REQUIRED";
+  | "CONFIRM_REQUIRED"
+  | "NOT_CONFIGURED";
 
 const DIAGNOSES: Record<string, string> = {
   DNS: "This site's domain could not be found. It may have moved or shut down.",
