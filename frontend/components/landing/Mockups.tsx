@@ -80,7 +80,7 @@ export function ResurrectScreen() {
     <>
       <ScreenHeader title="Resurrect" sub="Posts in your voice" />
       <div className="mx-3 flex gap-1 border-b border-line pb-1.5">
-        {(["linkedin", "x", "instagram", "tiktok"] as const).map((p, i) => (
+        {(["linkedin", "x", "instagram", "tiktok", "youtube"] as const).map((p, i) => (
           <span key={p} className={cn("flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.5rem] font-semibold", i === 0 ? "bg-surface-muted text-ink" : "text-subtle")}>
             <PlatformIcon platform={p} brand={i === 0} className="size-2.5" />
           </span>
@@ -146,6 +146,16 @@ export function CalendarScreen() {
           <PlatformIcon platform="linkedin" brand className="size-3" />
           <span className="text-[0.5625rem] font-semibold text-ink">Posts automatically</span>
           <span className="ml-auto text-[0.5rem] text-subtle">Fri 09:00</span>
+        </div>
+        <div className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1">
+          <PlatformIcon platform="tiktok" brand className="size-3" />
+          <span className="text-[0.5625rem] font-semibold text-ink">Posts automatically</span>
+          <span className="ml-auto text-[0.5rem] text-subtle">Fri 12:30</span>
+        </div>
+        <div className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1">
+          <PlatformIcon platform="youtube" brand className="size-3" />
+          <span className="text-[0.5625rem] font-semibold text-ink">Posts automatically</span>
+          <span className="ml-auto text-[0.5rem] text-subtle">Sat 18:00</span>
         </div>
       </div>
     </>
