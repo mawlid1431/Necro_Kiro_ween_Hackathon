@@ -1,17 +1,21 @@
 import "server-only";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Resvg } from "@resvg/resvg-js";
-import ffmpegPath from "ffmpeg-static";
 import { parseRecipe, sceneSvg, type VideoRecipe } from "@backend/lib/media/videoRecipe";
+
+// Native addons + ffmpeg binary: load via createRequire so Turbopack never places .node files in ESM chunks.
+const require = createRequire(import.meta.url);
 
 /** Turn a validated recipe JSON into an MP4 buffer (vertical Shorts-ready). */
 export function renderRecipeToMp4(input: unknown): { bytes: Uint8Array; recipe: VideoRecipe; durationSec: number } {
   const parsed = parseRecipe(input);
   if (!parsed.ok) throw new Error(parsed.error);
   const { recipe, durationSec } = parsed;
+  const { Resvg } = require("@resvg/resvg-js") as typeof import("@resvg/resvg-js");
+  const ffmpegPath = require("ffmpeg-static") as string | null;
   if (!ffmpegPath) throw new Error("ffmpeg is not available on this server.");
 
   const dir = mkdtempSync(join(tmpdir(), "necro-render-"));

@@ -4,12 +4,27 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
-  // screenshot_page (MCP) runs a headless Chromium: keep these out of the bundle so their binaries ship as files.
-  serverExternalPackages: ["@sparticuz/chromium", "puppeteer-core"],
-  // The Chromium binary itself (bin/*.br) is read from disk at run time, so file tracing never sees it: ship it with
-  // the MCP route explicitly, or chromium.executablePath() finds nothing on Vercel and every screenshot fails.
+  // Native / binary deps must stay outside the Turbopack ESM graph (`.node` addons and ffmpeg binary).
+  serverExternalPackages: [
+    "@sparticuz/chromium",
+    "puppeteer-core",
+    "@resvg/resvg-js",
+    "@resvg/resvg-js-darwin-arm64",
+    "@resvg/resvg-js-darwin-x64",
+    "@resvg/resvg-js-linux-arm64-gnu",
+    "@resvg/resvg-js-linux-x64-gnu",
+    "@resvg/resvg-js-linux-x64-musl",
+    "@resvg/resvg-js-win32-x64-msvc",
+    "ffmpeg-static",
+  ],
+  // Chromium / Resvg / ffmpeg binaries are read from disk at run time — file tracing never sees require() of .node/.br.
   outputFileTracingIncludes: {
     "/api/mcp": ["./node_modules/@sparticuz/chromium/bin/**/*"],
+    "/api/render/run": [
+      "./node_modules/@resvg/resvg-js/**/*",
+      "./node_modules/@resvg/resvg-js-linux-x64-gnu/**/*",
+      "./node_modules/ffmpeg-static/**/*",
+    ],
   },
   // Dev only: lets a temporary cloudflared tunnel (used to test MCP OAuth with ChatGPT, Claude or MCP Inspector)
   // load dev assets and the HMR socket. Has no effect on production builds.
