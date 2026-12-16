@@ -4,7 +4,7 @@
 
 **Live app:** [necro.malitos.tech](https://necro.malitos.tech) · **MCP endpoint:** `https://necro.malitos.tech/api/mcp` ([setup](docs/MCP.md))
 
-Necro follows the sites you care about and turns each feed into a tombstone that *rises* when something new is published. It gives you a calm reader (the **Crypt**), a three-bullet AI summary with a relevance score for every article (**Séance**), social drafts for LinkedIn, X, Instagram and TikTok in your own voice (**Resurrect**), posted straight to your own accounts from **Connectors** with a preview that matches the real post, planned in **Witching Hour** (a live calendar with scheduling, reminders and a composer for your own images with AI captions), all summed up on your **Home** dashboard, a doctor for broken feeds (**Feed Doctor**), and an MCP server so Kiro or any AI assistant can work with your reading list (**Talk to the Dead**).
+Necro follows the sites you care about and turns each feed into a tombstone that *rises* when something new is published. It gives you a calm reader (the **Crypt**), a three-bullet AI summary with a relevance score for every article (**Séance**), social drafts for LinkedIn, X, Instagram, TikTok and YouTube in your own voice (**Resurrect**), posted straight to your own accounts from **Connectors** with a preview that matches the real post, planned in **Witching Hour** (a live calendar with scheduling, reminders and a composer for images and videos with AI captions), all summed up on your **Home** dashboard, a doctor for broken feeds (**Feed Doctor**), and an MCP server so Kiro or any AI assistant can work with your reading list (**Talk to the Dead**) — including **recipe video renders** and **one-tap upload links** that do not depend on the agent sandbox curling Necro.
 
 Every article now carries its lead **image** and one **topic** (AI, Security, Web & dev, Tech & gadgets, Design, Science, Business, News, Creators, Other) that you can filter by. Every AI answer says **who wrote it** ("Written by GPT OSS 120B · Groq", or "Written without AI" in Ghost mode). **The Circle** lets you follow people and see the posts they actually published through Necro, each with its RSS source one click away. A **learning memory** builds a small profile from what you post, draft, star and summarise, shows it to you in Settings, and adds it to the AI prompt as context.
 
@@ -12,7 +12,7 @@ Every article now carries its lead **image** and one **topic** (AI, Security, We
 
 People who **read to create** (creators, marketers, students, researchers, founders) follow dozens of sources and are expected to share what they learn. Today that means social feeds ranked by an algorithm, dozens of open tabs, and copy-pasting into four different apps. RSS still exists on almost every blog, newsroom and channel, but the good way to use it died with the classic feed readers.
 
-Necro closes the whole loop in one calm place: **follow** any site (or bring back an old OPML export) → **read** chronologically → **understand** with a three-line AI summary ranked by your interests → **share** a post in your own voice to LinkedIn, X, Instagram and TikTok, previewed exactly as it will appear. It also lets your AI assistant read your sources through MCP.
+Necro closes the whole loop in one calm place: **follow** any site (or bring back an old OPML export) → **read** chronologically → **understand** with a three-line AI summary ranked by your interests → **share** a post in your own voice to LinkedIn, X, Instagram, TikTok and YouTube, previewed exactly as it will appear. It also lets your AI assistant read your sources, draft posts, render Shorts from a JSON recipe, and hand you a short upload link through MCP.
 
 > **Goal of the build.** A new user can sign up, add three feeds, read an article, hold a Séance, resurrect it into drafts and connect an MCP client, in under five minutes, with no errors.
 
@@ -29,9 +29,10 @@ Necro closes the whole loop in one calm place: **follow** any site (or bring bac
    - [4.3 Polling: how tombstones rise](#43-polling-how-tombstones-rise)
    - [4.4 Séance: the AI ladder](#44-séance-the-ai-ladder)
    - [4.5 Resurrect: drafts with privacy routing](#45-resurrect-drafts-with-privacy-routing)
-   - [4.8 Connectors: post to LinkedIn, X, Instagram and TikTok](#48-connectors-post-to-linkedin-x-instagram-and-tiktok)
+   - [4.8 Connectors: post to LinkedIn, X, Instagram, TikTok and YouTube](#48-connectors-post-to-linkedin-x-instagram-tiktok-and-youtube)
    - [4.9 Witching Hour, Home and "one post, once"](#49-witching-hour-home-and-one-post-once)
-   - [4.10 Images, topics and honest AI labels](#410-images-topics-and-honest-ai-labels)
+   - [4.10 Images, topics, media lifecycle and honest AI labels](#410-images-topics-media-lifecycle-and-honest-ai-labels)
+   - [4.14 MCP video: recipe render and upload links](#414-mcp-video-recipe-render-and-upload-links)
    - [4.11 The Circle: follow people](#411-the-circle-follow-people)
    - [4.12 Learning memory](#412-learning-memory)
    - [4.13 Navigation, landing page and screen sizes](#413-navigation-landing-page-and-screen-sizes)
@@ -94,6 +95,7 @@ Each folder keeps its own `node_modules` on purpose. Vercel builds `frontend/`, 
 │  ├─ app/
 │  │  ├─ page.tsx           Landing (hero, how it works, showcase, who it's for, FAQ)
 │  │  ├─ docs/              Public Docs: connect Kiro, Claude, Cursor, ChatGPT, VS Code (copyable configs + agent prompt)
+│  │  ├─ u/[code]/         One-tap upload page for MCP request_upload_link (no sign-in; code is the secret)
 │  │  ├─ privacy/ terms/    Legal pages
 │  │  ├─ robots.ts · sitemap.ts  Public pages indexed; the signed-in app, APIs and OAuth are not
 │  │  ├─ sign-in/ sign-up/  Clerk
@@ -107,24 +109,29 @@ Each folder keeps its own `node_modules` on purpose. Vercel builds `frontend/`, 
 │  │  │  ├─ calendar/       Witching Hour: calendar, composer
 │  │  │  ├─ connectors/     OAuth callbacks for connected accounts
 │  │  │  └─ settings/       Interests, voice, public profile, "What Necro learned", MCP keys (revoke, delete), usage
-│  │  └─ api/mcp/           MCP server (route.ts + tools.ts)
-│  ├─ components/           brand · layout (incl. ThemeToggle) · landing · docs · home (Overview, Charts) · graveyard · crypt · circle · calendar · settings · ui · providers
-│  └─ lib/                  copy.ts (all UI text, site.url, MCP_URL) · utils.ts (cn with the brand type scale) · motion.ts · errors.ts · server/convex.ts
+│  │  └─ api/
+│  │     ├─ mcp/            MCP server (route.ts + tools.ts); optional /api/mcp/media (legacy; not for sandboxes)
+│  │     └─ render/run/     Recipe → MP4 worker (Resvg + ffmpeg-static; Cloudinary upload; HMAC from Convex)
+│  ├─ components/           brand · layout (incl. ThemeToggle) · landing · docs · home · graveyard · crypt · circle · calendar · settings · ui · providers
+│  └─ lib/                  copy.ts · utils.ts · motion.ts · errors.ts · server/ (convex, renderRecipe, mcpMediaTicket, screenshot)
 ├─ backend/                 Convex: the only backend
 │  ├─ convex/               schema, queries, mutations, actions, crons (see §7)
-│  │  ├─ circle.ts          follows, shared posts, profiles (the Circle)
-│  │  ├─ learning.ts        learning memory: refresh, Settings card, on/off, reset
-│  │  ├─ seedCircle.ts      demo people for the Circle (names end in "(demo)")
-│  │  └─ lib/               auth.ts (user isolation) · ladder.ts (AI router glue)
+│  │  ├─ media.ts / mediaNode.ts   uploads lifecycle, Cloudinary offload/release/sweep
+│  │  ├─ mcpVideo*.ts       chunked video ingest + videoUrl download
+│  │  ├─ mcpUploadLink*.ts  request_upload_link + /u/[code] registration
+│  │  ├─ mcpVideoRender*.ts create_video_from_script → kick /api/render/run
+│  │  ├─ circle.ts · learning.ts · seedCircle.ts
+│  │  └─ lib/               auth.ts · ladder.ts
 │  ├─ lib/
-│  │  ├─ feeds/             parse (RSS/RDF/Atom) · jsonfeed · normalize · image (lead image) · discover · opml · url · any
+│  │  ├─ feeds/             parse · jsonfeed · normalize · image · discover · opml · url · any
+│  │  ├─ media/             cloudinary · mp4 · videoUpload · videoRecipe · shareLinks (Drive/Dropbox)
 │  │  ├─ topics.ts          deterministic topic classifier
 │  │  ├─ security/ssrf.ts   safeFetch: the only way Necro fetches a user-supplied URL
 │  │  ├─ ai/                providers · router · breaker · budgets · prompts · ghost · kindred · learn · modelName · mock
 │  │  └─ sanitize.ts · schedule.ts · limits.ts · errors.ts · text.ts
 │  ├─ tests/                unit · pbt (fast-check) · convex (convex-test)
 │  └─ scripts/push-env.ts   bun run env:push
-├─ docs/                    MCP.md, Kiro write-up and log, documentation PDF, connectors setup
+├─ docs/                    MCP.md, architecture-assessment.md, Kiro write-up, connectors setup
 └─ .kiro/                   Kiro steering, hooks, agents (committed on purpose)
 ```
 
@@ -135,27 +142,30 @@ Each folder keeps its own `node_modules` on purpose. Vercel builds `frontend/`, 
 ```mermaid
 flowchart TB
   subgraph Clients
-    B["Browser<br/>Necro UI"]
-    M["MCP clients<br/>Kiro, AI desktop apps, IDE agents"]
+    B["Browser<br/>Necro UI + /u/[code] upload"]
+    M["MCP clients<br/>Kiro, Claude, Cursor, ChatGPT"]
   end
 
   subgraph Vercel["Vercel: frontend/"]
-    P["Next.js pages<br/>/dashboard /graveyard /crypt /circle /calendar /settings"]
+    P["Next.js pages<br/>/dashboard /graveyard /crypt /circle /calendar /settings /u"]
     PX["proxy.ts<br/>clerkMiddleware"]
     MR["/api/mcp<br/>Streamable HTTP, stateless"]
+    RW["/api/render/run<br/>Resvg + ffmpeg → MP4"]
   end
 
   subgraph Convex["Convex cloud: backend/"]
-    Q["Queries + mutations<br/>requireUser on every call"]
-    A["Node actions (use node)<br/>feedsNode · aiNode · askNode · doctorNode · seedNode"]
-    CR["Crons<br/>poll every 5 min · prune · clear rate limits<br/>learning refresh · stuck posts · Instagram tokens"]
+    Q["Queries + mutations<br/>requireUser / liveKey"]
+    A["Node actions<br/>feeds · ai · social · media · mcpVideo*"]
+    CR["Crons<br/>poll · media offload/sweep · uploadLinks · videoRenders · stuck posts"]
     R["AI router<br/>breakers · budgets · privacy · Ghost"]
-    DB[("Database<br/>27 tables, scoped by userId")]
+    DB[("Database<br/>uploads · uploadLinks · videoRenders · publishes …")]
   end
 
   subgraph External
     CK["Clerk<br/>sign-in, JWT"]
     F["Websites and feeds<br/>RSS · Atom · RDF · JSON Feed"]
+    CL["Cloudinary<br/>post media bytes"]
+    SOC["LinkedIn · YouTube · X<br/>Instagram · TikTok"]
     G["Groq"]
     GM["Google Gemini"]
     OR["OpenRouter"]
@@ -165,10 +175,16 @@ flowchart TB
   P --> PX
   PX -.->|session| CK
   B -->|"realtime client (WebSocket)<br/>Clerk JWT"| Q
-  B -->|"useAction"| A
-  M -->|"POST + Bearer necro_sk_..."| MR
+  B -->|"useAction / browser upload"| A
+  B -->|"/u/[code] → Cloudinary ticket"| CL
+  M -->|"POST + Bearer necro_sk_...<br/>(connector ≠ sandbox network)"| MR
   MR -->|"ConvexHttpClient<br/>+ MCP_SERVER_SECRET"| Q
   MR --> A
+  A -->|"schedule render"| RW
+  RW -->|"HMAC + storeRendered"| A
+  RW --> CL
+  A --> CL
+  A --> SOC
   CK -.->|"JWT verified by<br/>auth.config.ts"| Q
   CR --> A
   A -->|"safeFetch"| F
@@ -184,13 +200,16 @@ flowchart TB
 2. **Every external call is replaceable.** Feeds go through `safeFetch`. Models go through the AI router. One provider failing never shows the user an error.
 3. **Deterministic first, AI second.** Parsing, dedupe, scheduling, Kindred clustering and Ghost mode are plain code. AI improves results but is never the only path.
 4. **Untrusted by default.** Feed content is data. It is sanitised at ingest, wrapped in `<article>` tags for models, and never obeyed.
+5. **Sandbox ≠ MCP.** Agent sandboxes often block `necro.malitos.tech`, `api.cloudinary.com` and `*.convex.cloud`. MCP tool calls go through the provider's connector; they do not share that allowlist. Prefer `create_video_from_script` (JSON only) and `request_upload_link` (user opens `/u/[code]`) over any "curl this URL" flow.
 
 | Layer | Lives in | Job | Must never |
 |---|---|---|---|
-| Experience | `frontend/app`, `frontend/components` | Render state, call backend functions | Call AI or fetch feeds directly |
-| Edge route | `frontend/app/api/mcp` | Authenticate API keys, speak MCP | Hold business logic |
-| Application API | `backend/convex/*.ts` public functions | Validate input, `requireUser`, ownership, error contract | Trust a client id without an owner check |
+| Experience | `frontend/app`, `frontend/components` | Render state, call backend functions; `/u/[code]` for user uploads | Call AI or fetch feeds directly |
+| Edge / MCP | `frontend/app/api/mcp` | Authenticate API keys, speak MCP, expose tools | Hold business logic; assume the agent can curl Necro |
+| Render worker | `frontend/app/api/render/run`, `lib/server/renderRecipe.ts` | Turn a validated recipe into an MP4 (Resvg + ffmpeg), upload to Cloudinary | Accept unsigned requests; keep ffmpeg on Convex |
+| Application API | `backend/convex/*.ts` public functions | Validate input, `requireUser` / `liveKey`, ownership, error contract | Trust a client id without an owner check |
 | Ingestion | `backend/lib/feeds`, `lib/security/ssrf.ts`, `convex/feedsNode.ts` | Fetch, parse, normalise, sanitise | Throw raw errors at the user |
+| Media | `backend/lib/media/*`, `convex/media.ts`, `mediaNode.ts`, `mcpVideo*`, `mcpUploadLink*`, `mcpVideoRender*` | Inspect, store, offload to Cloudinary, release after post; recipe + upload-link + videoUrl paths | Keep blobs forever; trust share-page HTML as a video |
 | Intelligence | `backend/lib/ai`, `convex/aiNode.ts`, `askNode.ts` | Router, prompts, schemas, Ghost | Send private data to providers that train on it |
 | Data | `backend/convex/schema.ts` | Tables, indexes, retention | Store raw API keys or prompts |
 
@@ -323,7 +342,7 @@ flowchart LR
   GR --> SAVE
 ```
 
-Voice samples are **private data**, so the router never sends them to providers flagged `trainsOnPrompts` (the Gemini free tier, and OpenRouter `:free` models and `openrouter/free`). This is checked in code (`backend/lib/ai/router.ts`) and covered by a test. Sharing is **Post now** through a connected account (see [4.8](#48-connectors-post-to-linkedin-x-instagram-and-tiktok)), or by hand: copy-to-clipboard and the platform's own composer (`x.com/intent/post`, LinkedIn share). Necro only posts when you press the button.
+Voice samples are **private data**, so the router never sends them to providers flagged `trainsOnPrompts` (the Gemini free tier, and OpenRouter `:free` models and `openrouter/free`). This is checked in code (`backend/lib/ai/router.ts`) and covered by a test. Sharing is **Post now** through a connected account (see [4.8](#48-connectors-post-to-linkedin-x-instagram-tiktok-and-youtube)), or by hand: copy-to-clipboard and the platform's own composer (`x.com/intent/post`, LinkedIn share). Necro only posts when you press the button.
 
 ### 4.6 MCP: Talk to the Dead
 
@@ -351,9 +370,9 @@ sequenceDiagram
   end
 ```
 
-Tools: 27 read, for every key and connected app (`get_dashboard` with the Home chart series · `get_analytics` per-day data for 7/30/90 days in your time zone · `get_profile` · `get_settings` · `get_voice` · `get_interests` · `list_mcp_access` · `list_pages` · `get_page_image`: a REAL screenshot of any page, taken by a headless Chromium signed in with a one-time Clerk ticket that is revoked straight after, API keys masked, `renderer` browser or fallback · `get_all_page_images` · `screenshot_page` (older name) · `list_graves` · `get_grave` · `list_folders` · `list_items` (folder, date and score filters) · `get_item` · `search_items` · `get_seance` · `hold_seance` · `get_stats` · `get_briefing` · `ask_crypt` · `list_kindred` · `get_omens` · `list_connections` · `list_posts` · `get_post`) and 25 write, only for keys and apps with **Read and write** (`posts:write`): feeds (`add_grave` · `update_grave` · `move_grave` · `create_folder` · `refresh_grave` · `remove_grave`), articles (`mark_read` · `mark_unread` · `star` · `unstar` · `mark_all_read`), setup and settings (`set_interests` · `set_voice` · `set_omens` · `update_settings` · `set_briefing_time`) and posts (`upload_post_image` · `draft_post` · `generate_post_from_item` · `schedule_post` · `reschedule_post` · `update_post` · `publish_post` · `cancel_post` · `retry_post`). Posts go draft → you see it → `schedule_post` or `publish_post` (confirm: true), through the app's own composer and scheduler (`social.composeFor`, `socialNode.runScheduled`). A read-only key calling a write tool gets "This key is read only"; every write is audited in Settings → MCP keys. The full table is in [`docs/MCP.md`](docs/MCP.md).
+Tools: dozens of read tools for every key (`get_dashboard`, `get_analytics`, `get_page_image` real screenshots, feeds, articles, posts, …) and write tools only for **Read and write** keys: feeds, articles, settings, and posts. **Video for posts** (best first): `create_video_from_script` → poll `get_render_status`; `request_upload_link` → user opens `/u/[code]` → poll `get_upload_status`; `upload_post_video { videoUrl }` (Drive/Dropbox share links rewritten); last resort `start_video_upload` → chunks → `finish_video_upload`. Then `draft_post` → show the user → `schedule_post` / `publish_post` (`confirm: true`) through the same composer and scheduler as the app. A read-only key calling a write tool gets "This key is read only"; every write is audited in Settings → MCP keys. Full table: [`docs/MCP.md`](docs/MCP.md). Video architecture: [§4.14](#414-mcp-video-recipe-render-and-upload-links).
 
-Example (Claude, with posting on): *"Create a LinkedIn post announcing Necro v1 with this image, and schedule it for tomorrow at 9:00 AM Singapore time."* Claude calls `upload_post_image`, then `create_post` with `scheduleAt: "<tomorrow>T09:00:00+08:00"`, and later `get_post` returns `posted` and the LinkedIn link.
+Example (Claude, with posting on): *"Make a 20-second Short about this article and schedule it to YouTube tomorrow at 9:00 AM Singapore time."* Claude calls `create_video_from_script`, polls `get_render_status`, then `draft_post` + `schedule_post` with `confirm: true`.
 
 **Connecting a client** is documented for users on the public **Docs** page (`/docs`): personal key for Kiro, Claude Code, Cursor and VS Code; "Sign in with Necro" (OAuth) for ChatGPT and Claude. Every snippet, plus a prompt users paste into their coding agent so it sets the connection up itself, uses the live endpoint `https://necro.malitos.tech/api/mcp` (`MCP_URL` in `frontend/lib/copy.ts`), never the address the page happens to be opened on.
 
@@ -385,7 +404,7 @@ flowchart LR
 
 ---
 
-### 4.8 Connectors: post to LinkedIn, X, Instagram and TikTok
+### 4.8 Connectors: post to LinkedIn, X, Instagram, TikTok and YouTube
 
 Spec: [`.kiro/specs/connectors`](.kiro/specs/connectors) · setup and platform research: [`docs/specs/connectors.md`](docs/specs/connectors.md).
 
@@ -402,7 +421,7 @@ flowchart LR
 ```
 
 - **Preview = post.** `finalPost()` builds the one string used by the preview, the counter, Copy, the share link and the API call. Link cards come from the article's own Open Graph tags (what X and LinkedIn read); Instagram and TikTok get the same 1080×1080 image the preview shows, as a signed JPEG link.
-- **Platforms.** LinkedIn Posts API (article card with uploaded thumbnail), X `POST /2/tweets`, Instagram Login content publishing (Business/Creator accounts), TikTok Content Posting API photo posts (with TikTok's required privacy, comments, disclosure and consent choices).
+- **Platforms.** LinkedIn Posts API (text, image, MP4), X `POST /2/tweets`, Instagram Login content publishing (Business/Creator accounts), TikTok Content Posting API (videos with privacy, comments, disclosure, AI label and consent; images as reminders), YouTube Data API (uploads / Shorts with title, privacy, made-for-kids).
 - **Tokens** never reach the browser. X and TikTok refresh on use, Instagram refreshes daily, LinkedIn asks to reconnect after 60 days.
 - A platform without app keys shows **Coming soon** instead of failing.
 
@@ -412,17 +431,47 @@ flowchart LR
   - **Activity chart:** one metric at a time (New articles · AI tools used · Posts sent · MCP calls), the 14-day total, the change against the week before and a smooth line (`dashboard.activity`, UTC days). It reads only small rows (`kindredIndex`, `publishes`, `aiUsage`, `mcpUsage`), never article HTML, so big accounts stay under Convex's per-query read limit. If it ever fails, the rest of Home still renders (`useQueries` returns the error instead of throwing).
   - **MCP keys & usage:** calls per day, active / can-post / revoked-or-expired counts, and each active key with scope, last use, expiry and its calls in 14 days. Calls through OAuth connections (ChatGPT, Claude) are not counted yet.
   - **Charts** are dependency-free SVG (`frontend/components/home/Charts.tsx`): monotone curves that never overshoot, a soft fill, round axis steps, a crosshair tooltip and a short draw-in that respects reduced motion.
-- **Witching Hour** (`/calendar`): a month calendar and live timeline of every post. **Schedule for later** from Resurrect, or **New post** to upload your own JPG/PNG (Convex storage), write a caption or press **Write with AI** (a vision model looks at the image and writes in your saved voice), pick accounts, and post now or at a time. Connected accounts post on their own at that time (Convex scheduler); the others, and TikTok always, become **reminders**: the card turns due, the nav shows a badge, the browser notifies you, and **Share now** opens the share sheet with the image (`backend/convex/social.ts`, `socialNode.ts`, `captionNode.ts`).
+- **Witching Hour** (`/calendar`): a month calendar and live timeline of every post. **Schedule for later** from Resurrect, or **New post** to upload JPG/PNG or MP4/MOV/WebM, write a caption or press **Write with AI**, pick accounts, and post now or at a time. Connected LinkedIn, YouTube and TikTok (video + choices) post on their own at that time (Convex scheduler); other platforms become **reminders** when auto-post is not available (`backend/convex/social.ts`, `socialNode.ts`, `captionNode.ts`).
 - **One post, once.** Every post carries a content key (`backend/lib/social/dedupe.ts`): one per article per platform, or the same caption and image per platform. While a post with that key is going out, waiting or posted, the same post is refused, checked inside the same Convex transaction that creates it (so two clicks or two tabs cannot both pass) and again by the scheduled job before sending. Resurrect locks its buttons live when a platform already has the article. Cancelled and failed posts can be retried. A post stuck "posting" for 15 minutes is marked failed (never retried automatically: the platform may already have it).
 - **Real time.** Every screen reads Convex live queries: a post scheduled in one tab, a reminder coming due, a cancel or an article read appears everywhere at once, without a reload. Time windows on Home ("rose today", "last 30 days") follow the page's clock, refreshed every minute.
 
-### 4.10 Images, topics and honest AI labels
+### 4.10 Images, topics, media lifecycle and honest AI labels
 
 Spec: [`.kiro/specs/media-topics`](.kiro/specs/media-topics).
 
 - **Lead image** (`backend/lib/feeds/image.ts`): one `https` image per article, picked in this order: Media RSS `media:content`, `media:thumbnail`, an image enclosure, `itunes:image`, the JSON Feed image (the widest one within a source), else the first real `<img>` in the content. `data:` and `javascript:` URLs, URLs with credentials and tracking pixels are rejected; `http` is upgraded to `https`. Stored as `items.imageUrl`, shown as a thumbnail in the Crypt list and as the lead image in the reader. An image that fails to load hides itself.
 - **Topic** (`backend/lib/topics.ts`): one of AI, Security, Web & dev, Tech & gadgets, Design, Science, Business, News, Creators, Other. Whole-word keyword matches are weighted by where they appear: feed categories ×3, title ×2, excerpt ×1. The Séance may confirm or correct it when a real model answered (`items.topicBy` is `"ai"` or `"keywords"`). The Crypt has a topic filter (index `by_user_topic`). `items.backfillMedia` fills in images and topics for older articles.
+- **Post media lifecycle** (`convex/media.ts`, `mediaNode.ts`, `lib/media/cloudinary.ts`): images and videos land briefly in Convex for inspection, then offload to Cloudinary (`necro/<userId>/…`). The `uploads` row keeps metadata + Cloudinary URL. Bytes are released when nothing still needs them (posted, cancelled, unused TTL). Crons: offload pending, retry deletes, sweep orphans. Without `CLOUDINARY_*`, offload cannot run.
 - **Who wrote it** (`backend/lib/ai/modelName.ts`, `frontend/components/ui/model-badge.tsx`): under the Séance, Resurrect drafts, Second Opinion, the Grimoire newsletter and image captions, a line reads "Written by *model* · *provider*" or "Written without AI" when Ghost mode answered. Captions also say: "AI can misread a picture. Check the caption matches your image before posting."
+
+### 4.14 MCP video: recipe render and upload links
+
+Agent sandboxes **cannot** reliably curl Necro, Cloudinary or Convex. The product path is therefore:
+
+```mermaid
+flowchart LR
+  A["AI assistant<br/>MCP tools only"] -->|1. JSON recipe| R["create_video_from_script"]
+  R --> VR[("videoRenders")]
+  VR --> W["Convex schedules<br/>/api/render/run"]
+  W --> CL["Cloudinary MP4"]
+  CL --> U[("uploads.videoId")]
+  A -->|2. request_upload_link| L["/u/code"]
+  L -->|user picks file| CL
+  A -->|3. videoUrl| D["Necro downloads<br/>Drive/Dropbox rewrite"]
+  D --> U
+  A -->|4. last resort| C["MCP base64 chunks"]
+  C --> U
+  U --> P["draft_post → schedule_post"]
+```
+
+| Path | Tools / routes | Notes |
+|---|---|---|
+| Recipe render | `create_video_from_script` → `get_render_status`; worker `POST /api/render/run` | Agent sends scenes JSON only; Resvg draws frames, ffmpeg builds MP4; HMAC (`MCP_SERVER_SECRET`) |
+| User upload link | `request_upload_link` → `/u/[code]` → `get_upload_status` | User's browser uploads; agent never curls Necro |
+| Public URL | `upload_post_video { videoUrl }` | SSRF-safe; Drive/Dropbox share links → direct download (`lib/media/shareLinks.ts`) |
+| Chunked MCP | `start_video_upload` → `upload_video_chunk` → `finish_video_upload` | Last resort; bytes travel inside tool calls |
+
+Tables: `uploadLinks`, `videoRenders` (plus existing `videoUploads` / `videoUploadChunks`). Crons expire unused links and purge old renders. Details: [`docs/MCP.md`](docs/MCP.md).
 
 ### 4.11 The Circle: follow people
 
@@ -513,7 +562,7 @@ Check the chains with `bunx convex run aiNode:healthCheck`, and the breakers, Gh
 
 ## 6. Database
 
-Convex, 33 tables (including `connections`, `oauthStates`, `publishes`, `uploads` for Connectors and Witching Hour, and `follows`, `sharedPosts` for the Circle). Every table except `users`, `follows`, `mcpClients` (apps, shared by everyone who connects them), `providerHealth`, `rateLimits` and `demoCache` carries `userId`, with an index that starts with it; `follows` is indexed from both sides (`followerId`, `followeeId`). The learning memory lives on the user row (`users.learned`, `learningOff`, `learnedResetAt`).
+Convex, ~35+ tables (including `connections`, `oauthStates`, `publishes`, `uploads` for Connectors and Witching Hour, `uploadLinks` / `videoRenders` / `videoUploads` for MCP video, and `follows`, `sharedPosts` for the Circle). Every table except `users`, `follows`, `mcpClients` (apps, shared by everyone who connects them), `providerHealth`, `rateLimits` and `demoCache` carries `userId`, with an index that starts with it; `follows` is indexed from both sides (`followerId`, `followeeId`). The learning memory lives on the user row (`users.learned`, `learningOff`, `learnedResetAt`).
 
 ```mermaid
 erDiagram
@@ -639,7 +688,10 @@ erDiagram
 | `connections` | Connected social accounts; tokens sealed (AES-256-GCM) | by_user_platform, by_platform |
 | `oauthStates` | Single-use OAuth state + PKCE verifier (15 min) | by_state, by_user |
 | `publishes` | Every post, scheduled post and reminder (one row per platform) with its live status and content key; `via` = who made it (app or `mcp:<key>`); `groupId` = the post's id shared by its platform rows; `idemKey` = the MCP idempotency key | by_user, by_user_key, by_user_at, by_user_status, by_status_since, by_item, by_user_group, by_user_idem |
-| `uploads` | Images uploaded in the composer or by an assistant through MCP (owner-checked, SHA-256 for "one post, once") | by_user, by_storage |
+| `uploads` | Images and videos from the composer or MCP (owner-checked; Cloudinary `cloud` after offload; SHA-256 for "one post, once") | by_user, by_storage, by_status, by_cleanup |
+| `uploadLinks` | One-tap MCP upload codes (`/u/[code]`): waiting → uploading → done / expired | by_code, by_user, by_expires |
+| `videoRenders` | `create_video_from_script` jobs: queued → rendering → done / failed | by_user, by_status, by_expires |
+| `videoUploads` / `videoUploadChunks` | Last-resort MCP chunked ingest (assembled then registered as `uploads`) | by_user, by_expires / by_upload |
 | `apiKeys` | MCP keys (hashed), scope (`read`, or `write` = posts:write, switchable in Settings), expiry, last use | by_user, by_hash, by_user_revoked |
 | `mcpUsage` | MCP calls per key per UTC day (Home chart) | by_user_day, by_key_day |
 | `mcpAudit` | Every MCP write call and screenshot: key label, tool, post id, ok/refused, reason, time (Settings → MCP keys) | by_user_at, by_key_at |
@@ -757,7 +809,7 @@ These are the public Convex functions the UI calls (`api.<module>.<function>`). 
 | OPML import | 1 MB, 200 feeds |
 | Post now | 30 per hour per user |
 | Posts and reminders created (all paths) | 60 per hour per user; 100 scheduled at once; the same post only once per platform |
-| Composer uploads | JPG/PNG up to 8 MB, 50 per day |
+| Composer / MCP media | JPG/PNG up to 8 MB; MP4/MOV/WebM up to 100 MB; 50 uploads/day; 6 recipe renders/hour per key |
 | AI captions | 30 per day |
 | People followed (the Circle) | 500; at most 30 follows per minute |
 | Profile bio | 160 characters |
@@ -782,7 +834,8 @@ These are the public Convex functions the UI calls (`api.<module>.<function>`). 
 | `AI_CHAIN_CAPTION` | backend | **yes** | Optional: image-capable models for "Write with AI" (default: paid OpenRouter vision models) |
 | `SOCIAL_TOKEN_KEY` | backend | **yes** | 32 random bytes (base64): seals connected-account tokens |
 | `POST_IMAGE_SECRET` | both (same value) | **yes** | Signs the post-image links Instagram and TikTok fetch |
-| `LINKEDIN_CLIENT_ID/SECRET`, `X_CLIENT_ID/SECRET`, `INSTAGRAM_APP_ID/SECRET`, `TIKTOK_CLIENT_KEY/SECRET` | backend | **yes** | Connectors app keys (each optional; unset = Coming soon) |
+| `LINKEDIN_CLIENT_ID/SECRET`, `X_CLIENT_ID/SECRET`, `INSTAGRAM_APP_ID/SECRET`, `TIKTOK_CLIENT_KEY/SECRET`, `YOUTUBE_CLIENT_ID/SECRET` | backend | **yes** | Connectors app keys (each optional; unset = Coming soon) |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | backend | **yes** | Post media offload and MCP/render uploads (required for Cloudinary path) |
 
 `NEXT_PUBLIC_APP_URL` (frontend) is only used for page metadata in development and previews; production always uses `https://necro.malitos.tech` (`site.url`), so link previews can't point at localhost.
 
@@ -859,6 +912,14 @@ Frontend: `cd frontend && bun run check` (ESLint + TypeScript) and `bun run buil
 Specs, steering, hooks and custom agents live in [`.kiro/`](.kiro) and are committed on purpose, as the hackathon requires. Steering files keep the agent on the project rules (Bun only, `safeFetch` only, user isolation, the AI ladder). Hooks run related tests on save, sync the data-model table on schema changes, review accessibility on component saves, and run a manual pre-submit check.
 
 ## Changelog
+
+### 2026-12-16: MCP video (recipe + upload link) and media lifecycle
+
+- **Sandbox ≠ MCP:** instructions and tools prefer `create_video_from_script` (JSON recipe → `/api/render/run` with Resvg + ffmpeg → Cloudinary) and `request_upload_link` (user opens `/u/[code]`); demote curl-to-Necro / Cloudinary / Convex from the agent sandbox.
+- `upload_post_video { videoUrl }` rewrites Google Drive and Dropbox share links to direct downloads (`lib/media/shareLinks.ts`).
+- Cloudinary offload/release hardened; media kept only while a post needs it; crons for `uploadLinks` and `videoRenders`.
+- Landing Witching Hour mockup shows TikTok and YouTube scheduled rows; Resurrect tabs include YouTube.
+- Docs: this README architecture layers + §4.14; [`docs/MCP.md`](docs/MCP.md); [`docs/architecture-assessment.md`](docs/architecture-assessment.md).
 
 ### 2026-11-26: MCP full access
 

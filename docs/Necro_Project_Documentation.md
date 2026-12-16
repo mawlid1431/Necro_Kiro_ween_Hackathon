@@ -190,20 +190,21 @@ flowchart TD
 
 ```mermaid
 flowchart TB
-  BR["Browser<br/>Necro UI"]
-  MC["MCP clients<br/>Kiro, AI assistants"]
+  BR["Browser<br/>Necro UI + /u upload"]
+  MC["MCP clients<br/>Kiro, Claude, Cursor, ChatGPT"]
   CK["Clerk<br/>sign-in, JWT"]
 
   subgraph Vercel["Vercel: Next.js 16 (frontend/)"]
-    PG["Pages<br/>landing, dashboard, graveyard, crypt,<br/>circle, omens, calendar, settings"]
+    PG["Pages<br/>landing, dashboard, crypt, calendar, /u …"]
     MR["/api/mcp<br/>MCP server, Bearer key"]
+    RW["/api/render/run<br/>recipe → MP4"]
   end
 
   subgraph Convex["Convex cloud (backend/)"]
-    FN["Queries and mutations<br/>requireUser on every call"]
-    DB[("Database<br/>27 tables")]
-    AC["Node actions<br/>feeds, AI, social posting"]
-    CR["Crons and scheduler<br/>poll feeds every 5 min, scheduled posts,<br/>nightly learning, prune, stuck posts"]
+    FN["Queries and mutations<br/>requireUser / liveKey"]
+    DB[("Database<br/>uploads · videoRenders · uploadLinks …")]
+    AC["Node actions<br/>feeds, AI, social, media, MCP video"]
+    CR["Crons<br/>poll, media offload, uploadLinks, renders"]
     RT["AI router<br/>breakers, budgets, privacy filter"]
     GH["Ghost mode<br/>no-AI fallback"]
   end
@@ -213,18 +214,22 @@ flowchart TB
     GM["Google Gemini"]
     OR["OpenRouter"]
     WEB["Feeds on the web<br/>RSS, Atom, RDF, JSON Feed"]
-    SN["Social networks<br/>LinkedIn, X, Instagram, TikTok"]
+    CL["Cloudinary<br/>post media"]
+    SN["Social networks<br/>LinkedIn, YouTube, X, Instagram, TikTok"]
   end
 
   BR --> PG
   BR -.->|"sign in"| CK
   CK -.->|"JWT verified"| FN
-  MC -->|"JSON-RPC + key"| MR
-  BR -->|"live queries (WebSocket) and actions"| FN
+  MC -->|"JSON-RPC + key<br/>(connector ≠ sandbox)"| MR
+  BR -->|"live queries and actions"| FN
   MR --> FN
   FN <--> DB
   FN --> AC
   CR --> AC
+  AC -->|"schedule render"| RW
+  RW --> CL
+  AC --> CL
   AC --> RT
   RT -->|"all rungs failed"| GH
   RT --> GQ & GM & OR
@@ -237,6 +242,7 @@ flowchart TB
 - All business logic lives in Convex functions. The UI and the MCP route call the **same** functions, so behaviour is identical.
 - Every private record carries `userId`, and every function checks it. One user can never see another user's private data. The only data shown to other people is what they chose to publish (Covens collections and the Circle).
 - Network fetching happens only in Convex **actions** through one safe fetcher (section 12).
+- **Sandbox ≠ MCP:** assistants must not curl Necro/Cloudinary/Convex from their sandbox; prefer recipe render and `/u/[code]` upload links (README §4.14).
 - Every screen reads live Convex queries, so changes appear in every open tab without a reload. Checked in a browser: a new post by a followed person appears at the top of Following; starring 3 articles in one tab updated "What Necro learned" in another; a topic change updated the Crypt list.
 
 ---
@@ -486,21 +492,20 @@ flowchart TD
 
 ## 10. MCP server (talk to the dead)
 
-**Endpoint:** `POST /api/mcp` (Streamable HTTP). **Auth:** `Authorization: Bearer necro_sk_...` (personal key created in Settings, shown once, stored hashed). 60 calls per minute per key.
+**Endpoint:** `POST /api/mcp` (Streamable HTTP). **Auth:** `Authorization: Bearer necro_sk_...` (personal key created in Settings, shown once, stored hashed). 60 calls per minute per key. Full tool table: `docs/MCP.md`. Architecture layers: `README.md` §3 and §4.14.
 
-| Tool | What it does |
+| Tool (sample) | What it does |
 |---|---|
-| `list_graves` / `get_grave` | Feeds with title, status and unread count / one feed |
-| `list_items` / `get_item` / `search_items` | Articles, one article, search |
-| `get_seance` | Summary bullets and score |
-| `add_grave` | Summon a feed |
-| `get_stats` / `get_briefing` | Counts / a short briefing |
-| `ask_crypt` | Answer a question from your own articles, with citations |
-| `list_kindred` / `get_omens` | Same story across sources / topic alert matches |
+| `list_graves` / `get_grave` / `list_items` / `get_item` / `search_items` | Feeds and articles |
+| `get_seance` / `hold_seance` / `ask_crypt` | Summaries and Q&A from your Crypt |
+| `create_video_from_script` / `get_render_status` | JSON recipe → Necro renders an MP4 (no sandbox curl) |
+| `request_upload_link` / `get_upload_status` | Short `/u/[code]` link; the user picks the file in their browser |
+| `upload_post_video` / chunked upload tools | `videoUrl` (incl. Drive/Dropbox) or last-resort MCP chunks |
+| `draft_post` / `schedule_post` / `publish_post` | Same draft → confirm → schedule pipeline as the app |
 
-**Rules:** validate every argument with Zod; scope every call to the key's user; rate-limit per key; never return keys, tokens or other users' data. Web text is marked as untrusted content. Setup: `docs/MCP.md`.
+**Rules:** validate every argument with Zod; scope every call to the key's user (`liveKey`); rate-limit per key; never return keys, tokens or other users' data. Web text is marked as untrusted content. **Sandbox ≠ MCP:** do not ask the agent to curl Necro, Cloudinary or Convex — prefer recipe render and upload links.
 
-**Demo prompt:** *"What rose from my graveyard since yesterday? Summarise the best two and draft a LinkedIn post for the top one."*
+**Demo prompt:** *"What rose from my graveyard since yesterday? Summarise the best two, make a short vertical video about the top one, and draft a YouTube Short for tomorrow 9am Singapore."*
 
 ---
 
