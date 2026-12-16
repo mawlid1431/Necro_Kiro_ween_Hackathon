@@ -18,12 +18,11 @@ async function setup() {
   return { t, alice, aliceId };
 }
 
-/** A stored file registered to the user, like registerUpload does after a real upload. */
+/** A stored file registered to the user, like registerUpload does after a real upload. Returns its media id. */
 async function upload(t: ReturnType<typeof convexTest>, userId: Id<"users">, type: string, bytes = 1024) {
   return await t.run(async (ctx) => {
     const storageId = await ctx.storage.store(new Blob([new Uint8Array(bytes).fill(7)], { type }));
-    await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: bytes, createdAt: Date.now(), contentHash: `${type}-${bytes}` });
-    return storageId;
+    return await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: bytes, createdAt: Date.now(), contentHash: `${type}-${bytes}` });
   });
 }
 
@@ -54,8 +53,8 @@ describe("seed: Witching Hour sample posts", () => {
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(SAMPLE_VIDEO_SHA256);
     expect(bytes.subarray(4, 8).toString("ascii")).toBe("ftyp"); // MP4 header
 
-    const videoId = await t.run((ctx) => ctx.storage.store(new Blob([bytes], { type: "video/mp4" })));
-    await t.mutation(internal.seed.registerSampleVideo, { userId: aliceId, storageId: videoId, size: bytes.length });
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob([bytes], { type: "video/mp4" })));
+    const videoId = await t.mutation(internal.seed.registerSampleVideo, { userId: aliceId, storageId, size: bytes.length });
     expect(await t.query(internal.seed.sampleVideoFor, { userId: aliceId })).toBe(videoId);
     expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId, videoId })).toEqual({ created: 4, total: 4 });
     expect(await t.mutation(internal.seed.seedPosts, { userId: aliceId, videoId })).toEqual({ created: 0, total: 4 });

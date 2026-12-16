@@ -514,13 +514,16 @@ export default defineSchema({
 
   // Post media (images and videos) from the Witching Hour composer or MCP: the row id is the media id posts and drafts
   // use. The file lives on Cloudinary (`cloud`); `storageId` only while a file passes through Convex storage (the
-  // upload-link flows, or no Cloudinary keys). Deleted once no post needs it (convex/media.ts): the row stays as
-  // status "deleted" (a log line, no link) and is purged later.
+  // upload-link flows, or no Cloudinary keys). Deleted once no post needs it (convex/media.ts): "cleanup" while the
+  // Cloudinary delete is pending (not usable, retried until Cloudinary confirms the asset is gone), then "deleted"
+  // (a log line, no link), purged later. `kept` media (the user's library) is never deleted automatically.
   uploads: defineTable({
     userId: v.id("users"),
     storageId: v.optional(v.id("_storage")),
-    status: v.optional(v.union(v.literal("ready"), v.literal("deleted"))), // absent = ready
-    deletedAt: v.optional(v.number()),
+    status: v.optional(v.union(v.literal("ready"), v.literal("cleanup"), v.literal("deleted"))), // absent = ready
+    deletedAt: v.optional(v.number()), // when it stopped being usable (cleanup started)
+    kept: v.optional(v.boolean()),
+    cleanupError: v.optional(v.string()),
     format: v.optional(v.string()), // e.g. "mp4", "webm", "png" (Cloudinary's answer)
     contentType: v.string(),
     size: v.number(),
@@ -558,7 +561,9 @@ export default defineSchema({
   })
     .index("by_user", ["userId", "createdAt"])
     .index("by_storage", ["storageId"])
-    .index("by_created", ["createdAt"]),
+    .index("by_created", ["createdAt"])
+    .index("by_user_hash", ["userId", "contentHash"])
+    .index("by_status", ["status", "deletedAt"]),
 
   // A video an AI assistant sends in chunks over MCP (convex/mcpVideo.ts), for sandboxes that cannot reach the storage
   // upload URL. Chunks arrive in any order; finish_video_upload joins them into one stored file (an `uploads` row) and
@@ -628,7 +633,10 @@ export default defineSchema({
     jobId: v.optional(v.id("_scheduled_functions")),
     contentKey: v.optional(v.string()), // one post, once: see lib/social/dedupe.ts
     via: v.optional(v.string()), // who created it: absent = the app; "mcp:<key prefix>" = an AI assistant with a write key
-    postingSince: v.optional(v.number()), // when sending started (stuck-post sweep)
+    postingSince: v.optional(v.number()), // when sending started, or the last confirmation check (stuck-post sweep)
+    // The platform accepted the post but is still processing it (TikTok): it stays "posting", and its media is kept,
+    // until socialNode.confirmPublish sees the platform's final answer.
+    confirm: v.optional(v.object({ platformId: v.string(), since: v.number(), checks: v.number() })),
     // MCP posting: the rows of one create_post call share groupId (the first row's id) = the "postId" tools use;
     // idemKey is the caller's idempotency key, so a retried call returns the same post instead of a new one.
     groupId: v.optional(v.string()),

@@ -119,8 +119,8 @@ describe("cross-tenant isolation (app, signed in as another user)", () => {
     const { t, bob, aliceId, bobId, storageId } = await setup();
     // Bob cannot claim Alice's upload as his own, and ownership checks never hand it to him.
     await expect(bob.mutation(api.social.registerUpload, { storageId })).rejects.toThrow(/Already uploaded/);
-    expect(await t.query(internal.social.ownedUpload, { userId: bobId, storageId })).toBeNull();
-    expect((await t.query(internal.social.ownedUpload, { userId: aliceId, storageId }))?.userId).toBe(aliceId);
+    expect(await t.query(internal.social.ownedUpload, { userId: bobId, id: storageId })).toBeNull();
+    expect((await t.query(internal.social.ownedUpload, { userId: aliceId, id: storageId }))?.userId).toBe(aliceId);
   });
 });
 

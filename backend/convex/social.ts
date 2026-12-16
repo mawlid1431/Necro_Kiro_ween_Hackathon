@@ -35,8 +35,9 @@ import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/soci
 import { recordShared } from "./circle";
 import { editableError } from "../lib/social/postStatus";
 import { clip } from "../lib/text";
-import { afterUpload, factsOf, mediaRow, mediaUrl, ownedMedia, releaseLater, underDailyUploads, type MediaId } from "./media";
+import { afterUpload, factsOf, mediaRow, mediaUrl, ownedMedia, releaseLater, reuseInsteadOf, underDailyUploads, type MediaId } from "./media";
 import { checkPost } from "../lib/quality/check";
+import { cloudinaryConfig, cloudinaryExpected } from "../lib/media/cloudinary";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 export const PUBLISHES_PER_HOUR_PER_USER = 30;
@@ -322,10 +323,47 @@ export const finishPublish = internalMutation({
   handler: async (ctx, { publishId, ...rest }) => {
     const p = await ctx.db.get(publishId);
     if (!p) return;
-    await ctx.db.patch(publishId, { ...rest, finishedAt: Date.now() });
+    await ctx.db.patch(publishId, { ...rest, finishedAt: Date.now(), confirm: undefined });
     if (rest.status === "posted" && p.draftId) await ctx.db.patch(p.draftId, { status: "shared" });
     if (rest.status === "posted") await recordShared(ctx, publishId); // the Circle: exactly once, in this same transaction
     if (rest.status === "posted") await releaseLater(ctx, p.imageId);
+  },
+});
+
+// ---------- the platform has the post but has not confirmed it yet (TikTok processing) ----------
+
+/** How often a post the platform is still processing is checked, and for how long before it counts as failed. */
+export const CONFIRM_EVERY_MS = 60_000;
+export const CONFIRM_MAX_MS = 30 * 60_000;
+
+/** The platform accepted the post and is processing it: it stays "posting" (its media is kept) until confirmed. */
+export const awaitConfirm = internalMutation({
+  args: { publishId: v.id("publishes"), platformId: v.string(), note: v.optional(v.string()) },
+  handler: async (ctx, { publishId, platformId, note }) => {
+    const p = await ctx.db.get(publishId);
+    if (!p || p.status !== "posting") return;
+    const now = Date.now();
+    await ctx.db.patch(publishId, { confirm: { platformId, since: now, checks: 0 }, note, postingSince: now });
+    await ctx.scheduler.runAfter(CONFIRM_EVERY_MS, internal.socialNode.confirmPublish, { publishId });
+  },
+});
+
+/** Still processing: check again later. postingSince moves too, so the stuck-post sweep only acts if checks stop. */
+export const confirmLater = internalMutation({
+  args: { publishId: v.id("publishes") },
+  handler: async (ctx, { publishId }) => {
+    const p = await ctx.db.get(publishId);
+    if (!p || p.status !== "posting" || !p.confirm) return;
+    await ctx.db.patch(publishId, { confirm: { ...p.confirm, checks: p.confirm.checks + 1 }, postingSince: Date.now() });
+    await ctx.scheduler.runAfter(CONFIRM_EVERY_MS, internal.socialNode.confirmPublish, { publishId });
+  },
+});
+
+export const confirmRow = internalQuery({
+  args: { publishId: v.id("publishes") },
+  handler: async (ctx, { publishId }) => {
+    const p = await ctx.db.get(publishId);
+    return p && p.status === "posting" && p.confirm ? p : null;
   },
 });
 
@@ -612,6 +650,10 @@ export const generateUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
     const user = await requireUser(ctx);
+    // Production APP_URL without Cloudinary would park binaries in Convex forever — refuse that path.
+    if (cloudinaryExpected() && !cloudinaryConfig()) {
+      fail("NOT_CONFIGURED", "Cloudinary is not configured. Post media cannot be uploaded via Convex storage on this deployment.");
+    }
     await underDailyUploads(ctx, user._id);
     return await ctx.storage.generateUploadUrl();
   },
@@ -632,6 +674,8 @@ export const registerUpload = mutation({
       fail("INVALID_INPUT", isVideoType(type) ? "Videos can be up to 100 MB (MP4, MOV or WebM)." : "Use a JPG or PNG image up to 8 MB, or an MP4, MOV or WebM video up to 100 MB.");
     }
     if (await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", storageId)).unique()) fail("DUPLICATE", "Already uploaded.");
+    const same = await reuseInsteadOf(ctx, user._id, storageId, meta.sha256);
+    if (same) return { mediaId: same._id, url: await mediaUrl(ctx, same._id), contentType: same.contentType };
     const id = await ctx.db.insert("uploads", { userId: user._id, storageId, contentType: type, size: meta.size, createdAt: Date.now(), contentHash: meta.sha256 });
     await afterUpload(ctx, id, type);
     return { mediaId: id, url: await ctx.storage.getUrl(storageId), contentType: type };

@@ -15,7 +15,8 @@ export type Tokens = {
   accountId?: string; // some token endpoints return the account id
 };
 export type Profile = { accountId: string; username?: string; name?: string; avatarUrl?: string };
-export type Published = { postId: string; url?: string; note?: string };
+/** `pending`: the platform accepted the post but has not confirmed it yet; check later with this id (platformStatus). */
+export type Published = { postId: string; url?: string; note?: string; pending?: string };
 
 export class SocialError extends Error {
   constructor(public code: "AUTH_EXPIRED" | "NOT_CONFIGURED" | "PLATFORM" | "INVALID_INPUT", message: string) {
@@ -516,16 +517,27 @@ export async function publishTikTok(accessToken: string, title: string, descript
   const publishId = String((body.data as Json).publish_id);
   for (let i = 0; i < 12; i++) {
     await sleep(2500);
-    const s = await call("https://open.tiktokapis.com/v2/post/publish/status/fetch/", { method: "POST", headers, body: JSON.stringify({ publish_id: publishId }) });
-    const d = (s.body.data ?? {}) as Json;
-    if (d.status === "PUBLISH_COMPLETE") {
-      const ids = d.publicaly_available_post_id as unknown[] | undefined;
-      return { postId: ids?.length ? String(ids[0]) : publishId };
-    }
-    if (d.status === "FAILED") throw new SocialError("PLATFORM", `TikTok could not post it (${String(d.fail_reason ?? "failed")}).`);
+    const s = await tiktokPublishStatus(accessToken, publishId);
+    if (s.state === "done") return { postId: s.postId };
+    if (s.state === "failed") throw new SocialError("PLATFORM", `TikTok could not post it (${s.reason}).`);
   }
-  // Still processing: TikTok finishes on its side (it can take a few minutes).
-  return { postId: publishId, note: "processing" };
+  // Still processing: TikTok finishes on its side (it can take a few minutes); checked again later.
+  return { postId: publishId, pending: publishId, note: "TikTok is still processing the post." };
+}
+
+export type PlatformStatus = { state: "done"; postId: string } | { state: "failed"; reason: string } | { state: "processing" };
+
+/** Where a TikTok Direct Post is (publish/status/fetch): published, failed, or still processing. */
+export async function tiktokPublishStatus(accessToken: string, publishId: string): Promise<PlatformStatus> {
+  const headers = { authorization: `Bearer ${accessToken}`, "content-type": "application/json; charset=UTF-8" };
+  const s = await call("https://open.tiktokapis.com/v2/post/publish/status/fetch/", { method: "POST", headers, body: JSON.stringify({ publish_id: publishId }) });
+  const d = (s.body.data ?? {}) as Json;
+  if (d.status === "PUBLISH_COMPLETE") {
+    const ids = d.publicaly_available_post_id as unknown[] | undefined;
+    return { state: "done", postId: ids?.length ? String(ids[0]) : publishId };
+  }
+  if (d.status === "FAILED") return { state: "failed", reason: String(d.fail_reason ?? "failed") };
+  return { state: "processing" };
 }
 
 /**
@@ -592,16 +604,14 @@ export async function publishTikTokVideo(accessToken: string, video: VideoFile, 
   }
   for (let i = 0; i < 24; i++) {
     await sleep(5000);
-    const s = await call("https://open.tiktokapis.com/v2/post/publish/status/fetch/", { method: "POST", headers, body: JSON.stringify({ publish_id: publishId }) });
-    const d = (s.body.data ?? {}) as Json;
-    if (d.status === "PUBLISH_COMPLETE") {
-      const ids = d.publicaly_available_post_id as unknown[] | undefined;
+    const s = await tiktokPublishStatus(accessToken, publishId);
+    if (s.state === "done") {
       const lockedPrivate = p.privacyLevel === "SELF_ONLY" ? undefined : "TikTok posted it. If the app is not audited yet, TikTok keeps it visible to you only.";
-      return { postId: ids?.length ? String(ids[0]) : publishId, note: ids?.length ? undefined : lockedPrivate };
+      return { postId: s.postId, note: s.postId !== publishId ? undefined : lockedPrivate };
     }
-    if (d.status === "FAILED") throw new SocialError("PLATFORM", `TikTok could not post it (${String(d.fail_reason ?? "failed")}).`);
+    if (s.state === "failed") throw new SocialError("PLATFORM", `TikTok could not post it (${s.reason}).`);
   }
-  return { postId: publishId, note: "TikTok is still processing the video. It appears on your profile when TikTok finishes." };
+  return { postId: publishId, pending: publishId, note: "TikTok is still processing the video. It appears on your profile when TikTok finishes." };
 }
 
 // ---------- YouTube ----------
@@ -659,6 +669,10 @@ export async function publishYouTube(accessToken: string, video: VideoFile, meta
   const id = String(body.id ?? "");
   if (!id) throw new SocialError("PLATFORM", "YouTube did not return the new video's id.");
   const status = (body.status ?? {}) as Json;
+  if (status.uploadStatus === "rejected" || status.uploadStatus === "failed") {
+    const why = String(status.rejectionReason ?? status.failureReason ?? status.uploadStatus);
+    throw new SocialError("PLATFORM", `YouTube did not accept the video (${why}).`);
+  }
   const lockedPrivate = meta.privacy !== "private" && status.privacyStatus === "private";
   return {
     postId: id,

@@ -12,4 +12,5 @@ crons.daily("clear old MCP sign-in codes", { hourUTC: 19, minuteUTC: 45 }, inter
 crons.interval("delete expired video uploads", { minutes: 15 }, internal.mcpVideo.sweepExpired, {}); // each also expires on its own after 1 hour
 crons.interval("move post media to Cloudinary", { minutes: 30 }, internal.mediaNode.offloadPending, {}); // retries; each upload moves on its own
 crons.interval("delete post media nothing needs", { hours: 1 }, internal.media.sweep, {}); // posts and cancels also release theirs at once
+crons.interval("retry unconfirmed Cloudinary deletes", { minutes: 30 }, internal.mediaNode.cleanupPending, {});
 export default crons;

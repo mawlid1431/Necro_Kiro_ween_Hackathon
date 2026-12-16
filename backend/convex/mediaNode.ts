@@ -1,18 +1,20 @@
 "use node";
 
 // Post media on Cloudinary, the Node side (a video up to MAX_VIDEO_BYTES is held in memory once):
-// - storeMedia: a checked file goes straight to Cloudinary and gets its media row (MCP chunks, videoUrl, images).
+// - storeMedia: a checked file goes straight to Cloudinary and gets its media row (MCP chunks, videoUrl, images); the
+//   same file sent again by the same user is the media it already has (not uploaded twice).
 // - offload: a file that came through Convex storage (upload links) moves to Cloudinary; the Convex copy goes.
 // - browser uploads: a one-off signed upload for one public_id, then the server reads the result back from the Admin
 //   API (never trusting the browser's word) before it becomes media.
-// - destroy: deletes on Cloudinary, retried with backoff; a failed delete never affects posting.
+// - destroy: deletes on Cloudinary and checks the asset is really gone, retried with backoff, then by the cleanup
+//   cron until confirmed; a failed delete never affects posting.
 // Without Cloudinary keys (tests, local dev) files stay in Convex storage and everything still works.
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { browserUpload, cloudinaryConfig, destroyAsset, folderFor, getAsset, uploadAsset, usageUnder, type CloudMeta } from "../lib/media/cloudinary";
+import { browserUpload, cloudinaryConfig, cloudinaryExpected, destroyAsset, folderFor, getAsset, uploadAsset, usageUnder, type CloudMeta } from "../lib/media/cloudinary";
 import { inspectMp4, type MediaFacts } from "../lib/media/mp4";
 import { IMAGE_TYPES, isVideoType, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, VIDEO_TYPES } from "../lib/social/post";
 import { live, rangeReader } from "./media";
@@ -42,8 +44,22 @@ export async function storeMedia(
   ctx: ActionCtx,
   a: { userId: Id<"users">; file: Blob; contentType: string; facts?: MediaFacts; inspected?: boolean; contentHash?: string },
 ): Promise<{ row: Doc<"uploads">; url: string | null }> {
+  if (a.contentHash) {
+    const same = await ctx.runMutation(internal.media.reuseSameFile, { userId: a.userId, contentHash: a.contentHash });
+    if (same) {
+      console.log(JSON.stringify({ ev: "media-store", mediaId: same._id, reused: true }));
+      return { row: same, url: await ctx.runQuery(internal.media.urlOf, { id: same._id }) };
+    }
+  }
   const cfg = cloudinaryConfig();
   if (!cfg) {
+    if (cloudinaryExpected()) {
+      throw new ConvexError({
+        code: "NOT_CONFIGURED",
+        message: "Cloudinary is not configured (CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET). Post media cannot be stored.",
+      });
+    }
+    console.warn(JSON.stringify({ ev: "media-store", cloudinary: false, fallback: "convex-storage" }));
     const storageId = await ctx.storage.store(new Blob([a.file], { type: a.contentType }));
     const row = await ctx.runMutation(internal.media.registerStored, {
       userId: a.userId,
@@ -125,22 +141,45 @@ export const offloadPending = internalAction({
   },
 });
 
-/** Deletes on Cloudinary. Retried 1, 2, 4 and 8 minutes later; after MAX_DESTROY_TRIES it is logged and left. */
+type Target = { mediaId?: Id<"uploads">; publicId: string; resourceType: "image" | "video" };
+
+/** One delete on Cloudinary, then a read-back: true once the asset is confirmed gone (and the row marked deleted). */
+async function destroyOnce(ctx: ActionCtx, a: Target, attempt: number): Promise<boolean> {
+  const cfg = cloudinaryConfig();
+  if (!cfg) return false;
+  try {
+    await destroyAsset(cfg, a);
+    if (await getAsset(cfg, a)) throw new Error("Cloudinary still has the asset after the delete");
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    if (a.mediaId) await ctx.runMutation(internal.media.destroyFailed, { mediaId: a.mediaId, error });
+    console.warn(JSON.stringify({ ev: "media-destroy", ok: false, publicId: a.publicId, attempt, error }));
+    return false;
+  }
+  if (a.mediaId) await ctx.runMutation(internal.media.cleaned, { mediaId: a.mediaId });
+  console.log(JSON.stringify({ ev: "media-destroy", ok: true, publicId: a.publicId, attempt }));
+  return true;
+}
+
+/** Deletes on Cloudinary. Retried 1, 2, 4 and 8 minutes later; after that the cleanup cron keeps trying. */
 export const destroy = internalAction({
   args: { mediaId: v.optional(v.id("uploads")), publicId: v.string(), resourceType: v.union(v.literal("image"), v.literal("video")), attempt: v.optional(v.number()) },
   handler: async (ctx, a) => {
-    const cfg = cloudinaryConfig();
-    if (!cfg) return;
     const attempt = a.attempt ?? 1;
-    try {
-      await destroyAsset(cfg, a);
-    } catch (e) {
-      const error = e instanceof Error ? e.message : String(e);
-      if (a.mediaId) await ctx.runMutation(internal.media.destroyFailed, { mediaId: a.mediaId });
-      const again = attempt < MAX_DESTROY_TRIES;
-      console.warn(JSON.stringify({ ev: "media-destroy", ok: false, publicId: a.publicId, attempt, retry: again, error }));
-      if (again) await ctx.scheduler.runAfter(60_000 * 2 ** (attempt - 1), internal.mediaNode.destroy, { ...a, attempt: attempt + 1 });
-    }
+    if (!cloudinaryConfig() || (await destroyOnce(ctx, a, attempt))) return;
+    if (attempt < MAX_DESTROY_TRIES) await ctx.scheduler.runAfter(60_000 * 2 ** (attempt - 1), internal.mediaNode.destroy, { ...a, attempt: attempt + 1 });
+  },
+});
+
+/** Every 30 minutes: media whose Cloudinary delete is still not confirmed is tried again (one try each). */
+export const cleanupPending = internalAction({
+  args: {},
+  handler: async (ctx): Promise<number> => {
+    if (!cloudinaryConfig()) return 0;
+    const pending = await ctx.runQuery(internal.media.pendingCleanup, { limit: 25 });
+    let done = 0;
+    for (const p of pending) if (await destroyOnce(ctx, p, MAX_DESTROY_TRIES + 1)) done++;
+    return done;
   },
 });
 
@@ -154,7 +193,10 @@ export const uploadTicket = action({
   handler: async (ctx, { contentType, size }): Promise<{ url: string; fields: Record<string, string> } | null> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
     const cfg = cloudinaryConfig();
-    if (!cfg) return null;
+    if (!cfg) {
+      if (cloudinaryExpected()) throw fail("Cloudinary is not configured. Post media cannot be uploaded.", "NOT_CONFIGURED");
+      return null; // local/tests: the app falls back to Convex generateUploadUrl
+    }
     const type = contentType.toLowerCase();
     const video = isVideoType(type);
     if (!(video || (IMAGE_TYPES as readonly string[]).includes(type))) throw fail("Use a JPG or PNG image, or an MP4, MOV or WebM video.");
@@ -183,6 +225,12 @@ export const registerBrowserUpload = action({
       await destroyAsset(cfg, asset).catch(() => {});
       throw fail(resourceType === "video" ? `Use an MP4, MOV or WebM video up to ${MAX_VIDEO_BYTES / 1_048_576} MB.` : "Use a JPG or PNG image up to 8 MB.");
     }
+    const same = asset.etag ? await ctx.runMutation(internal.media.reuseSameFile, { userId, contentHash: asset.etag }) : null;
+    const sameUrl = same ? await ctx.runQuery(internal.media.urlOf, { id: same._id }) : null;
+    if (same && sameUrl && same.cloud?.publicId !== asset.publicId) {
+      await destroyAsset(cfg, asset).catch(() => {}); // the same file is already here: keep one copy
+      return { mediaId: same._id, url: sameUrl, contentType: same.contentType };
+    }
     let facts: MediaFacts | undefined;
     if (resourceType === "video") {
       facts = format === "webm" ? undefined : await inspectMp4(rangeReader(asset.url, asset.bytes)).catch(() => undefined);
@@ -204,7 +252,18 @@ export const registerBrowserUpload = action({
 
 // ---------- how much is stored ----------
 
-type Kept = { files: number; images: number; videos: number; bytes: number; inConvexStorage: number; deletedLast30Days: number; oldestKeptAt: number | null };
+type Kept = {
+  files: number;
+  images: number;
+  videos: number;
+  bytes: number;
+  inConvexStorage: number;
+  inLibrary: number;
+  cleanupPending: number;
+  deletedLast30Days: number;
+  lifecycle: Record<string, number>;
+  oldestKeptAt: number | null;
+};
 type StorageReport = { kept: Kept & { mb: number }; cloudinary: Record<string, unknown> | null; rule: string };
 
 /** For the MCP tool get_media_storage and Settings: what Necro keeps for this user, and what Cloudinary holds. */
@@ -232,8 +291,9 @@ export const storageReport = action({
       kept: { ...necro, mb: mb(necro.bytes) },
       cloudinary,
       rule:
-        "Media is kept only while a post needs it: scheduled or posting posts, reminders until 48 hours after they were due, failed posts for 7 days, " +
-        "drafts touched in the last 14 days, and unused uploads for 24 hours. Then it is deleted from Cloudinary.",
+        "Media is kept only while something needs it: media you keep in your library, scheduled posts, posts still going out (until the platform confirms), " +
+        "reminders until 48 hours after they were due, failed posts for 7 days, drafts touched in the last 14 days, and unused uploads for 24 hours. " +
+        "Then it is deleted from Cloudinary, and the delete is checked until Cloudinary confirms it.",
     };
   },
 });

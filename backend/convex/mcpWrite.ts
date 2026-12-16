@@ -30,7 +30,7 @@ import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
 import { parseScheduleAt, zoned } from "../lib/social/time";
 import { clip } from "../lib/text";
-import { afterUpload, mediaRow, mediaUrl, ownedMedia } from "./media";
+import { afterUpload, live, mediaRow, mediaUrl, ownedMedia } from "./media";
 
 /** Posts an AI assistant may create per key per hour (on top of the daily cap and the user's own hourly caps). */
 export const MCP_POSTS_PER_HOUR_PER_KEY = 10;
@@ -377,7 +377,7 @@ export const storageInfo = internalQuery({
   handler: async (ctx, { userId, storageId }) => {
     const id = ctx.db.system.normalizeId("_storage", storageId);
     const owner = id ? await ctx.db.query("uploads").withIndex("by_storage", (q) => q.eq("storageId", id)).unique() : await mediaRow(ctx, storageId);
-    if (owner && owner.status !== "deleted") {
+    if (live(owner)) {
       // Sent again (with the storageId, or the imageId it became): the same image.
       if (owner.userId !== userId) return { id: null, mediaId: null, size: 0, contentType: null, claimedBy: "other" as const };
       return { id: null, mediaId: owner._id, size: owner.size, contentType: owner.contentType, claimedBy: "me" as const };

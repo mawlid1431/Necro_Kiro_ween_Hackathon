@@ -32,8 +32,7 @@ type T = Awaited<ReturnType<typeof setup>>["t"];
 async function upload(t: T, userId: Id<"users">, type: string, bytes = 2048) {
   return await t.run(async (ctx) => {
     const storageId = await ctx.storage.store(new Blob([new Uint8Array(bytes).fill(9)], { type }));
-    await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: bytes, createdAt: Date.now(), contentHash: `${type}-${bytes}` });
-    return storageId;
+    return await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: bytes, createdAt: Date.now(), contentHash: `${type}-${bytes}` });
   });
 }
 

@@ -5,7 +5,7 @@ import { internal } from "./_generated/api";
 import { manualKey } from "../lib/social/dedupe";
 import type { SocialPlatform, TikTokVideoOptions, YouTubeOptions } from "../lib/social/post";
 import { SAMPLE_VIDEO_SHA256, SAMPLE_VIDEO_TYPE } from "../lib/seed/sampleVideo";
-import { afterUpload } from "./media";
+import { afterUpload, live } from "./media";
 
 // Database side of the seed (seedNode.ts runs the fetching). Internal only: run from the CLI.
 
@@ -131,7 +131,7 @@ export const sampleVideoFor = internalQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }) => {
     const ups = await ctx.db.query("uploads").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
-    return ups.find((u) => u.contentHash === SAMPLE_VIDEO_SHA256 && u.status !== "deleted")?._id ?? null;
+    return ups.find((u) => u.contentHash === SAMPLE_VIDEO_SHA256 && live(u))?._id ?? null;
   },
 });
 

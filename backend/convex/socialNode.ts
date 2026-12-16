@@ -43,8 +43,10 @@ import {
   refreshTokens,
   SocialError,
   tiktokCreatorInfo,
+  tiktokPublishStatus,
   USES_PKCE,
   type Creds,
+  type PlatformStatus,
   type LinkedInArticle,
   type TikTokCreator,
   type ImageBytes,
@@ -53,6 +55,7 @@ import {
   type VideoFile,
 } from "../lib/social/providers";
 import { safeFetch } from "../lib/security/ssrf";
+import { CONFIRM_MAX_MS } from "./social";
 
 const NAMES: Record<ConnectPlatform, string> = { linkedin: "LinkedIn", x: "X", instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube" };
 
@@ -252,7 +255,8 @@ async function sendAndRecord(
         out = await publishTikTok(token, item.title, post, image(), a.tiktok);
       }
     }
-    await ctx.runMutation(internal.social.finishPublish, { publishId, status: "posted", url: out.url, note: out.note });
+    if (out.pending) await ctx.runMutation(internal.social.awaitConfirm, { publishId, platformId: out.pending, note: out.note });
+    else await ctx.runMutation(internal.social.finishPublish, { publishId, status: "posted", url: out.url, note: out.note });
     return { ok: true, url: out.url, note: out.note };
   } catch (e) {
     const message =
@@ -314,6 +318,33 @@ export const runScheduled = internalAction({
     } catch {
       await failRow("The article or draft for this post no longer exists.");
     }
+  },
+});
+
+/**
+ * A post the platform accepted but was still processing: asks the platform again. Posted (and its media released)
+ * only when the platform confirms; failed (media kept for a retry) when it refuses or never confirms in CONFIRM_MAX_MS.
+ * A check that cannot reach the platform counts as "still processing".
+ */
+export const confirmPublish = internalAction({
+  args: { publishId: v.id("publishes") },
+  handler: async (ctx, { publishId }) => {
+    const row = await ctx.runQuery(internal.social.confirmRow, { publishId });
+    if (!row?.confirm) return;
+    const finish = (a: { status: "posted" | "failed"; error?: string; note?: string }) => ctx.runMutation(internal.social.finishPublish, { publishId, ...a });
+    let status: PlatformStatus = { state: "processing" };
+    try {
+      const conn = await ctx.runQuery(internal.social.getConnection, { userId: row.userId, platform: row.platform });
+      if (conn && row.platform === "tiktok") status = await tiktokPublishStatus(await freshToken(ctx, conn), row.confirm.platformId);
+    } catch {
+      status = { state: "processing" };
+    }
+    if (status.state === "done") return void (await finish({ status: "posted", note: undefined }));
+    if (status.state === "failed") return void (await finish({ status: "failed", error: `${NAMES[row.platform]} said: it could not post it (${status.reason}).`.slice(0, 400) }));
+    if (Date.now() - row.confirm.since >= CONFIRM_MAX_MS) {
+      return void (await finish({ status: "failed", error: `${NAMES[row.platform]} did not confirm this post. Check your ${NAMES[row.platform]} account before posting it again.` }));
+    }
+    await ctx.runMutation(internal.social.confirmLater, { publishId });
   },
 });
 

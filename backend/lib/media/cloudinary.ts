@@ -23,6 +23,21 @@ export function cloudinaryConfig(env: Record<string, string | undefined> = proce
   return cloudName && apiKey && apiSecret ? { cloudName, apiKey, apiSecret } : null;
 }
 
+/**
+ * Non-localhost APP_URL means this deployment is expected to use Cloudinary. Without keys, callers must not
+ * silently park post media in Convex storage forever (tests and local leave APP_URL empty or localhost).
+ */
+export function cloudinaryExpected(env: Record<string, string | undefined> = process.env): boolean {
+  const app = env.APP_URL?.trim();
+  if (!app) return false;
+  try {
+    const host = new URL(app).hostname.toLowerCase();
+    return host !== "localhost" && host !== "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
 /** Cloudinary's signature: SHA-1 of the sorted "key=value" pairs joined by "&", then the API secret. */
 export async function sign(params: Record<string, string | number>, apiSecret: string): Promise<string> {
   const base = Object.keys(params)
