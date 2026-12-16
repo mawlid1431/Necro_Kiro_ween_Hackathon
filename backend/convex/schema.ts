@@ -656,4 +656,40 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_collection", ["collectionId"])
     .index("by_user_collection", ["userId", "collectionId"]),
+
+  // One-tap upload for MCP: agent gets a short link; the user opens it in their own browser (sandbox cannot curl Necro).
+  uploadLinks: defineTable({
+    code: v.string(),
+    userId: v.id("users"),
+    keyId: v.union(v.id("apiKeys"), v.id("mcpGrants")),
+    draftId: v.optional(v.id("postDrafts")),
+    status: v.union(v.literal("waiting"), v.literal("uploading"), v.literal("done"), v.literal("expired")),
+    mediaId: v.optional(mediaId),
+    kind: v.optional(v.union(v.literal("video"), v.literal("image"), v.literal("any"))),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+  })
+    .index("by_code", ["code"])
+    .index("by_user", ["userId", "createdAt"])
+    .index("by_expires", ["expiresAt"]),
+
+  // Agent sends only a JSON recipe over MCP; Necro renders the MP4 (mcpVideoRender*).
+  videoRenders: defineTable({
+    userId: v.id("users"),
+    keyId: v.union(v.id("apiKeys"), v.id("mcpGrants")),
+    status: v.union(v.literal("queued"), v.literal("rendering"), v.literal("done"), v.literal("failed")),
+    recipe: v.string(), // JSON string of the validated recipe
+    videoId: v.optional(mediaId),
+    error: v.optional(v.string()),
+    durationSec: v.optional(v.number()),
+    width: v.optional(v.number()),
+    height: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    expiresAt: v.number(), // unused/failed rows purged
+  })
+    .index("by_user", ["userId", "createdAt"])
+    .index("by_status", ["status", "createdAt"])
+    .index("by_expires", ["expiresAt"]),
 });

@@ -557,44 +557,37 @@ describe("upload_post_video with videoUrl", () => {
   });
 });
 
-describe("the two-step upload is unchanged", () => {
-  it("upload_post_video {} → Convex uploadUrl when Cloudinary is off, then { storageId } → videoId", async () => {
+describe("legacy storageId / cloudPublicId still register", () => {
+  it("upload_post_video {} returns a user upload link; { storageId } still registers", async () => {
     const { t, call } = await connect();
     const first = await call("upload_post_video", {});
-    expect(first.data).toMatchObject({ uploadUrl: expect.any(String), next: expect.stringMatching(/start_video_upload/) });
-    const storageId = await t.run((ctx) => ctx.storage.store(new Blob([VERTICAL_720 as BlobPart], { type: "video/mp4" }))); // what the curl POST does
+    expect(first.data).toMatchObject({ code: expect.any(String), url: expect.stringMatching(/\/u\//), status: "waiting" });
+    const storageId = await t.run((ctx) => ctx.storage.store(new Blob([VERTICAL_720 as BlobPart], { type: "video/mp4" })));
     const r = await call("upload_post_video", { storageId });
     expect(r.data).toMatchObject({ contentType: "video/mp4", bytes: VERTICAL_720.length });
     expect(r.data.imageId).toBe(r.data.videoId);
-    expect((await t.run((ctx) => ctx.db.get(r.data.videoId as Id<"uploads">)))?.storageId).toBe(storageId); // the media id of that file
-    expect((await call("upload_post_video", { storageId })).data.videoId).toBe(r.data.videoId); // asked again: same answer
+    expect((await t.run((ctx) => ctx.db.get(r.data.videoId as Id<"uploads">)))?.storageId).toBe(storageId);
+    expect((await call("upload_post_video", { storageId })).data.videoId).toBe(r.data.videoId);
   });
 
-  it("upload_post_video {} prefers a Cloudinary signed ticket, then cloudPublicId registers the video", async () => {
+  it("upload_post_video { cloudPublicId } still registers a Cloudinary asset", async () => {
     Object.assign(process.env, CLOUD);
     const cloud = fakeCloudinary();
     vi.stubGlobal("fetch", cloudFetch(cloud));
-    const { call, userId } = await connect();
-    const first = await call("upload_post_video", {});
-    expect(first.data).toMatchObject({
-      uploadUrl: expect.stringContaining("api.cloudinary.com"),
-      host: "api.cloudinary.com",
-      publicId: expect.stringMatching(new RegExp(`^necro/posts/${userId}/`)),
-      fields: expect.objectContaining({ public_id: first.data.publicId, signature: expect.any(String) }),
-      next: expect.stringMatching(/cloudPublicId|start_video_upload/),
-    });
-    // What the assistant's curl does: multipart POST of the signed fields + file.
+    const { t, call, userId, keyId } = await connect();
+    const ticket = await t.action(api.mcpVideoNode.videoUploadTicket, { secret: SECRET, userId, keyId });
+    expect(ticket).toMatchObject({ host: "api.cloudinary.com", publicId: expect.stringMatching(new RegExp(`^necro/posts/${userId}/`)) });
     const form = new FormData();
-    for (const [name, value] of Object.entries(first.data.fields as Record<string, string>)) form.append(name, value);
+    for (const [name, value] of Object.entries(ticket!.fields)) form.append(name, value);
     form.append("file", new File([VERTICAL_720 as BlobPart], "clip.mp4", { type: "video/mp4" }));
-    expect((await cloud.handle(first.data.uploadUrl, { method: "POST", body: form }))!.ok).toBe(true);
-    const r = await call("upload_post_video", { cloudPublicId: first.data.publicId });
+    expect((await cloud.handle(ticket!.url, { method: "POST", body: form }))!.ok).toBe(true);
+    const r = await call("upload_post_video", { cloudPublicId: ticket!.publicId });
     expect(r.isError, JSON.stringify(r.data)).toBe(false);
     expect(r.data).toMatchObject({ videoId: expect.any(String), contentType: "video/mp4", bytes: VERTICAL_720.length });
-    expect(cloud.assets.has(first.data.publicId)).toBe(true);
+    expect(cloud.assets.has(ticket!.publicId)).toBe(true);
   });
 
-  it("the server instructions and tool descriptions tell an agent what to do when it can't reach the uploadUrl host", async () => {
+  it("the server instructions prefer create_video_from_script and request_upload_link over sandbox curl", async () => {
     const { buildServer } = await import("../../../frontend/app/api/mcp/tools");
     const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
     const { InMemoryTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
@@ -602,19 +595,25 @@ describe("the two-step upload is unchanged", () => {
     await buildServer({ convex: {} as never, secret: SECRET, userId: "u" as never, keyPrefix: "x", keyId: "k" as never, scope: "write" }).connect(b);
     const client = new Client({ name: "t", version: "1" });
     await client.connect(a);
-    expect(client.getInstructions()).toMatch(/\/api\/mcp\/media/);
-    expect(client.getInstructions()).toMatch(/never claim it is too large/i);
+    const instructions = client.getInstructions()!;
+    expect(instructions).toMatch(/create_video_from_script/);
+    expect(instructions).toMatch(/request_upload_link/);
+    expect(instructions).toMatch(/sandbox CANNOT curl/i);
+    expect(instructions).not.toMatch(/curl binary chunks/);
     const tools = (await client.listTools()).tools;
+    for (const n of ["create_video_from_script", "get_render_status", "request_upload_link", "get_upload_status"]) {
+      expect(tools.find((x) => x.name === n), n).toBeDefined();
+    }
     const video = tools.find((x) => x.name === "upload_post_video")!.description!;
-    expect(video).toMatch(/\/api\/mcp\/media/);
-    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. Call with no arguments"));
-    expect(video).toMatch(/Do NOT refuse as too large/);
+    expect(video).toMatch(/request_upload_link/);
+    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. Call with no args"));
+    expect(video).not.toMatch(/\/api\/mcp\/media/);
     const chunk = tools.find((x) => x.name === "upload_video_chunk")!;
     expect(Object.keys((chunk.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(["uploadId", "index", "dataBase64", "chunkSha256"]));
     for (const n of ["start_video_upload", "upload_video_chunk", "finish_video_upload"]) expect(tools.find((x) => x.name === n), n).toBeDefined();
   });
 
-  it("upload_post_video {} with origin returns same-host /api/mcp/media ticket (claude.ai path)", async () => {
+  it("upload_post_video {} with origin returns a user upload link (not a sandbox curl URL)", async () => {
     const { buildServer } = await import("../../../frontend/app/api/mcp/tools");
     const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
     const { InMemoryTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
@@ -635,12 +634,13 @@ describe("the two-step upload is unchanged", () => {
     const data = JSON.parse(r.content[0].text);
     expect(r.isError).toBeFalsy();
     expect(data).toMatchObject({
-      uploadUrl: "https://necro.malitos.tech/api/mcp/media",
-      host: "necro.malitos.tech",
-      ticket: expect.stringMatching(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
-      chunkSize: CHUNK_BYTES,
-      next: expect.stringMatching(/split -b|Do NOT use api\.cloudinary\.com/),
+      code: expect.stringMatching(/^[a-z0-9]+$/),
+      url: expect.stringMatching(/^https:\/\/necro\.malitos\.tech\/u\//),
+      status: "waiting",
+      next: expect.stringMatching(/Send the user this link|get_upload_status/),
     });
+    expect(data.uploadUrl).toBeUndefined();
+    expect(data.ticket).toBeUndefined();
   });
 });
 

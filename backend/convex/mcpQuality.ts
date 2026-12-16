@@ -175,10 +175,12 @@ export const capabilities = query({
       },
       mediaInspection: { available: true, formats: ["MP4", "MOV"], note: "WebM is accepted for upload but not inspected." },
       videoProduction: {
-        available: false,
+        available: true,
+        tools: ["create_video_from_script", "get_render_status", "request_upload_link", "get_upload_status", "upload_post_video { videoUrl }", "start_video_upload (last resort)"],
         note:
-          "Necro does NOT render, edit, subtitle or generate videos yet. It cannot turn an article or script into a video, and it never claims a script is a video. " +
-          "Post a video the user made: upload_post_video, then draft_post or update_post with its videoId.",
+          "Prefer create_video_from_script (JSON recipe only; Necro renders) or request_upload_link (user opens a short URL and picks the file). " +
+          "Do not curl Necro, Cloudinary or Convex from the agent sandbox — MCP tool calls are separate from sandbox network. " +
+          "Then draft_post with the videoId as imageId.",
       },
       thumbnails: { available: false, note: "Necro suggests a thumbnail idea; custom thumbnail upload to YouTube is not implemented (it needs a verified channel)." },
       publishing: {

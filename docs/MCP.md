@@ -188,8 +188,12 @@ write function re-checks the scope itself. Every tool carries MCP annotations (`
 | `set_interests` / `set_voice` / `set_omens` | interests[] / voice fields / `add[]`, `remove[]` | The setup steps and watched topics (same helpers as Settings) |
 | `update_settings` / `set_briefing_time` | language, time zone, hour, display name, private mode / `hour` | Settings (`users.setPreferencesFor`) |
 | `upload_post_image` | nothing → `uploadUrl`, then `storageId`; or `imageUrl`; or `imageBase64` + `mimeType` | `{ imageId, imageUrl, previewUrl }` |
-| `upload_post_video` | nothing → `uploadUrl`, then `storageId`; or `videoUrl` (public https) | `{ videoId, width, height, durationSec, fps, hasAudio, checks }` |
-| `start_video_upload` | `fileName`, `mimeType`, `totalBytes`, `sha256`, `chunkSize?` | `{ uploadId, chunkSize, chunkCount, expiresAt }` (no request to storage needed) |
+| `create_video_from_script` | `recipe` (JSON scenes) | `{ renderId, status: queued }` — Necro renders; poll `get_render_status` |
+| `get_render_status` | `renderId` | `{ status, videoId? }` |
+| `request_upload_link` | `kind?`, `draftId?` | `{ code, url }` — user opens `/u/[code]` and picks the file; poll `get_upload_status` |
+| `get_upload_status` | `code` | `{ status, videoId? }` |
+| `upload_post_video` | `videoUrl` (public https / Drive / Dropbox); or no args → same as `request_upload_link`; or legacy `storageId` / `cloudPublicId` | `{ videoId, … }` or `{ url, code }` |
+| `start_video_upload` | `fileName`, `mimeType`, `totalBytes`, `sha256`, `chunkSize?` | Last resort: `{ uploadId, chunkSize, chunkCount, expiresAt }` |
 | `upload_video_chunk` | `uploadId`, `index`, `dataBase64`, `sha256?` | `{ received, bytesSoFar, missing, missingCount }`; re-sending an index replaces it |
 | `finish_video_upload` | `uploadId` | Joins, checks size + SHA-256 + the video itself, stores it: `{ videoId, width, height, durationSec, fps, hasAudio, checks }` |
 | `draft_post` | `text`, `platforms[]`, `imageId?` or `imageUrl?`, `sourceItemId?` | A **draft** (`postDrafts`): postId, status `draft`, per-platform characters and delivery. Nothing is sent |
@@ -239,21 +243,19 @@ send on, so the assistant cannot forward it. Use a link, or upload it in Necro's
 checks the file's own bytes (PNG or JPEG, up to 5 MB) before it can be posted, and the returned `previewUrl` lets the
 assistant show you the exact image before you approve the post.
 
-### How a video gets into Necro (and what to do when the upload link is blocked)
+### How a video gets into Necro (sandbox ≠ MCP)
 
-`upload_post_video {}` prefers a one-time **Cloudinary** signed upload (`api.cloudinary.com`) when `CLOUDINARY_*` is
-set; otherwise it falls back to Convex storage (`*.convex.cloud`). Assistants whose sandbox only allows the MCP
-connection get HTTP 403 on those hosts. The server instructions and tool descriptions tell them: **"If you cannot
-reach the uploadUrl host, upload with start_video_upload → upload_video_chunk (repeat) → finish_video_upload.
-Everything goes through this MCP connection."** A ~5 MB video is about 10 tool calls of 512 KiB — not one giant
-base64 message.
+The agent sandbox's outbound allowlist is **not** the MCP connector. Sandboxes typically block `necro.malitos.tech`,
+`api.cloudinary.com` and `*.convex.cloud`, so any "curl this upload URL" flow fails for normal users. Prefer tools that
+never need the sandbox to fetch those hosts:
 
-| Route | Calls | Notes |
+| Route (best first) | Calls | Notes |
 |---|---|---|
-| Cloudinary signed (preferred) | `upload_post_video {}` → multipart POST to `api.cloudinary.com` with returned `fields` + file → `upload_post_video { cloudPublicId }` | Avoids `*.convex.cloud`; still needs Cloudinary allowlisted if the sandbox blocks outbound HTTP |
-| MCP only (`convex/mcpVideo.ts`, `mcpVideoNode.ts`) | `start_video_upload` → `upload_video_chunk` for every index → `finish_video_upload` | No extra host. Chunks of 512 KiB by default (`chunkSize` 16 KiB–512 KiB). A 512 KiB chunk is ~0.7 MB of JSON; the live endpoint takes up to 4.5 MB (Vercel answers `413 FUNCTION_PAYLOAD_TOO_LARGE` above that) and the MCP SDK 4 MiB |
-| Convex storage link | `upload_post_video {}` (no Cloudinary) → `curl` raw bytes to `uploadUrl` → `upload_post_video { storageId }` | `*.convex.cloud`; often blocked in claude.ai sandboxes |
-| Public link | `upload_post_video { videoUrl }` | https only on every redirect, private/local/link-local addresses blocked (`lib/security/ssrf.ts`), 100 MB cap, 45 s limit, Content-Type must be a video or octet-stream |
+| Recipe render | `create_video_from_script { recipe }` → poll `get_render_status` | Agent sends JSON only; Necro renders (Resvg + ffmpeg on `/api/render/run`) and stores on Cloudinary |
+| User upload link | `request_upload_link` → user opens `/u/[code]` → poll `get_upload_status` | User's browser uploads; agent never curls Necro |
+| Public link | `upload_post_video { videoUrl }` | Necro downloads (SSRF-safe). Google Drive / Dropbox share links are rewritten to direct download (`lib/media/shareLinks.ts`) |
+| MCP chunks (last resort) | `start_video_upload` → `upload_video_chunk` → `finish_video_upload` | Bytes travel inside MCP tool calls only. ~10 × 512 KiB for a 5 MB file |
+| Legacy hosts | Cloudinary / Convex `uploadUrl` | Do not rely on these from the agent sandbox |
 
 Chunks live in `videoUploadChunks` (one ≤512 KiB `bytes` row each) until `finish_video_upload` joins them in a Node
 action, checks the total size and the SHA-256 given at start, sniffs MP4/MOV/WebM from the bytes (a mismatch with

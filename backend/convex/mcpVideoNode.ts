@@ -17,6 +17,7 @@ import { factsFromCloud, storeMedia } from "./mediaNode";
 import { browserUpload, cloudinaryConfig, destroyAsset, folderFor, getAsset } from "../lib/media/cloudinary";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
 import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
+import { directDownloadUrl } from "../lib/media/shareLinks";
 import { sameFamily, sniffVideo, VIDEO_URL_MAX_REDIRECTS, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
 import { MAX_VIDEO_BYTES, VIDEO_TYPES } from "../lib/social/post";
 
@@ -111,9 +112,11 @@ export const storeVideoFromUrl = action({
   handler: async (ctx, a): Promise<Result> => {
     const { keyLabel } = await ctx.runMutation(api.mcpVideo.startUrlUpload, { secret: a.secret, userId: a.userId, keyId: a.keyId });
     try {
+      const direct = directDownloadUrl(a.videoUrl);
+      if ("error" in direct) throw bad(direct.error, direct.error.includes("https") ? "BLOCKED" : "INVALID_INPUT");
       let url: URL;
       try {
-        url = new URL(a.videoUrl.trim());
+        url = new URL(direct.url);
       } catch {
         throw bad("videoUrl is not a valid URL.");
       }
