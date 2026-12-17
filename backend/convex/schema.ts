@@ -566,6 +566,7 @@ export default defineSchema({
     publishedAt: v.optional(v.number()),
     views: v.optional(v.number()),
     impressions: v.optional(v.number()),
+    reach: v.optional(v.number()),
     likes: v.optional(v.number()),
     comments: v.optional(v.number()),
     shares: v.optional(v.number()),

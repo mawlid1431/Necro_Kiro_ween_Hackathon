@@ -44,6 +44,7 @@ export type ContentRow = {
   publishedAt?: number;
   views?: number;
   impressions?: number;
+  reach?: number;
   likes?: number;
   comments?: number;
   shares?: number;

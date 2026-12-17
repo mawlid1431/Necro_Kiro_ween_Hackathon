@@ -436,7 +436,15 @@ export function Overview() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
-          <Card title={copy.accountsTitle} action={<MoreLink href="/settings#connections" label={copy.manage} />}>
+          <Card
+            title={copy.accountsTitle}
+            action={
+              <span className="flex flex-wrap items-center gap-3">
+                <MoreLink href="/dashboard?tab=analytics" label={copy.openAnalytics} />
+                <MoreLink href="/settings#connections" label={copy.manage} />
+              </span>
+            }
+          >
             <ul className="flex flex-col gap-2.5">
               {(accounts ?? []).map((a) => (
                 <li key={a.platform} className="flex items-center gap-3">

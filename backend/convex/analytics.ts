@@ -20,7 +20,7 @@ import {
 import type { ConnectPlatform } from "../lib/social/post";
 import { connectPlatform } from "./schema";
 
-const ANALYTICS_PLATFORMS: ConnectPlatform[] = ["youtube", "tiktok", "linkedin"];
+const ANALYTICS_PLATFORMS: ConnectPlatform[] = ["youtube", "tiktok", "linkedin", "instagram"];
 
 const rangeValidator = v.union(
   v.literal("today"),
@@ -143,6 +143,7 @@ export const content = query({
         publishedAt: r.publishedAt,
         views: r.views,
         impressions: r.impressions,
+        reach: r.reach,
         likes: r.likes,
         comments: r.comments,
         shares: r.shares,
@@ -282,6 +283,7 @@ export const upsertContent = internalMutation({
     publishedAt: v.optional(v.number()),
     views: v.optional(v.number()),
     impressions: v.optional(v.number()),
+    reach: v.optional(v.number()),
     likes: v.optional(v.number()),
     comments: v.optional(v.number()),
     shares: v.optional(v.number()),

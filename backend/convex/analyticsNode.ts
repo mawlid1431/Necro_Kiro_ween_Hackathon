@@ -12,6 +12,7 @@ import { canReadAnalytics } from "../lib/analytics/scopes";
 import { fetchYouTubeAnalytics } from "../lib/analytics/youtube";
 import { fetchLinkedInAnalytics } from "../lib/analytics/linkedin";
 import { fetchTikTokAnalytics } from "../lib/analytics/tiktok";
+import { fetchInstagramAnalytics } from "../lib/analytics/instagram";
 import { syncWindowDays } from "./analytics";
 
 function sealTokens(t: Tokens) {
@@ -69,7 +70,9 @@ export const syncConnection = internalAction({
             ? await fetchLinkedInAnalytics(token, window)
             : c.platform === "tiktok"
               ? await fetchTikTokAnalytics(token, { openId: c.accountId, ...window })
-              : null;
+              : c.platform === "instagram"
+                ? await fetchInstagramAnalytics(token, { igUserId: c.accountId, ...window })
+                : null;
       if (!result) {
         await ctx.runMutation(internal.analytics.finishSync, {
           connectionId,
@@ -101,6 +104,7 @@ export const syncConnection = internalAction({
           publishedAt: item.publishedAt,
           views: item.views,
           impressions: "impressions" in item ? item.impressions : undefined,
+          reach: "reach" in item ? item.reach : undefined,
           likes: item.likes,
           comments: item.comments,
           shares: item.shares,

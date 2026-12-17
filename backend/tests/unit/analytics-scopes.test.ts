@@ -16,7 +16,16 @@ test("tiktok needs video.list", () => {
   expect(canReadAnalytics("tiktok", "user.info.basic,video.publish,video.list")).toBe(true);
 });
 
-test("instagram and x are false in v1", () => {
+test("instagram needs manage_insights", () => {
   expect(canReadAnalytics("instagram", "instagram_business_basic,instagram_business_content_publish")).toBe(false);
+  expect(
+    canReadAnalytics(
+      "instagram",
+      "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",
+    ),
+  ).toBe(true);
+});
+
+test("x stays false without an analytics product", () => {
   expect(canReadAnalytics("x", "tweet.read tweet.write")).toBe(false);
 });

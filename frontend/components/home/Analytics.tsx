@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { RefreshCw } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
 import type { AnalyticsRange } from "@backend/lib/analytics/types";
+import type { ConnectionView } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { LineChart, ChartCard, CHART_COLORS } from "@/components/home/Charts";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,9 @@ const RANGES: { id: AnalyticsRange; label: string }[] = [
   { id: "12m", label: copy.range12m },
 ];
 
+const SYNC_PLATFORMS = new Set(["youtube", "tiktok", "linkedin", "instagram"]);
+type SyncPlatform = "youtube" | "tiktok" | "linkedin" | "instagram";
+
 function fmt(n: number | undefined): string {
   if (n === undefined) return copy.unavailable;
   return n.toLocaleString();
@@ -36,6 +40,14 @@ function MetricCard({ label, value }: { label: string; value: number | undefined
   );
 }
 
+function accountStatus(c: ConnectionView): { label: string; tone: "ok" | "warn" | "soon" | "off" } {
+  if (!c.connected || c.status === "expired") return { label: copy.statusOffline, tone: "off" };
+  if (c.platform === "x") return { label: copy.statusSoon, tone: "soon" };
+  if (SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics) return { label: copy.statusNeedReconnect, tone: "warn" };
+  if (SYNC_PLATFORMS.has(c.platform)) return { label: copy.statusReady, tone: "ok" };
+  return { label: copy.statusSoon, tone: "soon" };
+}
+
 export function Analytics() {
   const [range, setRange] = useState<AnalyticsRange>("30d");
   const [platform, setPlatform] = useState<string | undefined>(undefined);
@@ -48,8 +60,9 @@ export function Analytics() {
   const connections = useQuery(api.social.list, {});
   const refresh = useMutation(api.analytics.refresh);
   const begin = useAction(api.socialNode.begin);
+  const autoTried = useRef(false);
 
-  const loading = overview === undefined || series === undefined;
+  const loading = overview === undefined || series === undefined || connections === undefined;
 
   const lastSync = useMemo(() => {
     const times = (sync ?? []).map((s) => s.lastSuccessAt).filter((t): t is number => typeof t === "number");
@@ -57,9 +70,17 @@ export function Analytics() {
     return Math.max(...times);
   }, [sync]);
 
-  const needReconnect = (connections ?? []).filter(
-    (c) => c.connected && c.status === "active" && !c.canReadAnalytics && (c.platform === "youtube" || c.platform === "tiktok" || c.platform === "linkedin"),
-  );
+  const connected = (connections ?? []).filter((c) => c.connected && c.status !== "expired");
+  const needReconnect = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics);
+  const canSync = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && c.canReadAnalytics);
+  const noSocial = connected.length === 0;
+
+  useEffect(() => {
+    if (autoTried.current || loading) return;
+    if (!canSync.length || lastSync) return;
+    autoTried.current = true;
+    void refresh({}).catch(() => {});
+  }, [loading, canSync.length, lastSync, refresh]);
 
   async function onRefresh() {
     setBusy(true);
@@ -73,7 +94,7 @@ export function Analytics() {
     }
   }
 
-  async function reconnect(platformKey: "youtube" | "tiktok" | "linkedin") {
+  async function reconnect(platformKey: SyncPlatform) {
     setBusy(true);
     setError(null);
     try {
@@ -95,7 +116,7 @@ export function Analytics() {
     );
   }
 
-  if (overview.empty) {
+  if (noSocial) {
     return (
       <section className="rounded-2xl border border-line bg-surface p-6 shadow-[var(--card-shadow)]">
         <h2 className="font-display text-h3 font-bold">{copy.emptyTitle}</h2>
@@ -107,16 +128,18 @@ export function Analytics() {
     );
   }
 
-  const t = overview.totals;
+  const t = overview?.totals ?? {};
+  const hasTotals = Object.keys(t).length > 0;
   const chartSeries = [
+    { key: "reach", label: copy.metricReach, color: CHART_COLORS.blue, values: (series ?? []).map((p) => p.reach ?? 0) },
     { key: "views", label: copy.metricViews, color: CHART_COLORS.green, values: (series ?? []).map((p) => p.views ?? 0) },
-    { key: "growth", label: copy.metricGrowth, color: CHART_COLORS.blue, values: (series ?? []).map((p) => p.followersDelta ?? 0) },
+    { key: "growth", label: copy.metricGrowth, color: CHART_COLORS.amber, values: (series ?? []).map((p) => p.followersDelta ?? 0) },
   ];
   const labels = (series ?? []).map((p) => p.day.slice(5));
-
-  const comparePlatforms = overview.platforms.filter((p) => Object.keys(p.totals).length > 0);
-  const compareKeys = (["views", "impressions", "likes", "comments", "shares"] as const).filter((k) =>
-    comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
+  const platforms = overview?.platforms ?? [];
+  const comparePlatforms = platforms.filter((p) => Object.keys(p.totals).length > 0);
+  const compareKeys = (["reach", "views", "impressions", "likes", "comments", "shares"] as const).filter(
+    (k) => comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
   );
 
   return (
@@ -127,13 +150,48 @@ export function Analytics() {
           <p className="text-meta text-subtle">{copy.subtitle}</p>
           <p className="mt-1 text-meta text-subtle">{lastSync ? copy.updated(timeAgo(lastSync)) : copy.neverSynced}</p>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={busy}>
+        <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={busy || !canSync.length}>
           <RefreshCw aria-hidden className={cn("size-4", busy && "animate-spin")} strokeWidth={1.75} />
           {busy ? copy.refreshing : copy.refresh}
         </Button>
       </div>
 
       {error ? <p className="text-meta text-danger">{error}</p> : null}
+
+      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
+        <h2 className="font-display text-h3 font-bold">{copy.accountsTitle}</h2>
+        <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
+        <ul className="mt-4 flex flex-col gap-3">
+          {(connections ?? [])
+            .filter((c) => c.configured || c.connected)
+            .map((c) => {
+              const st = accountStatus(c);
+              const who = c.username ? `@${c.username}` : c.name;
+              return (
+                <li key={c.platform} className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-muted/40 px-3 py-3">
+                  <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-ink">{names.names[c.platform]}</p>
+                    <p className="truncate text-meta text-subtle">{c.connected ? who || names.names[c.platform] : copy.statusOffline}</p>
+                    <p
+                      className={cn(
+                        "text-[0.75rem] font-semibold",
+                        st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
+                      )}
+                    >
+                      {st.label}
+                    </p>
+                  </div>
+                  {c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics ? (
+                    <Button size="sm" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
+                      {copy.reconnect}
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
+        </ul>
+      </section>
 
       {needReconnect.length ? (
         <ul className="flex flex-col gap-2">
@@ -144,7 +202,7 @@ export function Analytics() {
                 <p className="font-semibold text-ink">{copy.reconnectTitle}</p>
                 <p className="text-meta text-subtle">{copy.reconnectBody(names.names[c.platform])}</p>
               </div>
-              <Button size="sm" onClick={() => void reconnect(c.platform as "youtube" | "tiktok" | "linkedin")} disabled={busy}>
+              <Button size="sm" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
                 {copy.reconnect}
               </Button>
             </li>
@@ -167,6 +225,8 @@ export function Analytics() {
           </button>
         ))}
       </div>
+
+      {!hasTotals ? <p className="text-meta text-subtle">{copy.noSnapshotsYet}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard label={copy.metricViews} value={t.views} />
@@ -193,7 +253,7 @@ export function Analytics() {
           >
             {copy.allPlatforms}
           </button>
-          {overview.platforms.map((p) => (
+          {platforms.map((p) => (
             <button
               key={p.platform}
               type="button"
@@ -209,7 +269,7 @@ export function Analytics() {
           ))}
         </div>
         <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-          {overview.platforms.map((p) => (
+          {platforms.map((p) => (
             <li key={p.platform} className="rounded-lg border border-line bg-surface-muted/40 p-3">
               <div className="flex items-center gap-2 font-semibold">
                 <PlatformIcon platform={p.platform} brand className="size-4" />
@@ -217,7 +277,7 @@ export function Analytics() {
                 {!p.canReadAnalytics ? <span className="text-meta font-normal text-subtle">· {copy.reconnectTitle}</span> : null}
               </div>
               <p className="mt-2 text-meta text-subtle">
-                {copy.metricViews}: {fmt(p.totals.views)} · {copy.metricLikes}: {fmt(p.totals.likes)} · {copy.metricComments}: {fmt(p.totals.comments)}
+                {copy.metricReach}: {fmt(p.totals.reach)} · {copy.metricViews}: {fmt(p.totals.views)} · {copy.metricLikes}: {fmt(p.totals.likes)}
               </p>
             </li>
           ))}
@@ -236,7 +296,7 @@ export function Analytics() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-ink">{row.title || row.caption || names.names[row.platform]}</p>
                   <p className="text-meta text-subtle">
-                    {copy.metricViews}: {fmt(row.views ?? row.impressions)} · {copy.metricLikes}: {fmt(row.likes)} · {copy.metricComments}: {fmt(row.comments)}
+                    {copy.metricReach}: {fmt(row.reach)} · {copy.metricViews}: {fmt(row.views ?? row.impressions)} · {copy.metricLikes}: {fmt(row.likes)}
                   </p>
                 </div>
                 {row.url ? (
@@ -284,7 +344,7 @@ export function Analytics() {
         )}
       </section>
 
-      {(sync ?? []).some((s) => s.status === "error" || s.status === "needs_reconnect") ? (
+      {(sync ?? []).some((s) => s.lastError) ? (
         <ul className="text-meta text-subtle">
           {(sync ?? [])
             .filter((s) => s.lastError)

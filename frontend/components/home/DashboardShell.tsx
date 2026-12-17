@@ -20,8 +20,8 @@ export function DashboardShell() {
           role="tab"
           aria-selected={tab === "home"}
           className={cn(
-            "rounded-md px-3 py-1.5 text-meta font-semibold transition-colors",
-            tab === "home" ? "bg-ecto/25 text-ecto-ink" : "text-subtle hover:text-ink",
+            "rounded-full px-4 py-2 text-meta font-semibold transition-colors",
+            tab === "home" ? "bg-ecto text-on-ecto shadow-sm" : "bg-surface-muted text-subtle hover:text-ink",
           )}
         >
           {copy.tabHome}
@@ -31,8 +31,8 @@ export function DashboardShell() {
           role="tab"
           aria-selected={tab === "analytics"}
           className={cn(
-            "rounded-md px-3 py-1.5 text-meta font-semibold transition-colors",
-            tab === "analytics" ? "bg-ecto/25 text-ecto-ink" : "text-subtle hover:text-ink",
+            "rounded-full px-4 py-2 text-meta font-semibold transition-colors",
+            tab === "analytics" ? "bg-ecto text-on-ecto shadow-sm" : "bg-surface-muted text-subtle hover:text-ink",
           )}
         >
           {copy.tabAnalytics}
