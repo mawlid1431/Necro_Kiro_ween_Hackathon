@@ -43,12 +43,12 @@ export function credsFor(p: ConnectPlatform, env: Record<string, string | undefi
 export const USES_PKCE: Record<ConnectPlatform, boolean> = { linkedin: false, x: true, instagram: false, tiktok: false, youtube: false };
 
 const SCOPES: Record<ConnectPlatform, string> = {
-  linkedin: "openid profile w_member_social",
+  linkedin: "openid profile w_member_social r_member_postAnalytics r_member_profileAnalytics",
   x: "tweet.read tweet.write users.read offline.access media.write",
   instagram: "instagram_business_basic,instagram_business_content_publish",
-  tiktok: "user.info.basic,video.publish",
-  // readonly: the channel's name, handle and picture. upload: post videos you schedule or send from Necro.
-  youtube: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload",
+  tiktok: "user.info.basic,video.publish,video.list",
+  // readonly + upload for posting; yt-analytics.readonly for Dashboard organic analytics.
+  youtube: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly",
 };
 
 const LINKEDIN_VERSION = () => process.env.LINKEDIN_API_VERSION || "202611";

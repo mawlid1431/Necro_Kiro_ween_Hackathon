@@ -89,36 +89,22 @@ export const syncConnection = internalAction({
         });
       }
       for (const item of result.content) {
-        const row = item as {
-          platformContentId: string;
-          url?: string;
-          title?: string;
-          caption?: string;
-          thumbnailUrl?: string;
-          publishedAt?: number;
-          views?: number;
-          impressions?: number;
-          likes?: number;
-          comments?: number;
-          shares?: number;
-          clicks?: number;
-        };
         await ctx.runMutation(internal.analytics.upsertContent, {
           userId: c.userId,
           connectionId: c._id,
           platform: c.platform,
-          platformContentId: row.platformContentId,
-          url: row.url,
-          title: row.title,
-          caption: row.caption,
-          thumbnailUrl: row.thumbnailUrl,
-          publishedAt: row.publishedAt,
-          views: row.views,
-          impressions: row.impressions,
-          likes: row.likes,
-          comments: row.comments,
-          shares: row.shares,
-          clicks: row.clicks,
+          platformContentId: item.platformContentId,
+          url: item.url,
+          title: item.title,
+          caption: "caption" in item ? item.caption : undefined,
+          thumbnailUrl: item.thumbnailUrl,
+          publishedAt: item.publishedAt,
+          views: item.views,
+          impressions: "impressions" in item ? item.impressions : undefined,
+          likes: item.likes,
+          comments: item.comments,
+          shares: item.shares,
+          clicks: "clicks" in item ? item.clicks : undefined,
         });
       }
       await ctx.runMutation(internal.analytics.finishSync, { connectionId, status: "ok" });

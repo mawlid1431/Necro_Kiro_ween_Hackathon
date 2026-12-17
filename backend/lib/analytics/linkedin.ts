@@ -4,11 +4,8 @@ export type LinkedInDaily = { day: string } & MetricTotals;
 export type LinkedInContent = {
   platformContentId: string;
   title?: string;
-  caption?: string;
   url?: string;
-  thumbnailUrl?: string;
   publishedAt?: number;
-  views?: number;
   impressions?: number;
   likes?: number;
   comments?: number;

@@ -79,6 +79,9 @@ function Card({ c }: { c: ConnectionView }) {
       ) : null}
 
       {!c.configured ? <Notice>{copy.notSetUp}</Notice> : null}
+      {c.connected && !expired && !c.canReadAnalytics && (c.platform === "youtube" || c.platform === "tiktok" || c.platform === "linkedin") ? (
+        <Notice>{copy.analyticsReconnect}</Notice>
+      ) : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
 
       <div className="mt-auto flex flex-wrap gap-2">
