@@ -2,7 +2,8 @@
 // Connectors: the post text that leaves Necro, token sealing, signed image links, link cards, OAuth URLs.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { randomBytes } from "node:crypto";
-import { finalPost, postLength, draftFor } from "../../lib/social/post";
+import { finalPost, postLength, draftFor, isAutoRetryable, retryDelay } from "../../lib/social/post";
+import { cloudinaryMp4Url } from "../../lib/media/cloudinary";
 import { seal, unseal } from "../../lib/social/crypto";
 import { signedImageUrl, verifyImage } from "../../lib/social/imageSig";
 import { parseLinkCard } from "../../lib/social/og";
@@ -187,4 +188,22 @@ test("youtube profile: channel id, title, @handle and picture; a Google account 
   expect(await fetchProfile("youtube", "at")).toEqual({ accountId: "UC123", name: "Necro Lab", username: "necrolab", avatarUrl: "https://yt/m.jpg" });
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 })));
   await expect(fetchProfile("youtube", "at")).rejects.toThrow(/no YouTube channel/);
+});
+
+test("a Cloudinary video URL becomes an H.264 MP4 rendition", () => {
+  expect(cloudinaryMp4Url("https://res.cloudinary.com/demo/video/upload/v1/necro/a.webm")).toBe(
+    "https://res.cloudinary.com/demo/video/upload/f_mp4,vc_h264,ac_aac/v1/necro/a.mp4",
+  );
+  expect(cloudinaryMp4Url("https://example.com/a.webm")).toBeNull();
+});
+
+test("automatic retry waits, then stops, and skips a post the network may already have", () => {
+  expect(retryDelay(1)).toBe(60_000);
+  expect(retryDelay(2)).toBe(5 * 60_000);
+  expect(retryDelay(3)).toBeNull();
+  expect(isAutoRetryable("Instagram refused the video upload (HTTP 503).")).toBe(true);
+  expect(isAutoRetryable("Something went wrong while posting.")).toBe(true);
+  expect(isAutoRetryable("Instagram did not confirm the video in time. It was not marked as posted, in case Instagram already has it. Check the account before retrying.")).toBe(false);
+  expect(isAutoRetryable("Quality check before posting: Instagram Reels must be 3 seconds to 15 minutes.")).toBe(false);
+  expect(isAutoRetryable("Necro could not read this video, so it was not sent to Instagram.")).toBe(false);
 });

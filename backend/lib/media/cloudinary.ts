@@ -48,6 +48,25 @@ export async function sign(params: Record<string, string | number>, apiSecret: s
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * A Cloudinary video URL that delivers the same asset as an H.264/AAC MP4.
+ * Instagram and LinkedIn cannot take WebM; this is what Necro downloads and uploads to them.
+ */
+export function cloudinaryMp4Url(secureUrl: string): string | null {
+  try {
+    const u = new URL(secureUrl);
+    if (u.protocol !== "https:" || !u.hostname.endsWith("res.cloudinary.com")) return null;
+    const marker = "/video/upload/";
+    const i = u.pathname.indexOf(marker);
+    if (i < 0) return null;
+    const rest = u.pathname.slice(i + marker.length).replace(/\.[a-z0-9]+$/i, "");
+    u.pathname = `${u.pathname.slice(0, i)}${marker}f_mp4,vc_h264,ac_aac/${rest}.mp4`;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
 const api = (cfg: CloudinaryConfig, path: string) => `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${path}`;
 
 async function signedFields(cfg: CloudinaryConfig, params: Record<string, string | number>): Promise<Record<string, string>> {

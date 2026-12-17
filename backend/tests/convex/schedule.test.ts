@@ -143,7 +143,7 @@ describe("composer (manual posts)", () => {
     const { t, alice } = await setup();
     const txt = await t.run((ctx) => ctx.storage.store(new Blob(["hello"], { type: "text/plain" })));
     await expect(alice.mutation(api.social.registerUpload, { storageId: txt })).rejects.toThrow(/JPG or PNG/);
-    await expect(alice.mutation(api.social.composePost, { caption: "No picture", platforms: ["instagram"] })).rejects.toThrow(/JPEG image or an MP4\/MOV video/);
+    await expect(alice.mutation(api.social.composePost, { caption: "No picture", platforms: ["instagram"] })).rejects.toThrow(/JPEG image or an MP4, MOV or WebM video/);
     await expect(alice.mutation(api.social.composePost, { caption: "x".repeat(300), platforms: ["x"] })).rejects.toThrow(/too long for X/);
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: [] })).rejects.toThrow(/at least one account/);
   });

@@ -32,7 +32,7 @@ export const CLAIM_STALE_MS = 10 * 60_000;
 /** What an assistant does with a videoId. */
 export const VIDEO_NEXT =
   "Pass videoId as imageId to draft_post: for YouTube add youtubeTitle (youtubeShort: true for a Short); for TikTok call " +
-  "get_tiktok_creator_info and ask the user for the TikTok choices; Instagram posts an MP4 or MOV as a Reel; LinkedIn needs nothing extra (MP4 only). Nothing is posted yet.";
+  "get_tiktok_creator_info and ask the user for the TikTok choices; Instagram posts a video as a Reel (WebM is converted to MP4); LinkedIn takes MP4, and WebM is converted to MP4. Nothing is posted yet.";
 
 /** The smallest chunk a client may ask for (an assistant that writes each chunk out as text needs small ones). */
 export const MIN_CHUNK_BYTES = 16 * 1024;
@@ -128,7 +128,7 @@ const check = (problems: string[]): PlatformCheck => ({ ok: !problems.length, pr
 export function videoVerdict(type: VideoType, facts: MediaFacts | undefined): VideoVerdict {
   if (!facts) {
     if (type === "video/webm") {
-      return { errors: [], summary: null, checks: null, note: "WebM is accepted but Necro cannot read its resolution and length, so it cannot check it. LinkedIn takes MP4 only. Instagram takes MP4 or MOV only." };
+      return { errors: [], summary: null, checks: null, note: "WebM is accepted. Necro converts it to an H.264 MP4 for Instagram and LinkedIn before posting, and checks the converted file then. YouTube receives the WebM." };
     }
     return {
       errors: ["Necro could not read this video: it has no readable 'moov' box or video track, so the file is incomplete or damaged. Export it again as MP4 (H.264) and send it again."],
@@ -149,7 +149,7 @@ export function videoVerdict(type: VideoType, facts: MediaFacts | undefined): Vi
   if (fps && (fps < 23 || fps > 60)) tiktok.push(`TikTok takes 23 to 60 fps; this video is ${Math.round(fps)} fps.`);
   if (s > 600) tiktok.push(`TikTok videos can be up to 10 minutes; this one is ${Math.round(s)} s.`);
   const linkedin: string[] = [];
-  if (type !== "video/mp4") linkedin.push("LinkedIn takes MP4 videos only.");
+  if (type !== "video/mp4" && type !== "video/webm") linkedin.push("LinkedIn takes MP4 videos only.");
   if (s < 3 || s > 600) linkedin.push("LinkedIn videos must be 3 seconds to 10 minutes.");
   return { errors, summary: describeMedia(facts), checks: { youtube: check([]), youtubeShort: check(short), tiktok: check(tiktok), linkedin: check(linkedin), instagram: check(instagramVideoProblems(type, facts)) } };
 }

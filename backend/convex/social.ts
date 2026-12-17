@@ -17,7 +17,10 @@ import {
   IMAGE_TYPES,
   instagramCanAuto,
   isArticlePlatform,
+  AUTO_RETRY_MAX,
+  isAutoRetryable,
   isVideoType,
+  retryDelay,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
   POST_LIMITS,
@@ -320,14 +323,41 @@ export const finishPublish = internalMutation({
     url: v.optional(v.string()),
     note: v.optional(v.string()),
     error: v.optional(v.string()),
+    retryable: v.optional(v.boolean()),
   },
-  handler: async (ctx, { publishId, ...rest }) => {
+  handler: async (ctx, { publishId, retryable, ...rest }) => {
     const p = await ctx.db.get(publishId);
     if (!p) return;
-    await ctx.db.patch(publishId, { ...rest, finishedAt: Date.now(), confirm: undefined });
+    const attempt = rest.status === "failed" ? (p.attempts ?? 0) + 1 : p.attempts;
+    const delay = rest.status === "failed" && retryable && p.mode !== "reminder" && rest.error && isAutoRetryable(rest.error) ? retryDelay(attempt ?? 1) : null;
+    await ctx.db.patch(publishId, {
+      ...rest,
+      ...(attempt !== undefined ? { attempts: attempt } : {}),
+      finishedAt: Date.now(),
+      confirm: undefined,
+      ...(delay ? { note: `Trying again automatically (attempt ${attempt} of ${AUTO_RETRY_MAX}).` } : {}),
+    });
+    if (delay) await ctx.scheduler.runAfter(delay, internal.social.requeue, { publishId });
     if (rest.status === "posted" && p.draftId) await ctx.db.patch(p.draftId, { status: "shared" });
     if (rest.status === "posted") await recordShared(ctx, publishId); // the Circle: exactly once, in this same transaction
     if (rest.status === "posted") await releaseLater(ctx, p.imageId);
+  },
+});
+
+/** Puts a failed automatic post back on the queue. Does nothing if another copy is already going out or posted. */
+export const requeue = internalMutation({
+  args: { publishId: v.id("publishes") },
+  handler: async (ctx, { publishId }) => {
+    const p = await ctx.db.get(publishId);
+    if (!p || p.status !== "failed" || p.mode === "reminder") return;
+    if ((p.attempts ?? 0) >= AUTO_RETRY_MAX) return;
+    const dup = p.contentKey ? await blockingDuplicate(ctx, p.userId, p.contentKey, publishId) : null;
+    if (dup) {
+      await ctx.db.patch(publishId, { note: "Not retried: the same post is already in progress or posted." });
+      return;
+    }
+    const jobId = await ctx.scheduler.runAfter(0, internal.socialNode.runScheduled, { publishId });
+    await ctx.db.patch(publishId, { status: "scheduled", at: Date.now(), jobId, error: undefined, finishedAt: undefined, note: "Trying again now." });
   },
 });
 
@@ -690,7 +720,7 @@ export const ownedUpload = internalQuery({
 
 /**
  * Post now (`at` omitted) or schedule one post per chosen account. Connected accounts post on their own;
- * the others become reminders. Instagram needs a JPEG or an MP4/MOV video. TikTok needs a video (or an image, shared from a reminder).
+ * the others become reminders. Instagram needs a JPEG or a video (WebM is converted to MP4). TikTok needs a video (or an image, shared from a reminder).
  */
 export const composePost = mutation({
   args: {
@@ -756,7 +786,7 @@ export async function composeFor(
         const bad = videoPlatformError(p, upload?.contentType, NAMES[p]);
         if (bad) fail("INVALID_INPUT", bad);
       }
-      if (p === "instagram" && !upload) fail("INVALID_INPUT", "Instagram needs a JPEG image or an MP4/MOV video.");
+      if (p === "instagram" && !upload) fail("INVALID_INPUT", "Instagram needs a JPEG image or an MP4, MOV or WebM video.");
       if (p === "tiktok" && !upload) fail("INVALID_INPUT", "TikTok needs a video (or an image, shared from a reminder).");
     }
     // TikTok choices are kept only for a TikTok video, exactly as the creator made them.
@@ -780,7 +810,7 @@ export async function composeFor(
     const modes = new Map<SocialPlatform, "auto" | "reminder">();
     for (const platform of chosen) {
       let mode = modeFor(platform, await byUserPlatform(ctx, user._id, platform), platform === "tiktok" && !!tk);
-      // Instagram publishes a JPEG on its own, or an MP4/MOV as a Reel. A PNG is a reminder you share from your phone.
+      // Instagram publishes a JPEG on its own, or a video as a Reel. WebM is converted to MP4 at send time. A PNG is a reminder you share from your phone.
       if (platform === "instagram" && mode === "auto" && !instagramCanAuto(upload?.contentType)) mode = "reminder";
       modes.set(platform, mode);
       // A post that goes out on its own must pass the quality checks; a reminder is reviewed by the person sharing it.
@@ -939,8 +969,11 @@ export const retryFailed = mutation({
 
 export async function retryFor(ctx: MutationCtx, user: Doc<"users">, p: Doc<"publishes">, via?: string): Promise<Id<"publishes">> {
   if (p.status !== "failed") fail("INVALID_INPUT", "Only failed posts can be retried.");
+  // A hand retry creates a new row. Stop the automatic one so the two cannot both send.
+  const disarm = () => ctx.db.patch(p._id, { attempts: AUTO_RETRY_MAX, note: "Retried by hand." });
   if (p.kind === "manual" || !p.draftId) {
     const res = await composeFor(ctx, user, { caption: p.text ?? "", platforms: [p.platform], storageId: p.imageId, youtube: p.youtube, tiktok: p.tiktok }, via ?? p.via, { itemId: p.itemId, draftId: p.draftId });
+    await disarm();
     return res[0].publishId;
   }
   await checkHourlyCap(ctx, user._id, 1);
@@ -953,6 +986,7 @@ export async function retryFor(ctx: MutationCtx, user: Doc<"users">, p: Doc<"pub
   });
   const jobId = await ctx.scheduler.runAfter(0, internal.socialNode.runScheduled, { publishId: id });
   await ctx.db.patch(id, { jobId, groupId: id });
+  await disarm();
   return id;
 }
 

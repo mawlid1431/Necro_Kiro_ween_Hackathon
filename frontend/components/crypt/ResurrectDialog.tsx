@@ -202,6 +202,7 @@ function DirectPost({
           ) : last.status === "failed" && !error ? (
             <Notice tone="error">
               {copy.failed}: {last.error}
+              {last.note ? ` ${last.note}` : ""}
             </Notice>
           ) : null}
         </div>

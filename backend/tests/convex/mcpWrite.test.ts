@@ -83,7 +83,7 @@ describe("MCP write tools: posting", () => {
     await expect(t.mutation(api.mcpWrite.compose, { ...k, text: "Necro is live. RSS is back.", platforms: ["linkedin"] })).rejects.toThrow();
 
     // Instagram needs a JPEG or a video; a bad time is refused with a clear message.
-    await expect(t.mutation(api.mcpWrite.compose, { ...k, text: "Photo time", platforms: ["instagram"] })).rejects.toThrow(/JPEG image or an MP4\/MOV video/);
+    await expect(t.mutation(api.mcpWrite.compose, { ...k, text: "Photo time", platforms: ["instagram"] })).rejects.toThrow(/JPEG image or an MP4, MOV or WebM video/);
     await expect(t.mutation(api.mcpWrite.compose, { ...k, text: "Later", platforms: ["linkedin"], atIso: "tomorrow" })).rejects.toThrow(/ISO 8601/);
 
     const at = new Date(Date.now() + 2 * 3_600_000).toISOString();

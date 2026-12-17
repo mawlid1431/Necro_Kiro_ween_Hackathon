@@ -1,6 +1,8 @@
 // Video posting to TikTok and LinkedIn, from the app and through an AI assistant (MCP): the TikTok choices TikTok's
 // rules require, LinkedIn MP4 videos, duplicates, editing and deleting a scheduled post, and the real send code run
 // against MOCK TikTok and LinkedIn APIs (global fetch is stubbed: nothing leaves the test).
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import schema from "../../convex/schema";
@@ -29,10 +31,30 @@ async function setup() {
 }
 type T = Awaited<ReturnType<typeof setup>>["t"];
 
+const REEL = new Uint8Array(readFileSync(fileURLToPath(new URL("../fixtures/vertical720.mp4", import.meta.url))));
+
 async function upload(t: T, userId: Id<"users">, type: string, bytes = 2048) {
+  return await uploadBytes(t, userId, type, new Uint8Array(bytes).fill(9));
+}
+
+function fileBlob(bytes: Uint8Array, type: string): Blob {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Blob([copy], { type });
+}
+
+async function uploadBytes(t: T, userId: Id<"users">, type: string, bytes: Uint8Array, cloudUrl?: string) {
   return await t.run(async (ctx) => {
-    const storageId = await ctx.storage.store(new Blob([new Uint8Array(bytes).fill(9)], { type }));
-    return await ctx.db.insert("uploads", { userId, storageId, contentType: type, size: bytes, createdAt: Date.now(), contentHash: `${type}-${bytes}` });
+    const storageId = await ctx.storage.store(fileBlob(bytes, type));
+    return await ctx.db.insert("uploads", {
+      userId,
+      storageId,
+      contentType: type,
+      size: bytes.byteLength,
+      createdAt: Date.now(),
+      contentHash: `${type}-${bytes.byteLength}-${cloudUrl ?? "local"}`,
+      ...(cloudUrl ? { cloud: { publicId: "necro/clip", url: cloudUrl, resourceType: "video" as const } } : {}),
+    });
   });
 }
 
@@ -113,10 +135,14 @@ describe("TikTok video posts from Necro", () => {
     await expect(alice.mutation(api.social.composePost, { ...args, at: Date.now() + 3 * HOUR })).rejects.toThrow(/Already scheduled/);
   });
 
-  it("LinkedIn takes MP4 videos only", async () => {
+  it("LinkedIn takes MP4 videos, converts WebM, and refuses MOV", async () => {
     const { t, alice, aliceId } = await setup();
     const mov = await upload(t, aliceId, "video/quicktime");
     await expect(alice.mutation(api.social.composePost, { caption: "x", platforms: ["linkedin"], storageId: mov, at: Date.now() + 2 * HOUR })).rejects.toThrow(/MP4/);
+    await connect(t, aliceId, "linkedin");
+    const webm = await upload(t, aliceId, "video/webm");
+    const [ok] = await alice.mutation(api.social.composePost, { caption: "A webm for LinkedIn", platforms: ["linkedin"], storageId: webm, at: Date.now() + 3 * HOUR });
+    expect(ok.mode).toBe("auto");
   });
 
   it("editing a TikTok video's caption needs the choices (and consent) again", async () => {
@@ -226,15 +252,17 @@ function connectInstagram(t: T, userId: Id<"users">) {
   );
 }
 
-/** Mock Instagram Graph + resumable upload. `phase` is the container status the next status read returns. */
-function mockInstagram(phase: { code: string }) {
+/** Mock Instagram Graph + resumable upload. `phase` is the container status the next status read returns. `mp4` is returned for a Cloudinary MP4 rendition. */
+function mockInstagram(phase: { code: string }, mp4?: Uint8Array) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
+      if (mp4 && url.includes("f_mp4")) return new Response(fileBlob(mp4, "video/mp4"));
       if (url.endsWith("/1789/media")) return Response.json({ id: "igc1", uri: "https://rupload.facebook.com/ig-api-upload/v21.0/igc1" });
       if (url.startsWith("https://rupload.facebook.com/")) {
         if (phase.code === "UPLOAD_FAIL") return Response.json({ success: false, message: "Upload failed" }, { status: 400 });
+        if (phase.code === "HTTP_503") return Response.json({ message: "HTTP 503" }, { status: 503 });
         return Response.json({ success: true });
       }
       if (url.includes("/igc1?")) return Response.json({ status_code: phase.code });
@@ -246,7 +274,7 @@ function mockInstagram(phase: { code: string }) {
 }
 
 describe("Instagram video posts and scheduling", () => {
-  it("schedules an MP4 as an automatic Reel, keeps a PNG as a reminder, and refuses WebM", async () => {
+  it("schedules an MP4 or a WebM as an automatic Reel, and keeps a PNG as a reminder", async () => {
     const { t, alice, aliceId } = await setup();
     await connectInstagram(t, aliceId);
     const video = await upload(t, aliceId, "video/mp4");
@@ -259,10 +287,11 @@ describe("Instagram video posts and scheduling", () => {
     await expect(alice.mutation(api.social.composePost, { caption: "Reel day", platforms: ["instagram"], storageId: video, at: at + HOUR })).rejects.toThrow(/Already scheduled/);
 
     const webm = await upload(t, aliceId, "video/webm");
-    await expect(alice.mutation(api.social.composePost, { caption: "nope", platforms: ["instagram"], storageId: webm, at })).rejects.toThrow(/MP4 or MOV/);
+    const [webmRow] = await alice.mutation(api.social.composePost, { caption: "A webm caption long enough", platforms: ["instagram"], storageId: webm, at: at + HOUR });
+    expect(webmRow.mode).toBe("auto");
 
     const png = await upload(t, aliceId, "image/png");
-    const [reminder] = await alice.mutation(api.social.composePost, { caption: "A png", platforms: ["instagram"], storageId: png, at: at + HOUR });
+    const [reminder] = await alice.mutation(api.social.composePost, { caption: "A png", platforms: ["instagram"], storageId: png, at: at + 2 * HOUR });
     expect(reminder.mode).toBe("reminder");
   });
 
@@ -271,7 +300,7 @@ describe("Instagram video posts and scheduling", () => {
     await connectInstagram(t, aliceId);
     const phase = { code: "IN_PROGRESS" };
     mockInstagram(phase);
-    const video = await upload(t, aliceId, "video/mp4");
+    const video = await uploadBytes(t, aliceId, "video/mp4", REEL);
     const at = Date.now() + 2 * HOUR;
     const [reel] = await alice.mutation(api.social.composePost, { caption: "Goes out later", platforms: ["instagram"], storageId: video, at });
     await t.action(internal.socialNode.runScheduled, { publishId: reel.publishId });
@@ -289,7 +318,7 @@ describe("Instagram video posts and scheduling", () => {
     await connectInstagram(t, aliceId);
     const phase = { code: "UPLOAD_FAIL" };
     mockInstagram(phase);
-    const video = await upload(t, aliceId, "video/mp4");
+    const video = await uploadBytes(t, aliceId, "video/mp4", REEL);
     const at = Date.now() + 2 * HOUR;
     const [reel] = await alice.mutation(api.social.composePost, { caption: "Try twice", platforms: ["instagram"], storageId: video, at });
     await t.action(internal.socialNode.runScheduled, { publishId: reel.publishId });
@@ -313,6 +342,50 @@ describe("Instagram video posts and scheduling", () => {
       await ctx.db.patch(video, { media: { width: 1080, height: 1920, rotation: 0, durationSec: 1, fps: 30, hasAudio: true, videoCodec: "avc1", audioCodec: "mp4a", container: "mp4" }, inspectedAt: Date.now() });
     });
     await expect(alice.mutation(api.social.composePost, { caption: "Too short for a Reel caption here.", platforms: ["instagram"], storageId: video, at: Date.now() + 2 * HOUR })).rejects.toThrow(/3 seconds to 15 minutes/);
+  });
+
+  it("does not send an unreadable video to Instagram", async () => {
+    const { t, alice, aliceId } = await setup();
+    await connectInstagram(t, aliceId);
+    mockInstagram({ code: "FINISHED" });
+    const video = await upload(t, aliceId, "video/mp4");
+    const [reel] = await alice.mutation(api.social.composePost, { caption: "Unreadable file caption", platforms: ["instagram"], storageId: video, at: Date.now() + 2 * HOUR });
+    await t.action(internal.socialNode.runScheduled, { publishId: reel.publishId });
+    const failed = await t.run((ctx) => ctx.db.get(reel.publishId));
+    expect(failed?.status).toBe("failed");
+    expect(failed?.error).toMatch(/could not read this video/);
+    expect(failed?.note ?? "").not.toMatch(/Trying again/);
+  });
+
+  it("converts a WebM through Cloudinary and posts the MP4", async () => {
+    const { t, alice, aliceId } = await setup();
+    await connectInstagram(t, aliceId);
+    mockInstagram({ code: "FINISHED" }, REEL);
+    const video = await uploadBytes(t, aliceId, "video/webm", new Uint8Array(2048).fill(1), "https://res.cloudinary.com/demo/video/upload/v1/necro/clip.webm");
+    const [reel] = await alice.mutation(api.social.composePost, { caption: "Converted from WebM", platforms: ["instagram"], storageId: video, at: Date.now() + 2 * HOUR });
+    await t.action(internal.socialNode.runScheduled, { publishId: reel.publishId });
+    const posted = await t.run((ctx) => ctx.db.get(reel.publishId));
+    expect(posted).toMatchObject({ status: "posted", url: "https://www.instagram.com/reel/igmedia1/" });
+  });
+
+  it("tries a transient Instagram failure again, and posts once", async () => {
+    const { t, alice, aliceId } = await setup();
+    await connectInstagram(t, aliceId);
+    const phase = { code: "HTTP_503" };
+    mockInstagram(phase);
+    const video = await uploadBytes(t, aliceId, "video/mp4", REEL);
+    const [reel] = await alice.mutation(api.social.composePost, { caption: "Retry the outage", platforms: ["instagram"], storageId: video, at: Date.now() + 2 * HOUR });
+    await t.action(internal.socialNode.runScheduled, { publishId: reel.publishId });
+    const failed = await t.run((ctx) => ctx.db.get(reel.publishId));
+    expect(failed).toMatchObject({ status: "failed", attempts: 1 });
+    expect(failed?.note).toMatch(/Trying again automatically/);
+
+    phase.code = "FINISHED";
+    await t.mutation(internal.social.requeue, { publishId: reel.publishId });
+    await t.action(internal.socialNode.runScheduled, { publishId: reel.publishId });
+    const posted = await t.run((ctx) => ctx.db.get(reel.publishId));
+    expect(posted).toMatchObject({ status: "posted", url: "https://www.instagram.com/reel/igmedia1/" });
+    expect(await rows(t, aliceId)).toHaveLength(1);
   });
 });
 

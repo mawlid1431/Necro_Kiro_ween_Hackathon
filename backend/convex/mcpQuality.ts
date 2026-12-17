@@ -97,7 +97,7 @@ export const inspectMedia = action({
     const base = { mediaId: row.storageId, kind: video ? "video" : "image", contentType: row.contentType, bytes: row.bytes, previewUrl: row.url };
     if (!video) return { ...base, note: "Images are checked for type and size on upload (JPEG or PNG). Instagram's API needs JPEG." };
     if (!row.media) {
-      return { ...base, facts: null, note: "Necro could not read this video's resolution and length (it reads MP4 and MOV; WebM is not read). It can still be posted; the quality check cannot verify it." };
+      return { ...base, facts: null, note: "Necro could not read this video's resolution and length yet (it reads MP4 and MOV). A WebM is converted to MP4 for Instagram and LinkedIn, and checked after that conversion." };
     }
     const m = row.media;
     return { ...base, facts: factsView({ ...m, rotation: m.rotation as MediaFacts["rotation"], container: m.container === "mov" ? "mov" : "mp4" }), note: "Read from the file itself, not estimated." };
@@ -173,7 +173,7 @@ export const capabilities = query({
         checks: ["length and hook per platform", "generic phrasing and repetition", "numbers not in the source article", "long copied passages", "hashtags", "YouTube title/tags/description rules", "video resolution, aspect ratio, length, frame rate and audio (read from MP4/MOV files)", "Shorts eligibility"],
         blocking: "Critical issues stop automatic publishing. An optional AI review adds suggestions but can never clear a critical issue.",
       },
-      mediaInspection: { available: true, formats: ["MP4", "MOV"], note: "WebM is accepted for upload but not inspected." },
+      mediaInspection: { available: true, formats: ["MP4", "MOV"], note: "WebM is converted to MP4 for Instagram and LinkedIn, then inspected." },
       videoProduction: {
         available: true,
         tools: ["create_video_from_script", "get_render_status", "request_upload_link", "get_upload_status", "upload_post_video { videoUrl }", "start_video_upload (last resort)"],
@@ -184,7 +184,7 @@ export const capabilities = query({
       },
       thumbnails: { available: false, note: "Necro suggests a thumbnail idea; custom thumbnail upload to YouTube is not implemented (it needs a verified channel)." },
       publishing: {
-        auto: ["LinkedIn (text, image, MP4 video)", "YouTube (video; private until Necro's API audit passes)", "TikTok (video, after the creator's choices and consent)", "Instagram (JPEG image, or MP4/MOV video as a Reel that also shows on the feed)", "X when connected with posting access"],
+        auto: ["LinkedIn (text, image, MP4 video; WebM is converted to MP4)", "YouTube (video; private until Necro's API audit passes)", "TikTok (video, after the creator's choices and consent)", "Instagram (JPEG image, or a video as a Reel that also shows on the feed; WebM is converted to MP4)", "X when connected with posting access"],
         reminder: "Anything else is a reminder the user shares themselves; Necro never reports it as posted.",
         notSupported: ["Facebook Pages"],
       },

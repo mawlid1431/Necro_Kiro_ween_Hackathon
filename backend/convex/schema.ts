@@ -624,6 +624,7 @@ export default defineSchema({
     url: v.optional(v.string()),
     note: v.optional(v.string()),
     error: v.optional(v.string()),
+    attempts: v.optional(v.number()), // automatic retries after a failure that never reached the network
     createdAt: v.number(),
     finishedAt: v.optional(v.number()),
     // Witching Hour (calendar): when it happens, how, and what.

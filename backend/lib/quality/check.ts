@@ -130,9 +130,11 @@ export function checkPost(input: QualityInput): QualityReport {
   const media = input.media;
   if (platform === "youtube" && media?.kind !== "video") add("critical", "media", "YouTube needs a video. An article or script is not a video.", "Attach your video file.");
   if (platform === "tiktok" && !media) add("critical", "media", "TikTok needs a video or an image.", "Attach your video.");
-  if (platform === "instagram" && !media) add("critical", "media", "Instagram needs a JPEG image or an MP4/MOV video.", "Attach a JPEG, or an MP4 or MOV video.");
+  if (platform === "instagram" && !media) add("critical", "media", "Instagram needs a JPEG image or an MP4, MOV or WebM video.", "Attach a JPEG, or an MP4, MOV or WebM video.");
   if (platform === "instagram" && media?.kind === "image" && media.contentType && media.contentType !== "image/jpeg")
     add("critical", "media", "Instagram's API only takes JPEG images.", "Convert the image to JPEG.");
+  if ((platform === "instagram" || platform === "linkedin") && media?.contentType === "video/webm")
+    add("info", "media", "This WebM is converted to an H.264 MP4 before it is posted.", "Upload an MP4 if you want to skip the conversion.");
   if (platform === "instagram" && media?.kind === "video") {
     for (const msg of instagramVideoProblems(media.contentType, media.facts)) add("critical", "media", msg, "Export an MP4 or MOV that meets Instagram's Reel rules, or post a JPEG instead.");
     if (media.facts && media.facts.width > media.facts.height) add("warning", "media", "This horizontal video will be a Reel with side bars. Vertical 9:16 fills the screen.", "Export it at 9:16 if you want it full screen.");

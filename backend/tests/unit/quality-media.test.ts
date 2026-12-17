@@ -83,5 +83,7 @@ test("instagram needs a JPEG image or a Reel-ready video", () => {
   const tooShort = checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "video", contentType: "video/mp4", facts: { ...reel, durationSec: 1 } } });
   expect(tooShort.blocked).toBe(true);
   expect(tooShort.issues.some((i) => /3 seconds to 15 minutes/.test(i.message))).toBe(true);
-  expect(checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "video", contentType: "video/webm", facts: reel } }).blocked).toBe(true);
+  const webm = checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "video", contentType: "video/webm", facts: reel } });
+  expect(webm.blocked).toBe(false);
+  expect(webm.issues.some((i) => /converted to an H\.264 MP4/.test(i.message))).toBe(true);
 });

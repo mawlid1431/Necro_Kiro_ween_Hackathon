@@ -114,6 +114,8 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
           {open ? <p className="mt-2 rounded-md bg-surface-muted p-2 text-meta whitespace-pre-line text-copy">{e.post}</p> : null}
           {e.status === "posting" && e.note ? <p className="mt-1 text-meta text-subtle">{e.note}</p> : null}
           {e.status === "failed" && e.error ? <p className="mt-1 text-meta text-danger">{e.error}</p> : null}
+          {e.status === "failed" && e.note ? <p className="mt-1 text-meta text-subtle">{e.note}</p> : null}
+          {e.status === "scheduled" && e.note ? <p className="mt-1 text-meta text-subtle">{e.note}</p> : null}
 
           <div className="mt-2 flex flex-wrap gap-2">
             {e.status === "due" ? (

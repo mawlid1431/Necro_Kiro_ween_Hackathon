@@ -250,7 +250,7 @@ describe("MCP server: do everything (write key)", () => {
     expect((await call("get_dashboard")).data.posts.scheduled).toBe(0);
 
     const ig = await call("draft_post", { text: "Pic", platforms: ["instagram"] });
-    expect(ig.data).toMatchObject({ error: "INVALID_INPUT", message: "Instagram needs a JPEG image (upload_post_image) or an MP4/MOV video (upload_post_video)." });
+    expect(ig.data).toMatchObject({ error: "INVALID_INPUT", message: "Instagram needs a JPEG image (upload_post_image) or an MP4, MOV or WebM video (upload_post_video)." });
 
     const noConfirm = await call("publish_post", { postId: d.data.postId });
     expect(noConfirm.data.error).toBe("CONFIRM_REQUIRED");

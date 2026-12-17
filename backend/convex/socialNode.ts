@@ -3,13 +3,15 @@
 // Connectors: OAuth with each platform and "Post now". Runs on Node for crypto and the SSRF-safe fetch.
 // Every action resolves the caller from their Clerk session (users.currentId), never from an argument.
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, socialPlatform } from "./schema";
 import { factsOf, mediaBlob } from "./media";
+import { cloudinaryMp4Url } from "../lib/media/cloudinary";
+import { inspectMp4, type MediaFacts } from "../lib/media/mp4";
 import { checkPost } from "../lib/quality/check";
 import { fail } from "./lib/auth";
 import { randomToken, seal, unseal } from "../lib/social/crypto";
@@ -19,7 +21,9 @@ import {
   draftFor,
   finalPost,
   isArticlePlatform,
+  isAutoRetryable,
   isVideoType,
+  needsMp4,
   POST_LIMITS,
   postLength,
   type ConnectPlatform,
@@ -219,7 +223,7 @@ async function sendAndRecord(
       } else if (platform === "instagram") {
         if (attach.video) out = await publishInstagramVideo(token, conn.accountId, post, attach.video);
         else {
-          if (!img) throw new SocialError("INVALID_INPUT", "Instagram needs a JPEG image or an MP4/MOV video.");
+          if (!img) throw new SocialError("INVALID_INPUT", "Instagram needs a JPEG image or an MP4, MOV or WebM video.");
           out = await publishInstagram(token, conn.accountId, post, img.url);
         }
       } else if (platform === "youtube") {
@@ -271,7 +275,8 @@ async function sendAndRecord(
           ? String((e as { data?: { message?: string } }).data?.message ?? e.message)
           : "Something went wrong while posting.";
     if (e instanceof SocialError && e.code === "AUTH_EXPIRED") await ctx.runMutation(internal.social.markExpired, { connectionId: conn._id });
-    await ctx.runMutation(internal.social.finishPublish, { publishId, status: "failed", error: message.slice(0, 400) });
+    const retryable = e instanceof SocialError ? e.code === "PLATFORM" && isAutoRetryable(message) : isAutoRetryable(message);
+    await ctx.runMutation(internal.social.finishPublish, { publishId, status: "failed", error: message.slice(0, 400), retryable });
     return { ok: false, error: message };
   }
 }
@@ -282,7 +287,7 @@ export const runScheduled = internalAction({
   handler: async (ctx, { publishId }) => {
     const row = await ctx.runMutation(internal.social.claimScheduled, { publishId });
     if (!row) return; // cancelled, moved, already run, or a reminder (now due)
-    const failRow = (error: string) => ctx.runMutation(internal.social.finishPublish, { publishId, status: "failed", error });
+    const failRow = (error: string, retryable = false) => ctx.runMutation(internal.social.finishPublish, { publishId, status: "failed", error, retryable });
     const conn = await ctx.runQuery(internal.social.getConnection, { userId: row.userId, platform: row.platform });
     if (!conn || !credsFor(row.platform)) return void (await failRow(`${NAMES[row.platform]} is not connected any more. Reconnect it and reschedule.`));
 
@@ -290,25 +295,46 @@ export const runScheduled = internalAction({
       let image: (ImageBytes & { url: string }) | undefined;
       let video: VideoFile | undefined;
       if (row.imageId) {
-        const [blob, url, upload] = await Promise.all([
+        const [blob, url, found] = await Promise.all([
           mediaBlob(ctx, row.imageId),
           ctx.runQuery(internal.media.urlOf, { id: row.imageId }),
           ctx.runQuery(internal.social.ownedUpload, { userId: row.userId, id: row.imageId }),
         ]);
         if (!blob || !url) return void (await failRow("The image or video for this post no longer exists."));
-        const type = upload?.contentType || blob.type;
-        // The real facts (read from the file, maybe after the post was scheduled) must still pass before it goes out.
+        let upload = found;
+        let type = upload?.contentType || blob.type;
+        // Post now can run before the upload's inspection finishes. Read the file first, then decide.
+        if (isVideoType(type) && upload && !upload.inspectedAt) {
+          await ctx.runAction(internal.media.inspect, { mediaId: upload._id });
+          upload = await ctx.runQuery(internal.social.ownedUpload, { userId: row.userId, id: row.imageId });
+        }
+        let facts = factsOf(upload);
+        let published = blob;
+        try {
+          if (needsMp4(row.platform, type)) {
+            published = await mp4FromWebm(upload, blob);
+            type = "video/mp4";
+            facts = await readFacts(published);
+            if (!facts) return void (await failRow("Necro could not convert this WebM into a readable MP4, so it was not sent. Export an H.264 MP4 with AAC audio and retry."));
+          } else if (row.platform === "instagram" && isVideoType(type) && !facts) {
+            return void (await failRow("Necro could not read this video, so it was not sent to Instagram. Export it again as an H.264 MP4 with AAC audio and retry."));
+          }
+        } catch (e) {
+          const message = e instanceof SocialError ? e.message : "Necro could not convert this WebM into an MP4.";
+          const retryable = e instanceof SocialError ? e.code === "PLATFORM" && isAutoRetryable(message) : isAutoRetryable(message);
+          return void (await failRow(message.slice(0, 400), retryable));
+        }
         const critical = checkPost({
           platform: row.platform,
           text: row.text ?? "",
           hashtags: [],
           youtube: row.youtube,
-          media: { kind: isVideoType(type) ? "video" : "image", contentType: type, size: upload?.size ?? blob.size, facts: factsOf(upload) },
+          media: { kind: isVideoType(type) ? "video" : "image", contentType: type, size: published.size, facts },
           automatic: true,
         }).issues.find((i) => i.severity === "critical" && i.area === "media");
         if (critical) return void (await failRow(`Quality check before posting: ${critical.message} ${critical.fix}`));
-        if (isVideoType(type)) video = { blob, type }; // streamed to YouTube as is, never copied
-        else image = { bytes: new Uint8Array(await blob.arrayBuffer()), type: type || "image/jpeg", url };
+        if (isVideoType(type)) video = { blob: published, type };
+        else image = { bytes: new Uint8Array(await published.arrayBuffer()), type: type || "image/jpeg", url };
       }
       await sendAndRecord(ctx, { publishId, platform: row.platform, post: row.text ?? "", conn, attach: { kind: "manual", image, video, youtube: row.youtube, tiktok: row.tiktok } });
       return;
@@ -408,6 +434,49 @@ export const refreshInstagram = internalAction({
     }
   },
 });
+
+/** Reads an MP4 the same way the upload inspector does, from bytes already in memory. */
+async function readFacts(blob: Blob): Promise<MediaFacts | undefined> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return inspectMp4({
+    size: bytes.byteLength,
+    read: async (start, length) => bytes.subarray(start, Math.min(start + length, bytes.byteLength)),
+  });
+}
+
+/**
+ * Instagram and LinkedIn do not accept WebM. Prefer a Cloudinary H.264 rendition of the same asset.
+ * Otherwise ask the Next.js server (which has ffmpeg) to transcode the bytes.
+ */
+async function mp4FromWebm(upload: { cloud?: { url: string } } | null, blob: Blob): Promise<Blob> {
+  const fromCloud = upload?.cloud?.url ? cloudinaryMp4Url(upload.cloud.url) : null;
+  if (fromCloud) {
+    const res = await fetch(fromCloud, { signal: AbortSignal.timeout(8 * 60_000) });
+    if (!res.ok) throw new SocialError("PLATFORM", `Could not convert the WebM to MP4 (HTTP ${res.status}).`);
+    const out = await res.blob();
+    if (out.size < 1024) throw new SocialError("INVALID_INPUT", "Necro could not convert this WebM into an MP4. Export an H.264 MP4 and retry.");
+    return out;
+  }
+  const app = (process.env.APP_URL ?? "").replace(/\/$/, "");
+  const secret = process.env.MCP_SERVER_SECRET;
+  if (!app || !secret) {
+    throw new SocialError("NOT_CONFIGURED", "This WebM needs converting to MP4 for Instagram and LinkedIn, and conversion is not set up. Upload an MP4 instead.");
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const exp = Date.now() + 10 * 60_000;
+  const sig = createHmac("sha256", secret).update(`${exp}.${bytes.byteLength}`).digest("base64url");
+  const res = await fetch(`${app}/api/media/transcode`, {
+    method: "POST",
+    headers: { "content-type": "video/webm", "x-necro-exp": String(exp), "x-necro-sig": sig },
+    body: bytes,
+    signal: AbortSignal.timeout(8 * 60_000),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new SocialError(res.status >= 500 ? "PLATFORM" : "INVALID_INPUT", body.message || `Could not convert the WebM to MP4 (HTTP ${res.status}).`);
+  }
+  return await res.blob();
+}
 
 /**
  * get_tiktok_creator_info (MCP): what TikTok requires before a post, for an AI assistant to show the user: the

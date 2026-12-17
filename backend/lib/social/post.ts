@@ -61,23 +61,44 @@ export const tiktokConsentText = (brandedContent: boolean) =>
     ? "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation."
     : "By posting, you agree to TikTok's Music Usage Confirmation.";
 
-/** Platforms a video can be posted to. LinkedIn: MP4 only. Instagram: MP4 or MOV, published as a Reel. */
+/** Platforms a video can be posted to. LinkedIn: MP4, or WebM converted to MP4. Instagram: MP4, MOV or WebM, published as a Reel. */
 export const VIDEO_PLATFORMS: SocialPlatform[] = ["youtube", "tiktok", "linkedin", "instagram"];
 
-/** JPEG images, and MP4 or MOV videos, are what Instagram's API will publish on its own. */
+/** JPEG images, and MP4, MOV or WebM videos, are what Instagram publishes on its own. WebM is converted to MP4 first. */
 export function instagramCanAuto(contentType?: string | null): boolean {
   const t = contentType?.toLowerCase();
-  return t === "image/jpeg" || t === "video/mp4" || t === "video/quicktime";
+  return t === "image/jpeg" || t === "video/mp4" || t === "video/quicktime" || t === "video/webm";
+}
+
+/** Instagram and LinkedIn receive MP4. A WebM is converted before it is sent; YouTube receives the original. */
+export function needsMp4(platform: SocialPlatform, contentType?: string | null): boolean {
+  return (platform === "instagram" || platform === "linkedin") && contentType?.toLowerCase() === "video/webm";
 }
 
 /** Why this video cannot go to this platform, or null. */
 export function videoPlatformError(platform: SocialPlatform, contentType: string | undefined, name: string): string | null {
   if (!VIDEO_PLATFORMS.includes(platform)) return `Videos post to YouTube, TikTok, Instagram and LinkedIn only. Remove ${name}, or post an image to it separately.`;
-  if (platform === "linkedin" && contentType !== "video/mp4") return "LinkedIn takes MP4 videos only. Upload an MP4, or remove LinkedIn.";
-  if (platform === "instagram" && contentType !== "video/mp4" && contentType !== "video/quicktime") {
-    return "Instagram takes MP4 or MOV videos only (posted as a Reel). Upload an MP4 or MOV, or remove Instagram.";
+  if (platform === "linkedin" && contentType !== "video/mp4" && contentType !== "video/webm") return "LinkedIn takes MP4 videos. WebM is converted to MP4. Upload an MP4 or WebM, or remove LinkedIn.";
+  if (platform === "instagram" && contentType !== "video/mp4" && contentType !== "video/quicktime" && contentType !== "video/webm") {
+    return "Instagram takes MP4, MOV or WebM (WebM is converted to MP4 and posted as a Reel). Upload one of those, or remove Instagram.";
   }
   return null;
+}
+
+/** Failures that happened before the network accepted the post. Not used when the post may already be live. */
+export const AUTO_RETRY_MAX = 3;
+const AUTO_RETRY_DELAYS = [60_000, 5 * 60_000, 15 * 60_000];
+
+/** Delay before the next automatic try, or null when this failure should stay failed. `attempt` is 1 on the first failure. */
+export function retryDelay(attempt: number): number | null {
+  if (attempt < 1 || attempt >= AUTO_RETRY_MAX) return null;
+  return AUTO_RETRY_DELAYS[attempt - 1] ?? null;
+}
+
+export function isAutoRetryable(error: string): boolean {
+  const e = error.toLowerCase();
+  if (/quality check|reconnect|did not confirm|could not confirm|already posted|already published|not connected|no longer exists|could not read|not set up|upload an mp4/.test(e)) return false;
+  return /http 5\d\d|http 429|rate limit|timeout|timed out|temporarily|try again|something went wrong while posting|network|econnreset/.test(e);
 }
 
 /** Instagram Reel limits (Content Publishing API): MP4/MOV, H.264 or HEVC, AAC, 23–60 fps, 3 s to 15 min, width ≤ 1920. */
@@ -86,7 +107,7 @@ export function instagramVideoProblems(
   facts?: { width: number; height: number; durationSec: number; fps?: number; videoCodec?: string; audioCodec?: string; hasAudio: boolean },
 ): string[] {
   const problems: string[] = [];
-  if (contentType && contentType !== "video/mp4" && contentType !== "video/quicktime") problems.push("Instagram takes MP4 or MOV videos only.");
+  if (contentType && contentType !== "video/mp4" && contentType !== "video/quicktime" && contentType !== "video/webm") problems.push("Instagram takes MP4, MOV or WebM videos only.");
   if (!facts) return problems;
   if (facts.durationSec < 3 || facts.durationSec > 15 * 60) problems.push("Instagram Reels must be 3 seconds to 15 minutes.");
   if (facts.width > 1920) problems.push("Instagram Reels can be at most 1920 px wide.");
