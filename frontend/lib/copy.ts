@@ -778,7 +778,7 @@ export const home = {
   nothingRecent: "Nothing posted yet.",
   view: "View",
   accountsTitle: "Connected accounts",
-  openAnalytics: "Back to analytics",
+  openAnalytics: "Open analytics",
   manage: "Manage",
   accConnected: (who: string) => (who ? `Connected · ${who}` : "Connected"),
   accExpired: "Expired: reconnect",

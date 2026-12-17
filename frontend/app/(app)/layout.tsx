@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { FogBackground } from "@/components/brand/FogBackground";
+import { Logo } from "@/components/brand/Logo";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { UserGate } from "@/components/providers/UserGate";
 import { ConfirmProvider } from "@/components/ui/confirm";
@@ -16,16 +17,24 @@ import { ConfirmProvider } from "@/components/ui/confirm";
 // Opt the area out of Next's dev-only instant-navigation validation instead of reporting a dropped segment.
 export const instant = false;
 
+function AppShellFallback() {
+  return (
+    <div className="flex min-h-[70vh] flex-1 items-center justify-center py-24" aria-busy aria-label="Opening the graveyard">
+      <Logo variant="symbol" className="w-12 animate-float opacity-80" />
+    </div>
+  );
+}
+
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <>
       <FogBackground />
       <SiteHeader />
-      <Suspense>
+      <Suspense fallback={<AppShellFallback />}>
         <ConfirmProvider>
-        <UserGate>
-          <div className="flex flex-1 flex-col">{children}</div>
-        </UserGate>
+          <UserGate>
+            <div className="flex min-h-[70vh] flex-1 flex-col">{children}</div>
+          </UserGate>
         </ConfirmProvider>
       </Suspense>
     </>

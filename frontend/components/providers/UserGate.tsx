@@ -26,8 +26,9 @@ export function UserGate({ children }: { children: ReactNode }) {
   }, [isLoaded, isSignedIn, pathname, router]);
 
   if (!isLoaded || !isSignedIn || isLoading || !isAuthenticated || !me) {
+    // Keep a full-height shell so refresh does not shrink the page then jump when content appears.
     return (
-      <div className="flex flex-1 items-center justify-center py-24" aria-busy aria-label="Opening the graveyard">
+      <div className="flex min-h-[70vh] flex-1 items-center justify-center py-24" aria-busy aria-label="Opening the graveyard">
         <Logo variant="symbol" className="w-12 animate-float opacity-80" />
       </div>
     );

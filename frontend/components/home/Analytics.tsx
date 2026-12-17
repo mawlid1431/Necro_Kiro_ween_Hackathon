@@ -72,12 +72,17 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
     return Math.max(...times);
   }, [sync]);
 
+  const totalsByPlatform = useMemo(() => {
+    const platforms = overview?.platforms ?? [];
+    return new Map(platforms.map((p) => [p.platform, p.totals]));
+  }, [overview?.platforms]);
+
   const syncing = (sync ?? []).some((s) => s.status === "syncing");
   const liveBusy = busy || syncing;
 
   const connected = (connections ?? []).filter((c) => c.connected && c.status !== "expired");
   const canSync = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && c.canReadAnalytics);
-  const noSocial = connected.length === 0;
+  const noSocial = !loading && connected.length === 0;
 
   async function pullLive(force = false) {
     if (!canSync.length) return;
@@ -133,17 +138,22 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
 
   if (loading) {
     return (
-      <div id="analytics" className="scroll-mt-24 grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy>
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-24 animate-pulse rounded-2xl bg-surface-muted" />
-        ))}
+      <div id="analytics" className="scroll-mt-24 flex min-h-[60vh] flex-col gap-6" aria-busy>
+        <div className="h-10 w-64 max-w-full animate-pulse rounded-xl bg-surface-muted" />
+        <div className="h-40 animate-pulse rounded-2xl bg-surface-muted" />
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-24 animate-pulse rounded-2xl bg-surface-muted" />
+          ))}
+        </div>
+        <div className="h-72 animate-pulse rounded-2xl bg-surface-muted" />
       </div>
     );
   }
 
   if (noSocial) {
     return (
-      <section id="analytics" className="scroll-mt-24 rounded-2xl border border-line bg-surface p-6 shadow-[var(--card-shadow)]">
+      <section id="analytics" className="scroll-mt-24 min-h-[40vh] rounded-2xl border border-line bg-surface p-6 shadow-[var(--card-shadow)]">
         <h2 className="font-display text-h3 font-bold">{copy.emptyTitle}</h2>
         <p className="mt-2 text-meta text-subtle">{copy.emptyBody}</p>
         <Button asChild className="mt-4" size="sm">
@@ -162,10 +172,13 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   ];
   const labels = (series ?? []).map((p) => p.day.slice(5));
   const platforms = overview?.platforms ?? [];
+  const accountRows = (connections ?? []).filter((c) => c.configured || c.connected);
+  const filterPlatforms = accountRows.filter((c) => c.connected && c.status !== "expired" && SYNC_PLATFORMS.has(c.platform));
   const comparePlatforms = platforms.filter((p) => Object.keys(p.totals).length > 0);
   const compareKeys = (["reach", "views", "impressions", "likes", "comments", "shares"] as const).filter(
     (k) => comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
   );
+  const syncErrors = (sync ?? []).filter((s) => s.lastError);
 
   const TitleTag = embedded ? "h2" : "h1";
 
@@ -187,7 +200,59 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
 
       {error ? <p className="text-meta text-danger">{error}</p> : null}
 
-      {/* Numbers + charts first — same rhythm as Home stats / Activity */}
+      {/* One accounts block: status, metrics, reconnect — not repeated below */}
+      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
+        <h2 className="font-display text-h3 font-bold">{copy.accountsTitle}</h2>
+        <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {accountRows.map((c) => {
+            const st = accountStatus(c);
+            const who = c.username ? `@${c.username}` : c.name;
+            const needsReconnect = c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics;
+            const totals = totalsByPlatform.get(c.platform);
+            const err = syncErrors.find((s) => s.platform === c.platform)?.lastError;
+            return (
+              <li
+                key={c.platform}
+                className={cn(
+                  "flex min-h-[10rem] flex-col gap-2 rounded-xl border bg-surface-muted/40 p-3",
+                  needsReconnect ? "border-amber-500/40" : "border-line",
+                )}
+              >
+                <div className="flex items-start gap-2.5">
+                  <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold text-ink">{names.names[c.platform]}</p>
+                    <p className="truncate text-meta text-subtle">{c.connected ? who || names.names[c.platform] : copy.statusOffline}</p>
+                  </div>
+                </div>
+                <p
+                  className={cn(
+                    "text-[0.75rem] font-semibold leading-snug",
+                    st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
+                  )}
+                >
+                  {needsReconnect ? copy.reconnectBody(names.names[c.platform]) : st.label}
+                </p>
+                {totals && Object.keys(totals).length > 0 ? (
+                  <p className="text-meta text-subtle">
+                    {copy.metricReach}: {fmt(totals.reach)} · {copy.metricViews}: {fmt(totals.views)} · {copy.metricLikes}: {fmt(totals.likes)}
+                  </p>
+                ) : null}
+                {err && !needsReconnect ? <p className="text-[0.75rem] text-subtle">{err}</p> : null}
+                <div className="mt-auto">
+                  {needsReconnect ? (
+                    <Button size="sm" className="w-full" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
+                      {copy.reconnect}
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
       <div className="flex flex-wrap gap-2">
         {RANGES.map((r) => (
           <button
@@ -206,7 +271,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
 
       {!hasTotals ? <p className="text-meta text-subtle">{copy.noSnapshotsYet}</p> : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         <MetricCard label={copy.metricReach} value={t.reach} />
         <MetricCard label={copy.metricViews} value={t.views} />
         <MetricCard label={copy.metricImpressions} value={t.impressions} />
@@ -218,55 +283,39 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         <MetricCard label={copy.metricGrowth} value={t.followersDelta} />
       </div>
 
-      <ChartCard title={copy.growthTitle} description={copy.growthDesc}>
+      <ChartCard
+        title={copy.growthTitle}
+        description={copy.growthDesc}
+        action={
+          filterPlatforms.length > 1 ? (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPlatform(undefined)}
+                className={cn("rounded-md px-2.5 py-1 text-[0.75rem] font-semibold", !platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle")}
+              >
+                {copy.allPlatforms}
+              </button>
+              {filterPlatforms.map((c) => (
+                <button
+                  key={c.platform}
+                  type="button"
+                  onClick={() => setPlatform(c.platform)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[0.75rem] font-semibold",
+                    platform === c.platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle",
+                  )}
+                >
+                  <PlatformIcon platform={c.platform} brand className="size-3" />
+                  {names.names[c.platform]}
+                </button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      >
         <LineChart labels={labels} series={chartSeries} height={240} ariaLabel={copy.growthTitle} />
       </ChartCard>
-
-      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-h3 font-bold">{copy.platformsTitle}</h2>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setPlatform(undefined)}
-              className={cn("rounded-md px-3 py-1.5 text-meta font-semibold", !platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle")}
-            >
-              {copy.allPlatforms}
-            </button>
-            {platforms.map((p) => (
-              <button
-                key={p.platform}
-                type="button"
-                onClick={() => setPlatform(p.platform)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-meta font-semibold",
-                  platform === p.platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle",
-                )}
-              >
-                <PlatformIcon platform={p.platform} brand className="size-3.5" />
-                {names.names[p.platform]}
-              </button>
-            ))}
-          </div>
-        </div>
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {platforms.map((p) => (
-            <li key={p.platform} className="rounded-xl border border-line bg-surface-muted/40 p-3">
-              <div className="flex items-center gap-2 font-semibold">
-                <PlatformIcon platform={p.platform} brand className="size-4" />
-                {names.names[p.platform]}
-              </div>
-              <p className="mt-2 text-meta text-subtle">
-                {copy.metricReach}: {fmt(p.totals.reach)}
-              </p>
-              <p className="text-meta text-subtle">
-                {copy.metricViews}: {fmt(p.totals.views)} · {copy.metricLikes}: {fmt(p.totals.likes)}
-              </p>
-              {!p.canReadAnalytics ? <p className="mt-1 text-[0.75rem] font-semibold text-amber-700">{copy.reconnectTitle}</p> : null}
-            </li>
-          ))}
-        </ul>
-      </section>
 
       <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
         <h2 className="font-display text-h3 font-bold">{copy.contentTitle}</h2>
@@ -294,96 +343,40 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         )}
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <h2 className="font-display text-h3 font-bold">{copy.compareTitle}</h2>
-        {compareKeys.length < 1 || comparePlatforms.length < 2 ? (
-          <p className="mt-2 text-meta text-subtle">{copy.compareEmpty}</p>
-        ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full min-w-[20rem] text-left text-meta">
-              <thead>
-                <tr className="border-b border-line text-subtle">
-                  <th className="py-2 pr-3 font-semibold">Platform</th>
-                  {compareKeys.map((k) => (
-                    <th key={k} className="py-2 pr-3 font-semibold">
-                      {k}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {comparePlatforms.map((p) => (
-                  <tr key={p.platform} className="border-b border-line/60">
-                    <td className="py-2 pr-3 font-semibold">{names.names[p.platform]}</td>
+      {comparePlatforms.length >= 2 ? (
+        <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
+          <h2 className="font-display text-h3 font-bold">{copy.compareTitle}</h2>
+          {compareKeys.length < 1 ? (
+            <p className="mt-2 text-meta text-subtle">{copy.compareEmpty}</p>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[20rem] text-left text-meta">
+                <thead>
+                  <tr className="border-b border-line text-subtle">
+                    <th className="py-2 pr-3 font-semibold">Platform</th>
                     {compareKeys.map((k) => (
-                      <td key={k} className="py-2 pr-3">
-                        {fmt(p.totals[k])}
-                      </td>
+                      <th key={k} className="py-2 pr-3 font-semibold">
+                        {k}
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <h2 className="font-display text-h3 font-bold">{copy.accountsTitle}</h2>
-        <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(connections ?? [])
-            .filter((c) => c.configured || c.connected)
-            .map((c) => {
-              const st = accountStatus(c);
-              const who = c.username ? `@${c.username}` : c.name;
-              const needsReconnect = c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics;
-              return (
-                <li
-                  key={c.platform}
-                  className={cn(
-                    "flex min-h-[9.5rem] flex-col gap-3 rounded-xl border bg-surface-muted/40 p-3",
-                    needsReconnect ? "border-amber-500/40" : "border-line",
-                  )}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-ink">{names.names[c.platform]}</p>
-                      <p className="truncate text-meta text-subtle">{c.connected ? who || names.names[c.platform] : copy.statusOffline}</p>
-                    </div>
-                  </div>
-                  <p
-                    className={cn(
-                      "text-[0.75rem] font-semibold leading-snug",
-                      st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
-                    )}
-                  >
-                    {needsReconnect ? copy.reconnectBody(names.names[c.platform]) : st.label}
-                  </p>
-                  <div className="mt-auto">
-                    {needsReconnect ? (
-                      <Button size="sm" className="w-full" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
-                        {copy.reconnect}
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-        </ul>
-      </section>
-
-      {(sync ?? []).some((s) => s.lastError) ? (
-        <ul className="text-meta text-subtle">
-          {(sync ?? [])
-            .filter((s) => s.lastError)
-            .map((s) => (
-              <li key={s.connectionId}>
-                {names.names[s.platform]}: {s.lastError}
-              </li>
-            ))}
-        </ul>
+                </thead>
+                <tbody>
+                  {comparePlatforms.map((p) => (
+                    <tr key={p.platform} className="border-b border-line/60">
+                      <td className="py-2 pr-3 font-semibold">{names.names[p.platform]}</td>
+                      {compareKeys.map((k) => (
+                        <td key={k} className="py-2 pr-3">
+                          {fmt(p.totals[k])}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       ) : null}
     </div>
   );

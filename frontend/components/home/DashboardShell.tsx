@@ -1,30 +1,32 @@
 "use client";
 
-import { useEffect } from "react";
-import { useSearchParams } from "next/navigation";
 import { Overview } from "@/components/home/Overview";
 import { Analytics } from "@/components/home/Analytics";
 import { AnalyticsBoundary } from "@/components/home/AnalyticsBoundary";
+import { PageTabs } from "@/components/layout/PageTabs";
+import { home as copy, labels } from "@/lib/copy";
 
 /**
- * One Dashboard page: live Analytics first, then the existing Home overview.
- * `?tab=analytics` (old links) just scrolls to the analytics block.
+ * Dashboard: Home first (greeting + overview), Analytics on its own tab.
+ * `?tab=analytics` opens Analytics; plain `/dashboard` is Home.
+ * Uses PageTabs (same as Graveyard / Omens) so refresh keeps one stable layout.
  */
 export function DashboardShell() {
-  const params = useSearchParams();
-
-  useEffect(() => {
-    if (params.get("tab") !== "analytics") return;
-    const el = document.getElementById("analytics");
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [params]);
-
   return (
-    <div className="flex flex-col gap-10">
-      <AnalyticsBoundary>
-        <Analytics embedded />
-      </AnalyticsBoundary>
-      <Overview />
-    </div>
+    <PageTabs
+      label={labels.home.themed}
+      tabs={[
+        { key: "home", label: copy.tabHome, content: <Overview /> },
+        {
+          key: "analytics",
+          label: copy.tabAnalytics,
+          content: (
+            <AnalyticsBoundary>
+              <Analytics />
+            </AnalyticsBoundary>
+          ),
+        },
+      ]}
+    />
   );
 }

@@ -288,16 +288,22 @@ export function Overview() {
   const [hiddenNow, setHiddenNow] = useState(false);
   const hidden = storedHidden || hiddenNow;
 
-  if (o === undefined) {
+  if (o === undefined || o === null) {
     return (
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy>
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-28 animate-pulse rounded-2xl bg-surface-muted" />
-        ))}
+      <div className="flex min-h-[60vh] flex-col gap-6" aria-busy>
+        <div className="h-10 w-72 max-w-full animate-pulse rounded-xl bg-surface-muted" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-28 animate-pulse rounded-2xl bg-surface-muted" />
+          ))}
+        </div>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="h-72 animate-pulse rounded-2xl bg-surface-muted" />
+          <div className="h-72 animate-pulse rounded-2xl bg-surface-muted" />
+        </div>
       </div>
     );
   }
-  if (o === null) return null;
 
   const tools = usage
     ? ([
@@ -440,7 +446,7 @@ export function Overview() {
             title={copy.accountsTitle}
             action={
               <span className="flex flex-wrap items-center gap-3">
-                <MoreLink href="#analytics" label={copy.openAnalytics} />
+                <MoreLink href="/dashboard?tab=analytics" label={copy.openAnalytics} />
                 <MoreLink href="/settings#connections" label={copy.manage} />
               </span>
             }
