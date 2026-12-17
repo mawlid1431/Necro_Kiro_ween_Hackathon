@@ -440,7 +440,7 @@ export function Overview() {
             title={copy.accountsTitle}
             action={
               <span className="flex flex-wrap items-center gap-3">
-                <MoreLink href="/dashboard?tab=analytics" label={copy.openAnalytics} />
+                <MoreLink href="#analytics" label={copy.openAnalytics} />
                 <MoreLink href="/settings#connections" label={copy.manage} />
               </span>
             }

@@ -50,7 +50,7 @@ function accountStatus(c: ConnectionView): { label: string; tone: "ok" | "warn" 
   return { label: copy.statusSoon, tone: "soon" };
 }
 
-export function Analytics() {
+export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const [range, setRange] = useState<AnalyticsRange>("30d");
   const [platform, setPlatform] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -134,7 +134,7 @@ export function Analytics() {
 
   if (loading) {
     return (
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy>
+      <div id="analytics" className="scroll-mt-24 grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-busy>
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="h-24 animate-pulse rounded-2xl bg-surface-muted" />
         ))}
@@ -144,7 +144,7 @@ export function Analytics() {
 
   if (noSocial) {
     return (
-      <section className="rounded-2xl border border-line bg-surface p-6 shadow-[var(--card-shadow)]">
+      <section id="analytics" className="scroll-mt-24 rounded-2xl border border-line bg-surface p-6 shadow-[var(--card-shadow)]">
         <h2 className="font-display text-h3 font-bold">{copy.emptyTitle}</h2>
         <p className="mt-2 text-meta text-subtle">{copy.emptyBody}</p>
         <Button asChild className="mt-4" size="sm">
@@ -168,11 +168,13 @@ export function Analytics() {
     (k) => comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
   );
 
+  const TitleTag = embedded ? "h2" : "h1";
+
   return (
-    <div className="flex flex-col gap-6">
+    <div id="analytics" className="scroll-mt-24 flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="font-display text-h2 font-bold">{copy.title}</h1>
+          <TitleTag className={cn("font-display font-bold", embedded ? "text-h3" : "text-h2")}>{copy.title}</TitleTag>
           <p className="text-meta text-subtle">{copy.subtitle}</p>
           <p className={cn("mt-1 text-meta", liveBusy ? "text-ecto-ink" : "text-subtle")}>
             {liveBusy ? copy.liveUpdating : lastSync ? copy.updated(timeAgo(lastSync)) : copy.neverSynced}
