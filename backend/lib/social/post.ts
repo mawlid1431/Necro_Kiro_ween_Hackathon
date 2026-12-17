@@ -61,14 +61,42 @@ export const tiktokConsentText = (brandedContent: boolean) =>
     ? "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation."
     : "By posting, you agree to TikTok's Music Usage Confirmation.";
 
-/** Platforms a video can be posted to (LinkedIn: MP4 only). */
-export const VIDEO_PLATFORMS: SocialPlatform[] = ["youtube", "tiktok", "linkedin"];
+/** Platforms a video can be posted to. LinkedIn: MP4 only. Instagram: MP4 or MOV, published as a Reel. */
+export const VIDEO_PLATFORMS: SocialPlatform[] = ["youtube", "tiktok", "linkedin", "instagram"];
+
+/** JPEG images, and MP4 or MOV videos, are what Instagram's API will publish on its own. */
+export function instagramCanAuto(contentType?: string | null): boolean {
+  const t = contentType?.toLowerCase();
+  return t === "image/jpeg" || t === "video/mp4" || t === "video/quicktime";
+}
 
 /** Why this video cannot go to this platform, or null. */
 export function videoPlatformError(platform: SocialPlatform, contentType: string | undefined, name: string): string | null {
-  if (!VIDEO_PLATFORMS.includes(platform)) return `Videos post to YouTube, TikTok and LinkedIn only. Remove ${name}, or post an image to it separately.`;
+  if (!VIDEO_PLATFORMS.includes(platform)) return `Videos post to YouTube, TikTok, Instagram and LinkedIn only. Remove ${name}, or post an image to it separately.`;
   if (platform === "linkedin" && contentType !== "video/mp4") return "LinkedIn takes MP4 videos only. Upload an MP4, or remove LinkedIn.";
+  if (platform === "instagram" && contentType !== "video/mp4" && contentType !== "video/quicktime") {
+    return "Instagram takes MP4 or MOV videos only (posted as a Reel). Upload an MP4 or MOV, or remove Instagram.";
+  }
   return null;
+}
+
+/** Instagram Reel limits (Content Publishing API): MP4/MOV, H.264 or HEVC, AAC, 23–60 fps, 3 s to 15 min, width ≤ 1920. */
+export function instagramVideoProblems(
+  contentType: string | undefined,
+  facts?: { width: number; height: number; durationSec: number; fps?: number; videoCodec?: string; audioCodec?: string; hasAudio: boolean },
+): string[] {
+  const problems: string[] = [];
+  if (contentType && contentType !== "video/mp4" && contentType !== "video/quicktime") problems.push("Instagram takes MP4 or MOV videos only.");
+  if (!facts) return problems;
+  if (facts.durationSec < 3 || facts.durationSec > 15 * 60) problems.push("Instagram Reels must be 3 seconds to 15 minutes.");
+  if (facts.width > 1920) problems.push("Instagram Reels can be at most 1920 px wide.");
+  if (facts.fps && (facts.fps < 23 || facts.fps > 60)) problems.push(`Instagram takes 23 to 60 fps; this video is ${Math.round(facts.fps)} fps.`);
+  const ratio = facts.height > 0 ? facts.width / facts.height : 0;
+  if (ratio < 0.01 || ratio > 10) problems.push("Instagram cannot use this aspect ratio.");
+  const codec = facts.videoCodec?.toLowerCase();
+  if (codec && !["avc1", "avc3", "hvc1", "hev1"].includes(codec)) problems.push("Instagram needs H.264 or HEVC video.");
+  if (facts.hasAudio && facts.audioCodec && facts.audioCodec !== "mp4a") problems.push("Instagram needs AAC audio.");
+  return problems;
 }
 
 /** A Short: YouTube makes any vertical or square video up to 3 minutes a Short; #Shorts in the description helps it. */

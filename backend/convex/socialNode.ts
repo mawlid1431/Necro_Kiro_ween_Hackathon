@@ -32,7 +32,9 @@ import {
   credsFor,
   exchangeCode,
   fetchProfile,
+  completeInstagramContainer,
   publishInstagram,
+  publishInstagramVideo,
   publishLinkedIn,
   publishLinkedInImagePost,
   publishLinkedInVideoPost,
@@ -215,8 +217,11 @@ async function sendAndRecord(
       } else if (platform === "x") {
         out = await publishX(token, conn.username, post, img);
       } else if (platform === "instagram") {
-        if (!img) throw new SocialError("INVALID_INPUT", "Instagram needs an image.");
-        out = await publishInstagram(token, conn.accountId, post, img.url);
+        if (attach.video) out = await publishInstagramVideo(token, conn.accountId, post, attach.video);
+        else {
+          if (!img) throw new SocialError("INVALID_INPUT", "Instagram needs a JPEG image or an MP4/MOV video.");
+          out = await publishInstagram(token, conn.accountId, post, img.url);
+        }
       } else if (platform === "youtube") {
         if (!attach.video) throw new SocialError("INVALID_INPUT", "YouTube needs a video.");
         if (!attach.youtube?.title.trim()) throw new SocialError("INVALID_INPUT", "YouTube needs a video title.");
@@ -331,16 +336,32 @@ export const confirmPublish = internalAction({
   handler: async (ctx, { publishId }) => {
     const row = await ctx.runQuery(internal.social.confirmRow, { publishId });
     if (!row?.confirm) return;
-    const finish = (a: { status: "posted" | "failed"; error?: string; note?: string }) => ctx.runMutation(internal.social.finishPublish, { publishId, ...a });
+    const finish = (a: { status: "posted" | "failed"; error?: string; note?: string; url?: string }) => ctx.runMutation(internal.social.finishPublish, { publishId, ...a });
     let status: PlatformStatus = { state: "processing" };
+    let liveUrl: string | undefined;
     try {
       const conn = await ctx.runQuery(internal.social.getConnection, { userId: row.userId, platform: row.platform });
       if (conn && row.platform === "tiktok") status = await tiktokPublishStatus(await freshToken(ctx, conn), row.confirm.platformId);
-    } catch {
+      else if (conn && row.platform === "instagram") {
+        const done = await completeInstagramContainer(await freshToken(ctx, conn), conn.accountId, row.confirm.platformId);
+        if (done.state === "done") {
+          liveUrl = done.published.url;
+          status = { state: "done", postId: done.published.postId };
+        } else if (done.state === "failed") status = { state: "failed", reason: done.reason };
+      }
+    } catch (e) {
+      if (e instanceof SocialError && e.code === "AUTH_EXPIRED") {
+        const conn = await ctx.runQuery(internal.social.getConnection, { userId: row.userId, platform: row.platform });
+        if (conn) await ctx.runMutation(internal.social.markExpired, { connectionId: conn._id });
+        return void (await finish({ status: "failed", error: `${NAMES[row.platform]} said: the connection expired. Reconnect it, then retry.` }));
+      }
       status = { state: "processing" };
     }
-    if (status.state === "done") return void (await finish({ status: "posted", note: undefined }));
-    if (status.state === "failed") return void (await finish({ status: "failed", error: `${NAMES[row.platform]} said: it could not post it (${status.reason}).`.slice(0, 400) }));
+    if (status.state === "done") return void (await finish({ status: "posted", url: liveUrl, note: undefined }));
+    if (status.state === "failed") {
+      const hint = row.platform === "instagram" ? " Export an H.264 or HEVC MP4 or MOV, with AAC audio, 23–60 fps, 3 seconds to 15 minutes, and at most 1920 px wide." : "";
+      return void (await finish({ status: "failed", error: `${NAMES[row.platform]} said: it could not post it (${status.reason}).${hint}`.slice(0, 400) }));
+    }
     if (Date.now() - row.confirm.since >= CONFIRM_MAX_MS) {
       return void (await finish({ status: "failed", error: `${NAMES[row.platform]} did not confirm this post. Check your ${NAMES[row.platform]} account before posting it again.` }));
     }

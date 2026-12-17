@@ -184,7 +184,7 @@ export const capabilities = query({
       },
       thumbnails: { available: false, note: "Necro suggests a thumbnail idea; custom thumbnail upload to YouTube is not implemented (it needs a verified channel)." },
       publishing: {
-        auto: ["LinkedIn (text, image, MP4 video)", "YouTube (video; private until Necro's API audit passes)", "TikTok (video, after the creator's choices and consent)", "X and Instagram when connected with posting access"],
+        auto: ["LinkedIn (text, image, MP4 video)", "YouTube (video; private until Necro's API audit passes)", "TikTok (video, after the creator's choices and consent)", "Instagram (JPEG image, or MP4/MOV video as a Reel that also shows on the feed)", "X when connected with posting access"],
         reminder: "Anything else is a reminder the user shares themselves; Necro never reports it as posted.",
         notSupported: ["Facebook Pages"],
       },

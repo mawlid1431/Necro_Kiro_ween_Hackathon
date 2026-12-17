@@ -105,7 +105,7 @@ describe("YouTube posting", () => {
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube"], storageId: image, at, youtube: yt })).rejects.toThrow(/needs a video/);
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube"], storageId: video, at })).rejects.toThrow(/title/);
     await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube"], storageId: video, at, youtube: { ...yt, title: "a".repeat(101) } })).rejects.toThrow(/100 characters/);
-    await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube", "x"], storageId: video, at, youtube: yt })).rejects.toThrow(/YouTube, TikTok and LinkedIn only/);
+    await expect(alice.mutation(api.social.composePost, { caption: "Hi", platforms: ["youtube", "x"], storageId: video, at, youtube: yt })).rejects.toThrow(/YouTube, TikTok, Instagram and LinkedIn only/);
     await expect(alice.mutation(api.social.composePost, { caption: "a <b> tag", platforms: ["youtube"], storageId: video, at, youtube: yt })).rejects.toThrow(/< or >/);
   });
 

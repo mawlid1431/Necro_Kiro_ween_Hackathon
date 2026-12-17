@@ -15,6 +15,7 @@ import {
   draftFor,
   finalPost,
   IMAGE_TYPES,
+  instagramCanAuto,
   isArticlePlatform,
   isVideoType,
   MAX_IMAGE_BYTES,
@@ -689,7 +690,7 @@ export const ownedUpload = internalQuery({
 
 /**
  * Post now (`at` omitted) or schedule one post per chosen account. Connected accounts post on their own;
- * the others (and TikTok) become reminders. Instagram and TikTok need an image.
+ * the others become reminders. Instagram needs a JPEG or an MP4/MOV video. TikTok needs a video (or an image, shared from a reminder).
  */
 export const composePost = mutation({
   args: {
@@ -755,7 +756,7 @@ export async function composeFor(
         const bad = videoPlatformError(p, upload?.contentType, NAMES[p]);
         if (bad) fail("INVALID_INPUT", bad);
       }
-      if (p === "instagram" && !upload) fail("INVALID_INPUT", "Instagram needs an image.");
+      if (p === "instagram" && !upload) fail("INVALID_INPUT", "Instagram needs a JPEG image or an MP4/MOV video.");
       if (p === "tiktok" && !upload) fail("INVALID_INPUT", "TikTok needs a video (or an image, shared from a reminder).");
     }
     // TikTok choices are kept only for a TikTok video, exactly as the creator made them.
@@ -779,8 +780,8 @@ export async function composeFor(
     const modes = new Map<SocialPlatform, "auto" | "reminder">();
     for (const platform of chosen) {
       let mode = modeFor(platform, await byUserPlatform(ctx, user._id, platform), platform === "tiktok" && !!tk);
-      // Instagram only takes JPEG photos: a PNG becomes a reminder you share from your phone.
-      if (platform === "instagram" && mode === "auto" && upload?.contentType !== "image/jpeg") mode = "reminder";
+      // Instagram publishes a JPEG on its own, or an MP4/MOV as a Reel. A PNG is a reminder you share from your phone.
+      if (platform === "instagram" && mode === "auto" && !instagramCanAuto(upload?.contentType)) mode = "reminder";
       modes.set(platform, mode);
       // A post that goes out on its own must pass the quality checks; a reminder is reviewed by the person sharing it.
       if (mode === "auto") {

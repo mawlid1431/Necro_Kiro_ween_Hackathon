@@ -446,21 +446,109 @@ export async function publishInstagram(accessToken: string, igUserId: string, ca
   const creationId = String(container.body.id);
   // Wait until Instagram has fetched and processed the image.
   for (let i = 0; i < 20; i++) {
-    const { body } = await call(`${g}/${creationId}?${new URLSearchParams({ fields: "status_code,status", access_token: accessToken })}`);
-    if (body.status_code === "FINISHED") break;
-    if (body.status_code === "ERROR" || body.status_code === "EXPIRED") throw new SocialError("PLATFORM", `Instagram could not process the image (${String(body.status ?? body.status_code)}).`);
+    const status = await instagramContainerStatus(accessToken, creationId);
+    if (status.state === "ready" || status.state === "published") break;
+    if (status.state === "failed") throw new SocialError("PLATFORM", `Instagram could not process the image (${status.reason}).`);
     await sleep(1500);
   }
+  return await publishInstagramContainer(accessToken, igUserId, creationId);
+}
+
+export type IgContainerStatus = { state: "ready" } | { state: "published" } | { state: "failed"; reason: string } | { state: "processing" };
+
+/** Where an Instagram media container is: ready to publish, already published, failed, or still processing. */
+export async function instagramContainerStatus(accessToken: string, creationId: string): Promise<IgContainerStatus> {
+  const g = IG_GRAPH();
+  const { body } = await call(`${g}/${creationId}?${new URLSearchParams({ fields: "status_code,status", access_token: accessToken })}`);
+  if (body.status_code === "FINISHED") return { state: "ready" };
+  if (body.status_code === "PUBLISHED") return { state: "published" };
+  if (body.status_code === "ERROR" || body.status_code === "EXPIRED") return { state: "failed", reason: String(body.status ?? body.status_code) };
+  return { state: "processing" };
+}
+
+async function igPermalink(accessToken: string, mediaId: string): Promise<string | undefined> {
+  try {
+    const g = IG_GRAPH();
+    const { body } = await call(`${g}/${mediaId}?${new URLSearchParams({ fields: "permalink", access_token: accessToken })}`);
+    return typeof body.permalink === "string" ? body.permalink : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Publishes a container Instagram has finished processing, and returns the live permalink when Instagram gives one. */
+export async function publishInstagramContainer(accessToken: string, igUserId: string, creationId: string): Promise<Published> {
+  const g = IG_GRAPH();
   const pub = await call(`${g}/${igUserId}/media_publish`, form({ creation_id: creationId, access_token: accessToken }));
   const mediaId = String(pub.body.id);
-  let url: string | undefined;
+  return { postId: mediaId, url: await igPermalink(accessToken, mediaId) };
+}
+
+/**
+ * Publishes a video as an Instagram Reel that also appears on the feed (`share_to_feed`).
+ * The bytes are uploaded with Instagram's resumable upload (the same idea as YouTube and LinkedIn): Instagram's
+ * servers often cannot fetch a private or short-lived media URL. Processing can take minutes, so a container that
+ * is not finished yet is returned as `pending` and published later by confirmPublish.
+ */
+export async function publishInstagramVideo(accessToken: string, igUserId: string, caption: string, video: VideoFile): Promise<Published> {
+  if (video.type !== "video/mp4" && video.type !== "video/quicktime") throw new SocialError("INVALID_INPUT", "Instagram takes MP4 or MOV videos only.");
+  const size = video.blob.size;
+  if (size < 1024) throw new SocialError("INVALID_INPUT", "That video is too small for Instagram. Export an MP4 or MOV of at least a few seconds.");
+  const g = IG_GRAPH();
+  const container = await call(
+    `${g}/${igUserId}/media`,
+    form({ media_type: "REELS", upload_type: "resumable", caption, share_to_feed: "true", access_token: accessToken }),
+  );
+  const creationId = String(container.body.id ?? "");
+  if (!creationId) throw new SocialError("PLATFORM", "Instagram did not open a video upload.");
+  const version = (process.env.INSTAGRAM_GRAPH_VERSION || "v21.0").replace(/^\/+|\/+$/g, "");
+  const uri = typeof container.body.uri === "string" && container.body.uri.startsWith("https://")
+    ? container.body.uri
+    : `https://rupload.facebook.com/ig-api-upload/${version}/${creationId}`;
+  const up = await fetch(uri, {
+    method: "POST",
+    headers: { Authorization: `OAuth ${accessToken}`, offset: "0", file_size: String(size), "Content-Type": "application/octet-stream" },
+    body: video.blob,
+    signal: AbortSignal.timeout(9 * 60_000),
+  });
+  const upText = await up.text();
+  let upBody: Json = {};
   try {
-    const { body } = await call(`${g}/${mediaId}?${new URLSearchParams({ fields: "permalink", access_token: accessToken })}`);
-    url = body.permalink as string | undefined;
+    upBody = upText ? (JSON.parse(upText) as Json) : {};
   } catch {
-    url = undefined;
+    upBody = { message: upText.slice(0, 200) };
   }
-  return { postId: mediaId, url };
+  if (!up.ok || upBody.success === false) {
+    const err = upBody.error as Json | undefined;
+    const msg = (typeof err?.message === "string" && err.message) || (typeof upBody.message === "string" && upBody.message) || `Instagram refused the video upload (HTTP ${up.status}).`;
+    throw new SocialError(up.status === 401 ? "AUTH_EXPIRED" : "PLATFORM", msg.slice(0, 300));
+  }
+  const done = await completeInstagramContainer(accessToken, igUserId, creationId);
+  if (done.state === "done") return done.published;
+  if (done.state === "failed") {
+    throw new SocialError("PLATFORM", `Instagram could not process the video (${done.reason}). Export an H.264 or HEVC MP4 or MOV, with AAC audio, 23–60 fps, 3 seconds to 15 minutes, and at most 1920 px wide.`);
+  }
+  return { postId: creationId, pending: creationId, note: "Instagram is still processing the video. It will be published when Instagram finishes." };
+}
+
+/** Publishes an Instagram container once it is FINISHED. `pending` means Instagram is still processing it. */
+export async function completeInstagramContainer(
+  accessToken: string,
+  igUserId: string,
+  creationId: string,
+): Promise<{ state: "pending" } | { state: "failed"; reason: string } | { state: "done"; published: Published }> {
+  const status = await instagramContainerStatus(accessToken, creationId);
+  if (status.state === "processing") return { state: "pending" };
+  if (status.state === "failed") return { state: "failed", reason: status.reason };
+  if (status.state === "published") return { state: "done", published: { postId: creationId, url: await igPermalink(accessToken, creationId) } };
+  try {
+    return { state: "done", published: await publishInstagramContainer(accessToken, igUserId, creationId) };
+  } catch (e) {
+    if (e instanceof SocialError && /already published/i.test(e.message)) {
+      return { state: "done", published: { postId: creationId, url: await igPermalink(accessToken, creationId) } };
+    }
+    throw e;
+  }
 }
 
 export type TikTokCreator = {

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
-import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, Share2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, RefreshCw, Share2 } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
 import type { TimelineEntry } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
@@ -52,6 +52,7 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
   const cancel = useMutation(api.social.cancelScheduled);
   const reschedule = useMutation(api.social.reschedule);
   const markShared = useMutation(api.social.markShared);
+  const retry = useMutation(api.social.retryFailed);
   const { confirm } = useConfirm();
   const [moving, setMoving] = useState(false);
   const [when, setWhen] = useState(() => Math.max(e.at, now + 10 * 60_000)); // an instant; shown and typed in tz
@@ -111,6 +112,7 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
           </p>
           {e.mediaRemoved ? <p className="text-[0.75rem] text-subtle">{copy.mediaRemoved}</p> : null}
           {open ? <p className="mt-2 rounded-md bg-surface-muted p-2 text-meta whitespace-pre-line text-copy">{e.post}</p> : null}
+          {e.status === "posting" && e.note ? <p className="mt-1 text-meta text-subtle">{e.note}</p> : null}
           {e.status === "failed" && e.error ? <p className="mt-1 text-meta text-danger">{e.error}</p> : null}
 
           <div className="mt-2 flex flex-wrap gap-2">
@@ -146,6 +148,11 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
                   {copy.cancelPost}
                 </Button>
               </>
+            ) : null}
+            {e.status === "failed" ? (
+              <Button size="sm" variant="secondary" onClick={() => void run(async () => { await retry({ publishId: e._id }); setMsg({ ok: true, text: copy.retried }); })}>
+                <RefreshCw aria-hidden strokeWidth={1.75} /> {copy.retry}
+              </Button>
             ) : null}
             {e.status === "posted" && e.url ? (
               <a href={e.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-meta font-semibold text-ecto-ink hover:underline">

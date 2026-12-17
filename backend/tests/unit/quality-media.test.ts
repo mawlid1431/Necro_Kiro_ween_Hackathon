@@ -73,8 +73,15 @@ test("writing: generic phrases, invented numbers and over-length are caught", ()
   expect(r.issues.some((i) => i.area === "facts" && /73%/.test(i.message))).toBe(true);
 });
 
-test("instagram needs a JPEG image", () => {
-  expect(checkPost({ platform: "instagram", text: "A caption with enough words to be a real caption here.", hashtags: [] }).blocked).toBe(true);
-  expect(checkPost({ platform: "instagram", text: "A caption with enough words to be a real caption here.", hashtags: [], media: { kind: "image", contentType: "image/png" } }).blocked).toBe(true);
-  expect(checkPost({ platform: "instagram", text: "A caption with enough words to be a real caption here.", hashtags: [], media: { kind: "image", contentType: "image/jpeg" } }).blocked).toBe(false);
+test("instagram needs a JPEG image or a Reel-ready video", () => {
+  const caption = "A caption with enough words to be a real caption here.";
+  const reel = { container: "mp4" as const, width: 1080, height: 1920, rotation: 0 as const, durationSec: 12, fps: 30, hasAudio: true, videoCodec: "avc1", audioCodec: "mp4a" };
+  expect(checkPost({ platform: "instagram", text: caption, hashtags: [] }).blocked).toBe(true);
+  expect(checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "image", contentType: "image/png" } }).blocked).toBe(true);
+  expect(checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "image", contentType: "image/jpeg" } }).blocked).toBe(false);
+  expect(checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "video", contentType: "video/mp4", facts: reel } }).blocked).toBe(false);
+  const tooShort = checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "video", contentType: "video/mp4", facts: { ...reel, durationSec: 1 } } });
+  expect(tooShort.blocked).toBe(true);
+  expect(tooShort.issues.some((i) => /3 seconds to 15 minutes/.test(i.message))).toBe(true);
+  expect(checkPost({ platform: "instagram", text: caption, hashtags: [], media: { kind: "video", contentType: "video/webm", facts: reel } }).blocked).toBe(true);
 });

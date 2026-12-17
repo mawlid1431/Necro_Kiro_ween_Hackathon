@@ -1,7 +1,7 @@
 // Videos sent to Necro through MCP tool calls only (start_video_upload → upload_video_chunk → finish_video_upload),
 // for assistants whose sandbox can reach Necro's MCP endpoint but not its storage host. Also the checks every video
 // from an assistant gets (chunks or videoUrl). Pure: used by the Convex functions, the MCP tool layer and the tests.
-import { MAX_VIDEO_BYTES, VIDEO_TYPES } from "../social/post";
+import { instagramVideoProblems, MAX_VIDEO_BYTES, VIDEO_TYPES } from "../social/post";
 import { aspectLabel, describeMedia, type MediaFacts } from "./mp4";
 
 export type VideoType = (typeof VIDEO_TYPES)[number];
@@ -32,7 +32,7 @@ export const CLAIM_STALE_MS = 10 * 60_000;
 /** What an assistant does with a videoId. */
 export const VIDEO_NEXT =
   "Pass videoId as imageId to draft_post: for YouTube add youtubeTitle (youtubeShort: true for a Short); for TikTok call " +
-  "get_tiktok_creator_info and ask the user for the TikTok choices; LinkedIn needs nothing extra (MP4 only). Nothing is posted yet.";
+  "get_tiktok_creator_info and ask the user for the TikTok choices; Instagram posts an MP4 or MOV as a Reel; LinkedIn needs nothing extra (MP4 only). Nothing is posted yet.";
 
 /** The smallest chunk a client may ask for (an assistant that writes each chunk out as text needs small ones). */
 export const MIN_CHUNK_BYTES = 16 * 1024;
@@ -118,7 +118,7 @@ export type VideoVerdict = {
   errors: string[];
   summary: string | null;
   /** Per platform: whether this video fits, and why not. Draft checks (check_post_quality) say the same. */
-  checks: { youtube: PlatformCheck; youtubeShort: PlatformCheck; tiktok: PlatformCheck; linkedin: PlatformCheck } | null;
+  checks: { youtube: PlatformCheck; youtubeShort: PlatformCheck; tiktok: PlatformCheck; linkedin: PlatformCheck; instagram: PlatformCheck } | null;
   note?: string;
 };
 
@@ -128,7 +128,7 @@ const check = (problems: string[]): PlatformCheck => ({ ok: !problems.length, pr
 export function videoVerdict(type: VideoType, facts: MediaFacts | undefined): VideoVerdict {
   if (!facts) {
     if (type === "video/webm") {
-      return { errors: [], summary: null, checks: null, note: "WebM is accepted but Necro cannot read its resolution and length, so it cannot check it. LinkedIn takes MP4 only." };
+      return { errors: [], summary: null, checks: null, note: "WebM is accepted but Necro cannot read its resolution and length, so it cannot check it. LinkedIn takes MP4 only. Instagram takes MP4 or MOV only." };
     }
     return {
       errors: ["Necro could not read this video: it has no readable 'moov' box or video track, so the file is incomplete or damaged. Export it again as MP4 (H.264) and send it again."],
@@ -151,5 +151,5 @@ export function videoVerdict(type: VideoType, facts: MediaFacts | undefined): Vi
   const linkedin: string[] = [];
   if (type !== "video/mp4") linkedin.push("LinkedIn takes MP4 videos only.");
   if (s < 3 || s > 600) linkedin.push("LinkedIn videos must be 3 seconds to 10 minutes.");
-  return { errors, summary: describeMedia(facts), checks: { youtube: check([]), youtubeShort: check(short), tiktok: check(tiktok), linkedin: check(linkedin) } };
+  return { errors, summary: describeMedia(facts), checks: { youtube: check([]), youtubeShort: check(short), tiktok: check(tiktok), linkedin: check(linkedin), instagram: check(instagramVideoProblems(type, facts)) } };
 }

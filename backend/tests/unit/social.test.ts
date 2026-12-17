@@ -6,7 +6,7 @@ import { finalPost, postLength, draftFor } from "../../lib/social/post";
 import { seal, unseal } from "../../lib/social/crypto";
 import { signedImageUrl, verifyImage } from "../../lib/social/imageSig";
 import { parseLinkCard } from "../../lib/social/og";
-import { authorizeUrl, credsFor, escapeLinkedIn, exchangeCode, fetchProfile, publishX, refreshTokens, SocialError } from "../../lib/social/providers";
+import { authorizeUrl, credsFor, escapeLinkedIn, exchangeCode, fetchProfile, publishInstagramVideo, publishX, refreshTokens, SocialError } from "../../lib/social/providers";
 
 beforeEach(() => {
   process.env.SOCIAL_TOKEN_KEY = randomBytes(32).toString("base64");
@@ -133,6 +133,48 @@ test("youtube: code exchange posts to Google's token endpoint; refresh keeps the
   const n = await refreshTokens("youtube", { clientId: "c", clientSecret: "s" }, { accessToken: "at", refreshToken: "rt" });
   expect(n).toMatchObject({ accessToken: "at2", refreshToken: "rt" });
   expect(await refreshTokens("youtube", { clientId: "c", clientSecret: "s" }, { accessToken: "at" })).toBeNull();
+});
+
+test("instagram video uploads as a Reel and publishes when Instagram has finished it", async () => {
+  const calls: { url: string; method: string; authorization: string | null; fileSize: string | null; body?: string }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method: init?.method ?? "GET", authorization: headers.get("authorization"), fileSize: headers.get("file_size"), body: typeof init?.body === "string" ? init.body : undefined });
+      if (url.endsWith("/1789/media")) return Response.json({ id: "igc1", uri: "https://rupload.facebook.com/ig-api-upload/v21.0/igc1" });
+      if (url.startsWith("https://rupload.facebook.com/")) return Response.json({ success: true, message: "Upload successful." });
+      if (url.includes("/igc1?")) return Response.json({ status_code: "FINISHED" });
+      if (url.includes("/media_publish")) return Response.json({ id: "igmedia1" });
+      if (url.includes("/igmedia1")) return Response.json({ permalink: "https://www.instagram.com/reel/igmedia1/" });
+      return new Response(`unexpected ${url}`, { status: 500 });
+    }),
+  );
+  const out = await publishInstagramVideo("token", "1789", "A reel caption", { blob: new Blob([new Uint8Array(2048)]), type: "video/mp4" });
+  expect(out).toEqual({ postId: "igmedia1", url: "https://www.instagram.com/reel/igmedia1/" });
+  const create = calls.find((c) => c.url.endsWith("/1789/media"));
+  expect(create?.body).toContain("media_type=REELS");
+  expect(create?.body).toContain("upload_type=resumable");
+  expect(create?.body).toContain("share_to_feed=true");
+  const upload = calls.find((c) => c.url.startsWith("https://rupload.facebook.com/"));
+  expect(upload).toMatchObject({ method: "POST", authorization: "OAuth token", fileSize: "2048" });
+  await expect(publishInstagramVideo("token", "1789", "x", { blob: new Blob([new Uint8Array(2048)]), type: "video/webm" })).rejects.toThrow(/MP4 or MOV/);
+});
+
+test("instagram video that is still processing is left pending instead of published early", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/1789/media")) return Response.json({ id: "igc1", uri: "https://rupload.facebook.com/ig-api-upload/v21.0/igc1" });
+      if (url.startsWith("https://rupload.facebook.com/")) return Response.json({ success: true });
+      if (url.includes("/igc1?")) return Response.json({ status_code: "IN_PROGRESS" });
+      return new Response(`should not publish yet ${url}`, { status: 500 });
+    }),
+  );
+  const out = await publishInstagramVideo("token", "1789", "Later", { blob: new Blob([new Uint8Array(2048)]), type: "video/mp4" });
+  expect(out).toMatchObject({ pending: "igc1", note: expect.stringMatching(/processing/) });
 });
 
 test("youtube profile: channel id, title, @handle and picture; a Google account without a channel is refused", async () => {

@@ -17,7 +17,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Notice, Textarea } from "@/components/ui/field";
 import { composer as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
-import { isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "@/lib/post";
+import { instagramCanAuto, isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, videoPlatformError, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "@/lib/post";
 import { cn } from "@/lib/utils";
 import { IMAGE_ACCEPT, MAX_IMAGE, MAX_VIDEO, VIDEO_ACCEPT } from "@/lib/upload";
 import { useMediaUpload } from "@/lib/useMediaUpload";
@@ -117,13 +117,14 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     const c = conn(p);
     if (!c?.connected || c.status === "expired" || !c.configured || c.needsReconnect) return false;
     if (p === "tiktok") return isVideo; // TikTok videos post on their own; TikTok images are reminders
-    return !(p === "instagram" && upload && upload.contentType !== "image/jpeg");
+    if (p === "instagram" && upload) return instagramCanAuto(upload.contentType);
+    return true;
   };
   const tooLong = chosen.filter((p) => postLength(p, caption.trim()) > POST_LIMITS[p]);
   const needImage = chosen.filter((p) => (p === "instagram" || p === "tiktok") && !upload);
   const wantsYouTube = chosen.includes("youtube");
   const needVideo = wantsYouTube && !isVideo;
-  const videoElsewhere = isVideo ? chosen.filter((p) => !(p === "youtube" || p === "tiktok" || (p === "linkedin" && upload?.contentType === "video/mp4"))) : [];
+  const videoProblems = isVideo ? chosen.map((p) => videoPlatformError(p, upload?.contentType, names.names[p])).filter((m): m is string => !!m) : [];
   const youtubeError = wantsYouTube && isVideo ? youtubeOptionsError(youtube) : null;
   const tiktokVideo = chosen.includes("tiktok") && isVideo && autoFor("tiktok");
   const tiktokError = tiktokVideo ? tiktokChoiceError(tiktok) : null;
@@ -133,7 +134,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
     !tooLong.length &&
     !needImage.length &&
     !needVideo &&
-    !videoElsewhere.length &&
+    !videoProblems.length &&
     !youtubeError &&
     !tiktokError &&
     !uploading &&
@@ -330,9 +331,10 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
             </div>
           </section>
 
-          {needImage.length ? <Notice>{copy.needsImage(needImage.map((p) => names.names[p]).join(", "))}</Notice> : null}
+          {needImage.includes("instagram") ? <Notice>{copy.needsInstagram}</Notice> : null}
+          {needImage.includes("tiktok") ? <Notice>{copy.needsTikTokFile}</Notice> : null}
           {needVideo ? <Notice>{copy.needsVideo}</Notice> : null}
-          {videoElsewhere.length ? <Notice>{copy.videoOnlyYouTube(videoElsewhere.map((p) => names.names[p]).join(", "))}</Notice> : null}
+          {videoProblems.map((m) => <Notice key={m}>{m}</Notice>)}
           {youtubeError ? <Notice>{youtube.title.trim() ? youtubeError : copy.needsTitle}</Notice> : null}
           {tiktokError ? <Notice>{tiktok.privacyLevel ? tiktokError : copy.needsTikTokChoices}</Notice> : null}
           {tooLong.length ? <Notice tone="error">{copy.tooLong(tooLong.map((p) => names.names[p]).join(", "))}</Notice> : null}

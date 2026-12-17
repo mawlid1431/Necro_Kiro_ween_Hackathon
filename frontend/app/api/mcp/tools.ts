@@ -1012,7 +1012,7 @@ export function buildServer(ctx: ToolContext): McpServer {
         "Ways: A. videoUrl: public https link (direct MP4/MOV/WebM, or Google Drive / Dropbox share link shared with anyone with the link) — Necro downloads it. " +
         "B. Call with no args: returns a request_upload_link for the user to open (not a curl URL). " +
         "C. Last resort: start_video_upload → upload_video_chunk → finish_video_upload. " +
-        "D. Legacy storageId / cloudPublicId only if an earlier ticket already completed. Nothing is posted. Videos post to YouTube, TikTok and LinkedIn only.",
+        "D. Legacy storageId / cloudPublicId only if an earlier ticket already completed. Nothing is posted. Videos post to YouTube, TikTok, Instagram (MP4 or MOV, as a Reel) and LinkedIn (MP4).",
       inputSchema: {
         storageId: z.string().min(1).max(64).optional().describe("Legacy: storageId from a Convex uploadUrl"),
         cloudPublicId: z.string().min(1).max(200).optional().describe("Legacy: public_id from a completed Cloudinary ticket"),
@@ -1114,10 +1114,10 @@ export function buildServer(ctx: ToolContext): McpServer {
         "plainly), and nothing is sent. Then show the user the final text and image (get_page_image page 'post-preview' + postId), and " +
         "after their yes call schedule_post or publish_post. Platforms: only the ones the user named; for 'my accounts' use " +
         "list_connections. Limits: LinkedIn 3,000, X 280, Instagram 2,200, TikTok 2,200, YouTube 5,000 (description) characters; " +
-        "Instagram needs an image. YouTube needs a video (create_video_from_script / request_upload_link / upload_post_video, its videoId as imageId) and youtubeTitle; set " +
+        "Instagram needs a JPEG image, or an MP4/MOV video (posted as a Reel that also shows on the feed). YouTube needs a video (create_video_from_script / request_upload_link / upload_post_video, its videoId as imageId) and youtubeTitle; set " +
         "youtubeShort for a Short. TikTok: a VIDEO posts on its own once the user chose tiktokPrivacy and the other TikTok choices " +
         "and agreed to TikTok's consent line (tiktokConsent: true); call get_tiktok_creator_info first. A TikTok image is a reminder. " +
-        "One video can go to YouTube, TikTok and LinkedIn (MP4) together; for X or Instagram make a separate post with an image. " +
+        "One video can go to YouTube, TikTok, Instagram (MP4 or MOV, as a Reel) and LinkedIn (MP4) together; X needs an image instead. " +
         "The same post (same media and text) cannot go to the same account twice: Necro refuses duplicates.",
       inputSchema: {
         text: z.string().min(1).max(5000).describe("The post text exactly as it should appear, with hashtags and links (for YouTube: the description)"),

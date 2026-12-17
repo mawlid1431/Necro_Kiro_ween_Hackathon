@@ -1,7 +1,7 @@
 // Rule-based quality checks for a post before it goes out: writing, platform fit, media and technical readiness.
 // Every finding names what is wrong and how to fix it. A "critical" finding blocks automatic publishing.
 // Shared by the app (Resurrect, composer, calendar) and MCP, so both get the same verdict.
-import { finalPost, POST_LIMITS, postLength, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "../social/post";
+import { finalPost, instagramVideoProblems, POST_LIMITS, postLength, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "../social/post";
 import { aspectLabel, resolutionClass, type MediaFacts } from "../media/mp4";
 
 export type Severity = "critical" | "warning" | "info";
@@ -130,9 +130,14 @@ export function checkPost(input: QualityInput): QualityReport {
   const media = input.media;
   if (platform === "youtube" && media?.kind !== "video") add("critical", "media", "YouTube needs a video. An article or script is not a video.", "Attach your video file.");
   if (platform === "tiktok" && !media) add("critical", "media", "TikTok needs a video or an image.", "Attach your video.");
-  if (platform === "instagram" && !media) add("critical", "media", "Instagram needs an image.", "Attach a JPEG image.");
+  if (platform === "instagram" && !media) add("critical", "media", "Instagram needs a JPEG image or an MP4/MOV video.", "Attach a JPEG, or an MP4 or MOV video.");
   if (platform === "instagram" && media?.kind === "image" && media.contentType && media.contentType !== "image/jpeg")
     add("critical", "media", "Instagram's API only takes JPEG images.", "Convert the image to JPEG.");
+  if (platform === "instagram" && media?.kind === "video") {
+    for (const msg of instagramVideoProblems(media.contentType, media.facts)) add("critical", "media", msg, "Export an MP4 or MOV that meets Instagram's Reel rules, or post a JPEG instead.");
+    if (media.facts && media.facts.width > media.facts.height) add("warning", "media", "This horizontal video will be a Reel with side bars. Vertical 9:16 fills the screen.", "Export it at 9:16 if you want it full screen.");
+    if (media.facts?.bitrateKbps && media.facts.bitrateKbps > 25_000) add("warning", "media", "Instagram recommends a video bitrate of 25 Mbps or less.", "Re-export under 25 Mbps if Instagram rejects it.");
+  }
   if (media?.kind === "video") {
     const f = media.facts;
     if (!f)

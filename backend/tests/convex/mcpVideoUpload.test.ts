@@ -665,6 +665,8 @@ describe("video checks (pure)", () => {
     const mov = videoVerdict("video/quicktime", { ...f, width: 1080, height: 1080, durationSec: 2, fps: 30 });
     expect(mov.checks!.youtubeShort.ok).toBe(true);
     expect(mov.checks!.linkedin.problems).toEqual(["LinkedIn takes MP4 videos only.", "LinkedIn videos must be 3 seconds to 10 minutes."]);
+    expect(mov.checks!.instagram.problems).toEqual(["Instagram Reels must be 3 seconds to 15 minutes."]);
+    expect(wide.checks!.instagram.problems).toEqual(["Instagram takes 23 to 60 fps; this video is 15 fps."]);
     expect(videoVerdict("video/mp4", { ...f, width: 640, height: 300, durationSec: 0.5 }).errors).toHaveLength(2);
     expect(videoVerdict("video/webm", undefined)).toMatchObject({ errors: [], checks: null, note: expect.stringMatching(/WebM/) });
   });

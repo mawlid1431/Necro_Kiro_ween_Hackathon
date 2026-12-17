@@ -21,7 +21,7 @@ import { setDisplayNameFor, setInterestsFor, setPreferencesFor } from "./users";
 import { socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { DAILY_AI_LIMITS, mcpWriteLimits } from "../lib/limits";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
-import { finalPost, isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsError, videoPlatformError, youtubeOptionsError, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
+import { finalPost, instagramCanAuto, isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsError, videoPlatformError, youtubeOptionsError, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
@@ -495,7 +495,7 @@ export const updateSettings = mutation({
 async function deliveryFor(ctx: QueryCtx | MutationCtx, userId: Id<"users">, platform: SocialPlatform, imageType?: string, tiktokReady = false) {
   const conn = await byUserPlatform(ctx, userId, platform);
   let mode = modeFor(platform, conn, platform === "tiktok" && tiktokReady && isVideoType(imageType));
-  if (platform === "instagram" && mode === "auto" && imageType !== "image/jpeg") mode = "reminder";
+  if (platform === "instagram" && mode === "auto" && !instagramCanAuto(imageType)) mode = "reminder";
   const comingSoon = !credsFor(platform);
   const note =
     platform === "tiktok" && mode === "auto"
@@ -513,7 +513,9 @@ async function deliveryFor(ctx: QueryCtx | MutationCtx, userId: Id<"users">, pla
             ? "A TikTok IMAGE is a reminder the user shares from their phone. To post a VIDEO on its own, upload it with upload_post_video and pass the TikTok choices (get_tiktok_creator_info first)."
             : "TikTok is not connected, so this is a reminder the user shares themselves (connect it in Settings to post videos automatically)."
           : conn?.status === "active"
-            ? `${NAMES[platform]} needs a JPEG photo to post on its own; with this image it is a reminder the user shares themselves.`
+            ? platform === "instagram" && isVideoType(imageType)
+              ? "Instagram posts MP4 and MOV videos on its own as Reels. This file is a different format, so it is a reminder the user shares themselves."
+              : `${NAMES[platform]} needs a JPEG photo to post on its own; with this image it is a reminder the user shares themselves.`
             : `${NAMES[platform]} is not connected, so this is a reminder the user shares themselves (connect it in Settings to post automatically).`;
   return { platform, delivery: mode, deliveryNote: note };
 }
@@ -573,7 +575,7 @@ async function checkDraft(
   const contentType = imageId ? (await mediaRow(ctx, imageId))?.contentType : undefined;
   const video = isVideoType(contentType);
   for (const p of platforms) {
-    if (p === "instagram" && !imageId) fail("INVALID_INPUT", "Instagram needs an image. Upload one with upload_post_image.");
+    if (p === "instagram" && !imageId) fail("INVALID_INPUT", "Instagram needs a JPEG image (upload_post_image) or an MP4/MOV video (upload_post_video).");
     if (p === "tiktok" && !imageId) fail("INVALID_INPUT", "TikTok needs a video (upload_post_video) or an image for a reminder (upload_post_image).");
     if (p === "tiktok" && video && tiktok) {
       const bad = tiktokOptionsError(tiktok);
