@@ -4,6 +4,7 @@ import { FogBackground } from "@/components/brand/FogBackground";
 import { Logo } from "@/components/brand/Logo";
 import { Container } from "@/components/layout/Container";
 import { HeroStage } from "@/components/landing/Mockups";
+import { MacbookShowcase } from "@/components/landing/MacbookShowcase";
 import { Audience, Faq, FinalCta, HowItWorks } from "@/components/landing/Sections";
 import { Showcase } from "@/components/landing/Showcase";
 import { LegalFooter } from "@/components/layout/LegalPage";
@@ -44,6 +45,7 @@ export default function LandingPage() {
         <HowItWorks />
 
         <Showcase />
+        <MacbookShowcase />
         <Audience />
         <Faq />
         <FinalCta />

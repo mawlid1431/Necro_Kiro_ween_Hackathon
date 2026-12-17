@@ -172,6 +172,10 @@ export const landing = {
       body: "Turn an article into LinkedIn, X, Instagram and TikTok posts in your own voice, then post them in one click.",
     },
   ] satisfies { key: LabelKey; body: string }[],
+  macbook: {
+    title: "Your whole loop, on one desk",
+    sub: "Dashboard · Analytics · Witching Hour",
+  },
   showcase: {
     overline: "See it in action",
     title: "From the feed to the post, in one calm place",

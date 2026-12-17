@@ -162,6 +162,69 @@ export function CalendarScreen() {
   );
 }
 
+/** Wide desktop Dashboard mock for the MacBook scroll lid (decorative). */
+export function DashboardDesktopScreen() {
+  return (
+    <div className="flex h-full flex-col bg-page text-left">
+      <div className="flex items-center gap-3 border-b border-line bg-surface px-3 py-2">
+        <span className="font-display text-[0.65rem] font-bold tracking-[0.12em] text-ink">NECRO</span>
+        <span className="rounded-md bg-ecto/20 px-2 py-0.5 text-[0.5rem] font-semibold text-ecto-ink">Home</span>
+        <span className="text-[0.5rem] font-semibold text-subtle">Analytics</span>
+        <span className="ml-auto text-[0.5rem] text-subtle">Dashboard</span>
+      </div>
+      <div className="flex flex-1 flex-col gap-2 overflow-hidden p-3">
+        <div>
+          <p className="font-display text-[0.85rem] font-bold leading-tight text-ink">Good evening</p>
+          <p className="text-[0.5rem] text-subtle">here is what rose and what is next</p>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {[
+            ["Unread", "383"],
+            ["Rose today", "254"],
+            ["Posted", "4"],
+            ["Scheduled", "0"],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-md border border-line bg-surface px-1.5 py-1">
+              <p className="text-[0.45rem] font-semibold text-subtle">{label}</p>
+              <p className="font-display text-[0.75rem] font-bold text-ink">{value}</p>
+            </div>
+          ))}
+        </div>
+        <div className="grid min-h-0 flex-1 grid-cols-[1.4fr_1fr] gap-1.5">
+          <div className="rounded-md border border-line bg-surface p-2">
+            <p className="text-[0.55rem] font-bold text-ink">Activity</p>
+            <p className="text-[0.45rem] text-subtle">Last 14 days</p>
+            <div className="mt-2 flex h-16 items-end gap-0.5">
+              {[40, 55, 35, 70, 48, 82, 60, 75, 50, 90, 68, 45, 78, 95].map((h, i) => (
+                <span key={i} className="flex-1 rounded-sm bg-ecto/50" style={{ height: `${h}%` }} />
+              ))}
+            </div>
+          </div>
+          <div className="rounded-md border border-line bg-surface p-2">
+            <p className="text-[0.55rem] font-bold text-ink">Connected</p>
+            <ul className="mt-1.5 flex flex-col gap-1">
+              {(
+                [
+                  ["linkedin", "LinkedIn", "Live"],
+                  ["instagram", "Instagram", "Live"],
+                  ["youtube", "YouTube", "Live"],
+                  ["tiktok", "TikTok", "Live"],
+                ] as const
+              ).map(([p, name, st]) => (
+                <li key={p} className="flex items-center gap-1.5">
+                  <PlatformIcon platform={p} brand className="size-2.5" />
+                  <span className="text-[0.5rem] font-semibold text-ink">{name}</span>
+                  <span className="ml-auto text-[0.45rem] text-ecto-ink">{st}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** A small floating status card around the hero phone (decorative). */
 export function FloatCard({ icon, title, sub, className, delay = "0s" }: { icon: ReactNode; title: string; sub: string; className?: string; delay?: string }) {
   return (
