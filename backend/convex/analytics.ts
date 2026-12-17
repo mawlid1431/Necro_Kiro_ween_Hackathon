@@ -170,19 +170,31 @@ export const syncStatus = query({
   },
 });
 
-/** Schedules a sync for each of the caller's YouTube / TikTok / LinkedIn connections. */
+/** How fresh "live" means: skip re-fetch if a successful sync is newer than this (unless force). */
+const LIVE_MAX_AGE_MS = 2 * 60 * 1000;
+const SYNC_THROTTLE_MS = 30 * 1000;
+
+/** Live pull from connected platforms. Queues platform API fetches; UI updates as snapshots land. */
 export const refresh = mutation({
-  args: { platform: v.optional(connectPlatform) },
-  handler: async (ctx, { platform }) => {
+  args: { platform: v.optional(connectPlatform), force: v.optional(v.boolean()) },
+  handler: async (ctx, { platform, force }) => {
     const user = await requireUser(ctx);
+    const now = Date.now();
     const rows = await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect();
     const targets = rows.filter(
       (c) => c.status === "active" && ANALYTICS_PLATFORMS.includes(c.platform) && (!platform || c.platform === platform),
     );
+    let queued = 0;
     for (const c of targets) {
+      const syncRow = await ctx.db.query("analyticsSync").withIndex("by_connection", (q) => q.eq("connectionId", c._id)).unique();
+      if (!force) {
+        if (syncRow?.status === "syncing" && syncRow.lastAttemptAt && now - syncRow.lastAttemptAt < SYNC_THROTTLE_MS) continue;
+        if (syncRow?.lastSuccessAt && now - syncRow.lastSuccessAt < LIVE_MAX_AGE_MS) continue;
+      }
       await ctx.scheduler.runAfter(0, internal.analyticsNode.syncConnection, { connectionId: c._id });
+      queued += 1;
     }
-    return { queued: targets.length };
+    return { queued };
   },
 });
 

@@ -25,6 +25,8 @@ const RANGES: { id: AnalyticsRange; label: string }[] = [
 
 const SYNC_PLATFORMS = new Set(["youtube", "tiktok", "linkedin", "instagram"]);
 type SyncPlatform = "youtube" | "tiktok" | "linkedin" | "instagram";
+/** Keep pulling in the background while Analytics stays open (server skips if still fresh). */
+const LIVE_POLL_MS = 3 * 60 * 1000;
 
 function fmt(n: number | undefined): string {
   if (n === undefined) return copy.unavailable;
@@ -60,7 +62,7 @@ export function Analytics() {
   const connections = useQuery(api.social.list, {});
   const refresh = useMutation(api.analytics.refresh);
   const begin = useAction(api.socialNode.begin);
-  const autoTried = useRef(false);
+  const lastPullAt = useRef(0);
 
   const loading = overview === undefined || series === undefined || connections === undefined;
 
@@ -70,28 +72,52 @@ export function Analytics() {
     return Math.max(...times);
   }, [sync]);
 
+  const syncing = (sync ?? []).some((s) => s.status === "syncing");
+  const liveBusy = busy || syncing;
+
   const connected = (connections ?? []).filter((c) => c.connected && c.status !== "expired");
   const needReconnect = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics);
   const canSync = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && c.canReadAnalytics);
   const noSocial = connected.length === 0;
 
-  useEffect(() => {
-    if (autoTried.current || loading) return;
-    if (!canSync.length || lastSync) return;
-    autoTried.current = true;
-    void refresh({}).catch(() => {});
-  }, [loading, canSync.length, lastSync, refresh]);
-
-  async function onRefresh() {
+  async function pullLive(force = false) {
+    if (!canSync.length) return;
+    const now = Date.now();
+    if (!force && now - lastPullAt.current < 15_000) return;
+    lastPullAt.current = now;
     setBusy(true);
     setError(null);
     try {
-      await refresh({});
+      await refresh({ force: force || undefined });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
+  }
+
+  // Live pull when Analytics opens and whenever the browser tab becomes visible again.
+  useEffect(() => {
+    if (loading || !canSync.length) return;
+    void pullLive(false);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void pullLive(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: re-run when ready / account set changes
+  }, [loading, canSync.length]);
+
+  // Keep metrics warm while the Analytics tab stays open.
+  useEffect(() => {
+    if (loading || !canSync.length) return;
+    const id = window.setInterval(() => void pullLive(false), LIVE_POLL_MS);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, canSync.length]);
+
+  async function onRefresh() {
+    await pullLive(true);
   }
 
   async function reconnect(platformKey: SyncPlatform) {
@@ -148,11 +174,13 @@ export function Analytics() {
         <div>
           <h1 className="font-display text-h2 font-bold">{copy.title}</h1>
           <p className="text-meta text-subtle">{copy.subtitle}</p>
-          <p className="mt-1 text-meta text-subtle">{lastSync ? copy.updated(timeAgo(lastSync)) : copy.neverSynced}</p>
+          <p className={cn("mt-1 text-meta", liveBusy ? "text-ecto-ink" : "text-subtle")}>
+            {liveBusy ? copy.liveUpdating : lastSync ? copy.updated(timeAgo(lastSync)) : copy.neverSynced}
+          </p>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={busy || !canSync.length}>
-          <RefreshCw aria-hidden className={cn("size-4", busy && "animate-spin")} strokeWidth={1.75} />
-          {busy ? copy.refreshing : copy.refresh}
+        <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={liveBusy || !canSync.length}>
+          <RefreshCw aria-hidden className={cn("size-4", liveBusy && "animate-spin")} strokeWidth={1.75} />
+          {liveBusy ? copy.refreshing : copy.refresh}
         </Button>
       </div>
 
