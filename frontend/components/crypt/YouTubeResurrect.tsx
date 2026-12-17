@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAction, useMutation } from "convex/react";
 import { CalendarClock, ExternalLink, Film, Loader2, Save, Send, Sparkles, X as XIcon } from "lucide-react";
@@ -12,6 +12,7 @@ import { YouTubeFields } from "@/components/calendar/YouTubeFields";
 import { suggestedTime, WhenInput } from "@/components/crypt/ScheduleControl";
 import { QualityReport } from "@/components/crypt/QualityReport";
 import { Button } from "@/components/ui/button";
+import { FileUpload } from "@/components/ui/file-upload";
 import { Notice, Textarea } from "@/components/ui/field";
 import { ModelBadge } from "@/components/ui/model-badge";
 import { connectors as names, resurrect as rcopy, youtubeResurrect as copy } from "@/lib/copy";
@@ -63,7 +64,6 @@ export function YouTubeResurrect({
   const queue = useMutation(api.social.queueYouTubeDraft);
   const uploadMedia = useMediaUpload();
 
-  const fileInput = useRef<HTMLInputElement>(null);
   const [raising, setRaising] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -121,7 +121,7 @@ export function YouTubeResurrect({
       setError(errorMessage(e));
     } finally {
       setUploading(false);
-      if (fileInput.current) fileInput.current.value = "";
+      setProgress(0);
     }
   }
 
@@ -205,33 +205,32 @@ export function YouTubeResurrect({
           {video.url ? (
             <div className="flex flex-wrap items-start gap-3">
               <video src={video.url} controls preload="metadata" className="max-h-56 w-auto max-w-full rounded-md border border-line bg-black sm:max-w-[70%]" />
-              <div className="flex flex-col gap-1">
-                <Button size="sm" variant="secondary" onClick={() => fileInput.current?.click()} disabled={uploading || locked}>
-                  {copy.replaceVideo}
-                </Button>
+              <div className="flex min-w-[12rem] flex-1 flex-col gap-2">
+                <FileUpload
+                  accept={VIDEO_ACCEPT.join(",")}
+                  title={copy.replaceVideo}
+                  hint={copy.videoRules}
+                  busy={uploading}
+                  progress={progress}
+                  disabled={locked}
+                  onChange={(files) => void onFile(files[0])}
+                />
                 <Button size="sm" variant="ghost" onClick={() => setVideo({})} disabled={uploading || locked}>
                   <XIcon aria-hidden /> {copy.removeVideo}
                 </Button>
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => fileInput.current?.click()}
-              disabled={uploading}
-              className="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed border-line px-4 py-6 text-meta text-subtle transition-colors hover:bg-surface-muted"
-            >
-              {uploading ? <Loader2 aria-hidden className="size-6 animate-spin" /> : <Film aria-hidden className="size-6" />}
-              <span className="font-semibold text-ink">{uploading ? copy.uploading(progress) : copy.attachVideo}</span>
-              {uploading && progress > 0 ? (
-                <span className="h-1.5 w-48 overflow-hidden rounded-full bg-surface-muted" aria-hidden>
-                  <span className="block h-full bg-ecto transition-[width]" style={{ width: `${progress}%` }} />
-                </span>
-              ) : null}
-              <span>{copy.videoRules}</span>
-            </button>
+            <FileUpload
+              accept={VIDEO_ACCEPT.join(",")}
+              title={copy.attachVideo}
+              hint={copy.videoRules}
+              busy={uploading}
+              progress={progress}
+              disabled={locked}
+              onChange={(files) => void onFile(files[0])}
+            />
           )}
-          <input ref={fileInput} type="file" accept={VIDEO_ACCEPT.join(",")} className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
           {!video.id ? <Notice>{copy.needsVideo}</Notice> : null}
         </section>
 

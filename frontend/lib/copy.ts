@@ -608,6 +608,16 @@ export const appError = {
   reload: "Reload the page",
 };
 
+export const notFoundPage = {
+  code: "404",
+  overline: "Nothing rose here",
+  title: "This page is buried",
+  body: "The link is wrong, the page moved, or it never existed. Head home, or open your dashboard if you already have an account.",
+  home: "Back to Necro",
+  dashboard: "Enter the graveyard",
+  docs: "Read the docs",
+};
+
 export const quality = {
   heading: "Quality check",
   unavailable: "The quality check is unavailable right now. Your draft is unaffected.",

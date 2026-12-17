@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useAction, useMutation, useQuery } from "convex/react";
-import { ImagePlus, Loader2, Send, Sparkles, X as XIcon } from "lucide-react";
+import { Loader2, Send, Sparkles, X as XIcon } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
 import type { Id } from "@backend/convex/_generated/dataModel";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
@@ -14,6 +14,7 @@ import { suggestedTime, WhenInput } from "@/components/crypt/ScheduleControl";
 import { useTimeZone } from "@/lib/useZone";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { FileUpload } from "@/components/ui/file-upload";
 import { Notice, Textarea } from "@/components/ui/field";
 import { composer as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
@@ -37,7 +38,6 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const writeCaption = useAction(api.captionNode.writeCaption);
   const connections = useQuery(api.social.list, open ? {} : "skip");
 
-  const fileInput = useRef<HTMLInputElement>(null);
   const captionInput = useRef<HTMLTextAreaElement>(null);
   const [upload, setUpload] = useState<Upload | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -45,7 +45,6 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const [youtube, setYouTube] = useState<YouTubeOptions>(emptyYouTube);
   const [tiktok, setTikTok] = useState<TikTokChoice>(emptyTikTok);
   const [videoSeconds, setVideoSeconds] = useState<number | undefined>(undefined);
-  const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState("");
   const [caption, setCaption] = useState("");
   const [writing, setWriting] = useState(false);
@@ -90,7 +89,7 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
       setError(errorMessage(e, copy.uploadFailed));
     } finally {
       setUploading(false);
-      if (fileInput.current) fileInput.current.value = "";
+      setProgress(0);
     }
   }
 
@@ -202,35 +201,15 @@ export function Composer({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 </Button>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => fileInput.current?.click()}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  void onFile(e.dataTransfer.files[0]);
-                }}
-                className={cn(
-                  "flex flex-col items-center gap-2 rounded-lg border-2 border-dashed px-4 py-8 text-meta text-subtle transition-colors",
-                  dragging ? "border-ecto-dim bg-ecto/10" : "border-line hover:bg-surface-muted",
-                )}
-              >
-                {uploading ? <Loader2 aria-hidden className="size-6 animate-spin" /> : <ImagePlus aria-hidden className="size-6" />}
-                <span className="font-semibold text-ink">{uploading ? (progress > 0 && progress < 100 ? copy.uploadingVideo(progress) : copy.uploading) : copy.pickImage}</span>
-                {uploading && progress > 0 ? (
-                  <span className="h-1.5 w-48 overflow-hidden rounded-full bg-surface-muted" aria-hidden>
-                    <span className="block h-full bg-ecto transition-[width]" style={{ width: `${progress}%` }} />
-                  </span>
-                ) : null}
-                <span>{copy.imageRules}</span>
-              </button>
+              <FileUpload
+                accept={ACCEPT}
+                title={copy.pickImage}
+                hint={copy.imageRules}
+                busy={uploading}
+                progress={progress}
+                onChange={(files) => void onFile(files[0])}
+              />
             )}
-            <input ref={fileInput} type="file" accept={ACCEPT} className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
           </section>
 
           {/* 2. Caption */}
