@@ -74,10 +74,17 @@ test("authorize URLs: PKCE only for X, client_key for TikTok, comma scopes for I
   expect(x.searchParams.get("scope")).toContain("tweet.write");
   const li = new URL(authorizeUrl("linkedin", base));
   expect(li.searchParams.get("code_challenge")).toBeNull();
-  expect(li.searchParams.get("scope")).toBe("openid profile w_member_social");
+  expect(li.searchParams.get("scope")).toBe("openid profile w_member_social r_member_postAnalytics r_member_profileAnalytics");
+  expect(li.searchParams.get("prompt")).toBe("consent");
   const tt = new URL(authorizeUrl("tiktok", base));
   expect(tt.searchParams.get("client_key")).toBe("id");
-  expect(new URL(authorizeUrl("instagram", base)).searchParams.get("scope")).toBe("instagram_business_basic,instagram_business_content_publish");
+  expect(tt.searchParams.get("scope")).toBe("user.info.basic,video.publish,video.list");
+  expect(tt.searchParams.get("disable_auto_auth")).toBe("1");
+  const ig = new URL(authorizeUrl("instagram", base));
+  expect(ig.searchParams.get("scope")).toBe(
+    "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",
+  );
+  expect(ig.searchParams.get("force_reauth")).toBe("true");
 });
 
 test("credsFor: missing keys mean not configured", () => {
@@ -106,10 +113,12 @@ test("platform errors become readable SocialErrors; 401 means reconnect", async 
 
 // ---------- YouTube (Google OAuth, same flow as LinkedIn) ----------
 
-test("authorizeUrl youtube: Google endpoint, read-only scope, offline access with consent, no PKCE", () => {
+test("authorizeUrl youtube: Google endpoint, upload + analytics scopes, offline access with consent, no PKCE", () => {
   const u = new URL(authorizeUrl("youtube", { clientId: "cid", redirectUri: "https://app.test/connectors/callback/youtube", state: "st" }));
   expect(u.origin + u.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
-  expect(u.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload");
+  expect(u.searchParams.get("scope")).toBe(
+    "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly",
+  );
   expect(u.searchParams.get("access_type")).toBe("offline");
   expect(u.searchParams.get("prompt")).toContain("consent");
   expect(u.searchParams.get("client_id")).toBe("cid");

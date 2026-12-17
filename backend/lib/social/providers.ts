@@ -42,8 +42,23 @@ export function credsFor(p: ConnectPlatform, env: Record<string, string | undefi
 
 export const USES_PKCE: Record<ConnectPlatform, boolean> = { linkedin: false, x: true, instagram: false, tiktok: false, youtube: false };
 
+/** LinkedIn posting stays on Share + OpenID. Analytics extras need Community Management API on the app. */
+const LINKEDIN_POSTING_SCOPES = "openid profile w_member_social";
+const LINKEDIN_ANALYTICS_SCOPES = "r_member_postAnalytics r_member_profileAnalytics";
+
+/** Scopes requested on connect/reconnect. LinkedIn analytics can be turned off without touching posting. */
+function scopesFor(p: ConnectPlatform): string {
+  if (p === "linkedin") {
+    // Set LINKEDIN_ANALYTICS_SCOPES=0 in Convex env if LinkedIn returns unauthorized_scope_error
+    // until Community Management API is approved. Posting/scheduling keep working either way.
+    if (process.env.LINKEDIN_ANALYTICS_SCOPES === "0") return LINKEDIN_POSTING_SCOPES;
+    return `${LINKEDIN_POSTING_SCOPES} ${LINKEDIN_ANALYTICS_SCOPES}`;
+  }
+  return SCOPES[p];
+}
+
 const SCOPES: Record<ConnectPlatform, string> = {
-  linkedin: "openid profile w_member_social r_member_postAnalytics r_member_profileAnalytics",
+  linkedin: `${LINKEDIN_POSTING_SCOPES} ${LINKEDIN_ANALYTICS_SCOPES}`,
   x: "tweet.read tweet.write users.read offline.access media.write",
   // manage_insights: organic reach / views / profile visits for Dashboard Analytics (Meta Instagram Login).
   instagram: "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",
@@ -61,14 +76,14 @@ export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirect
   else q.set("client_id", o.clientId);
   q.set("response_type", "code");
   q.set("redirect_uri", o.redirectUri);
-  q.set("scope", SCOPES[p]);
+  q.set("scope", scopesFor(p));
   q.set("state", o.state);
   if (p === "youtube") {
     q.set("access_type", "offline"); // a refresh token, so the connection renews like LinkedIn's
     q.set("prompt", "consent select_account"); // Google only re-sends a refresh token on consent; lets you pick the channel's account
     q.set("include_granted_scopes", "true");
   }
-  // Reconnect must re-prompt so newly added analytics scopes are granted. Posting scopes stay in SCOPES unchanged.
+  // Reconnect must re-prompt so newly added analytics scopes are granted. Posting scopes stay unchanged.
   if (p === "instagram") q.set("force_reauth", "true");
   if (p === "linkedin") q.set("prompt", "consent");
   if (p === "tiktok") q.set("disable_auto_auth", "1");
@@ -88,7 +103,7 @@ export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirect
 
 /** Scopes Necro requests for connect/reconnect (posting + optional analytics extras). */
 export function requestedScopes(p: ConnectPlatform): string {
-  return SCOPES[p];
+  return scopesFor(p);
 }
 
 // ---------- HTTP helpers ----------
@@ -176,7 +191,7 @@ function withRequestedScopeFallback(p: ConnectPlatform, tokens: Tokens): Tokens 
   // Never invent scopes that weren't granted when the platform returns a scope string.
   // Only fill when the token body omitted scope entirely (common for Instagram long-lived exchange).
   if (tokens.scope?.trim()) return tokens;
-  return { ...tokens, scope: SCOPES[p] };
+  return { ...tokens, scope: scopesFor(p) };
 }
 
 export async function exchangeCode(p: ConnectPlatform, c: Creds, o: { code: string; redirectUri: string; codeVerifier?: string }, now = Date.now()): Promise<Tokens> {

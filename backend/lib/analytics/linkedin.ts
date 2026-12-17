@@ -74,7 +74,12 @@ async function liGet(accessToken: string, path: string): Promise<unknown> {
     signal: AbortSignal.timeout(60_000),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`LinkedIn Analytics HTTP ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403 || /scope|unauthorized|ACCESS_DENIED|forbidden/i.test(text)) {
+      throw new Error(`LinkedIn analytics needs r_member_postAnalytics (Community Management API). Reconnect LinkedIn. (${text.slice(0, 160)})`);
+    }
+    throw new Error(`LinkedIn Analytics HTTP ${res.status}: ${text.slice(0, 200)}`);
+  }
   return text ? JSON.parse(text) : {};
 }
 
@@ -84,6 +89,7 @@ export async function fetchLinkedInAnalytics(
 ): Promise<LinkedInAnalyticsResult> {
   const types = ["IMPRESSION", "REACTION", "COMMENT", "RESHARE", "MEMBERS_REACHED"] as const;
   const totals: Partial<Record<(typeof types)[number], number>> = {};
+  let scopeDenied: Error | null = null;
   for (const queryType of types) {
     try {
       const body = (await liGet(
@@ -93,10 +99,16 @@ export async function fetchLinkedInAnalytics(
       const el = body.elements?.[0];
       const n = el?.count ?? el?.value;
       if (typeof n === "number") totals[queryType] = n;
-    } catch {
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/reconnect|r_member_postAnalytics|Community Management/i.test(msg)) {
+        scopeDenied = e instanceof Error ? e : new Error(msg);
+        break;
+      }
       // Metric unavailable for this member / product — leave absent.
     }
   }
+  if (scopeDenied && Object.keys(totals).length === 0) throw scopeDenied;
   const daily = normalizeLinkedInTotals(opts.endDay, totals);
   void opts.startDay;
   return { daily, content: [] };

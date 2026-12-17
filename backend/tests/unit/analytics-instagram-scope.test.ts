@@ -18,10 +18,17 @@ test("youtube / linkedin / tiktok authorize URLs keep posting scopes and add ana
   expect(yt).toContain("yt-analytics.readonly");
   expect(yt).toContain("prompt=consent");
 
+  delete process.env.LINKEDIN_ANALYTICS_SCOPES;
   const li = authorizeUrl("linkedin", { clientId: "c", redirectUri: "https://r", state: "s" });
   expect(li).toContain("w_member_social");
   expect(li).toContain("r_member_postAnalytics");
   expect(li).toContain("prompt=consent");
+
+  process.env.LINKEDIN_ANALYTICS_SCOPES = "0";
+  const liPostingOnly = authorizeUrl("linkedin", { clientId: "c", redirectUri: "https://r", state: "s" });
+  expect(liPostingOnly).toContain("w_member_social");
+  expect(liPostingOnly).not.toContain("r_member_postAnalytics");
+  delete process.env.LINKEDIN_ANALYTICS_SCOPES;
 
   const tt = authorizeUrl("tiktok", { clientId: "c", redirectUri: "https://r", state: "s" });
   expect(tt).toContain("video.publish");
@@ -30,6 +37,7 @@ test("youtube / linkedin / tiktok authorize URLs keep posting scopes and add ana
 
   expect(requestedScopes("youtube")).toContain("yt-analytics.readonly");
   expect(requestedScopes("linkedin")).toContain("w_member_social");
+  expect(requestedScopes("linkedin")).toContain("r_member_postAnalytics");
 });
 
 test("instagram analytics unlocks when manage_insights is in stored scope", () => {

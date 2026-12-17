@@ -114,6 +114,9 @@ export async function fetchYouTubeAnalytics(
   });
   const reportText = await reportRes.text();
   if (!reportRes.ok) {
+    if (reportRes.status === 401 || reportRes.status === 403 || /insufficient|scope|accessNotConfigured|ACCESS_TOKEN/i.test(reportText)) {
+      throw new Error(`YouTube analytics needs yt-analytics.readonly (and YouTube Analytics API enabled). Reconnect YouTube. (${reportText.slice(0, 160)})`);
+    }
     throw new Error(`YouTube Analytics HTTP ${reportRes.status}: ${reportText.slice(0, 200)}`);
   }
   const reportBody = JSON.parse(reportText) as ReportBody;

@@ -32,6 +32,7 @@ const PUSH = [
   "POST_IMAGE_SECRET",
   "LINKEDIN_CLIENT_ID",
   "LINKEDIN_CLIENT_SECRET",
+  "LINKEDIN_ANALYTICS_SCOPES", // optional: set to 0 until Community Management API is approved
   "X_CLIENT_ID",
   "X_CLIENT_SECRET",
   "INSTAGRAM_APP_ID",
