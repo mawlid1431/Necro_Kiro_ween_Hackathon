@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { canReadAnalytics } from "../../lib/analytics/scopes";
-import { authorizeUrl } from "../../lib/social/providers";
+import { authorizeUrl, requestedScopes } from "../../lib/social/providers";
 
 test("instagram authorize URL requests manage_insights and force_reauth", () => {
   const url = authorizeUrl("instagram", {
@@ -10,6 +10,26 @@ test("instagram authorize URL requests manage_insights and force_reauth", () => 
   });
   expect(url).toContain("instagram_business_manage_insights");
   expect(url).toContain("force_reauth=true");
+});
+
+test("youtube / linkedin / tiktok authorize URLs keep posting scopes and add analytics extras", () => {
+  const yt = authorizeUrl("youtube", { clientId: "c", redirectUri: "https://r", state: "s" });
+  expect(yt).toContain("youtube.upload");
+  expect(yt).toContain("yt-analytics.readonly");
+  expect(yt).toContain("prompt=consent");
+
+  const li = authorizeUrl("linkedin", { clientId: "c", redirectUri: "https://r", state: "s" });
+  expect(li).toContain("w_member_social");
+  expect(li).toContain("r_member_postAnalytics");
+  expect(li).toContain("prompt=consent");
+
+  const tt = authorizeUrl("tiktok", { clientId: "c", redirectUri: "https://r", state: "s" });
+  expect(tt).toContain("video.publish");
+  expect(tt).toContain("video.list");
+  expect(tt).toContain("disable_auto_auth=1");
+
+  expect(requestedScopes("youtube")).toContain("yt-analytics.readonly");
+  expect(requestedScopes("linkedin")).toContain("w_member_social");
 });
 
 test("instagram analytics unlocks when manage_insights is in stored scope", () => {

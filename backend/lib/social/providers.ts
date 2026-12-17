@@ -68,8 +68,10 @@ export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirect
     q.set("prompt", "consent select_account"); // Google only re-sends a refresh token on consent; lets you pick the channel's account
     q.set("include_granted_scopes", "true");
   }
-  // Reconnect must re-prompt so newly added analytics scopes (manage_insights) are granted.
+  // Reconnect must re-prompt so newly added analytics scopes are granted. Posting scopes stay in SCOPES unchanged.
   if (p === "instagram") q.set("force_reauth", "true");
+  if (p === "linkedin") q.set("prompt", "consent");
+  if (p === "tiktok") q.set("disable_auto_auth", "1");
   if (USES_PKCE[p] && o.codeChallenge) {
     q.set("code_challenge", o.codeChallenge);
     q.set("code_challenge_method", "S256");
@@ -82,6 +84,11 @@ export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirect
     youtube: "https://accounts.google.com/o/oauth2/v2/auth",
   }[p];
   return `${base}?${q}`;
+}
+
+/** Scopes Necro requests for connect/reconnect (posting + optional analytics extras). */
+export function requestedScopes(p: ConnectPlatform): string {
+  return SCOPES[p];
 }
 
 // ---------- HTTP helpers ----------
@@ -165,21 +172,28 @@ export const YOUTUBE_UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upl
 /** A YouTube connection made before posting existed has read-only access: it must be reconnected to post. */
 export const youtubeCanUpload = (scope?: string) => !scope || scope.split(/[\s,]+/).includes(YOUTUBE_UPLOAD_SCOPE);
 
+function withRequestedScopeFallback(p: ConnectPlatform, tokens: Tokens): Tokens {
+  // Never invent scopes that weren't granted when the platform returns a scope string.
+  // Only fill when the token body omitted scope entirely (common for Instagram long-lived exchange).
+  if (tokens.scope?.trim()) return tokens;
+  return { ...tokens, scope: SCOPES[p] };
+}
+
 export async function exchangeCode(p: ConnectPlatform, c: Creds, o: { code: string; redirectUri: string; codeVerifier?: string }, now = Date.now()): Promise<Tokens> {
   if (p === "youtube") {
     const { body } = await call(GOOGLE_TOKEN, form({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, client_id: c.clientId, client_secret: c.clientSecret }));
-    return toTokens(body, now);
+    return withRequestedScopeFallback(p, toTokens(body, now));
   }
   if (p === "linkedin") {
     const { body } = await call("https://www.linkedin.com/oauth/v2/accessToken", form({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, client_id: c.clientId, client_secret: c.clientSecret }));
-    return toTokens(body, now);
+    return withRequestedScopeFallback(p, toTokens(body, now));
   }
   if (p === "x") {
     const { body } = await call("https://api.x.com/2/oauth2/token", {
       ...form({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, code_verifier: o.codeVerifier ?? "" }),
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: basic(c) },
     });
-    return toTokens(body, now);
+    return withRequestedScopeFallback(p, toTokens(body, now));
   }
   if (p === "instagram") {
     const { body } = await call("https://api.instagram.com/oauth/access_token", form({ client_id: c.clientId, client_secret: c.clientSecret, grant_type: "authorization_code", redirect_uri: o.redirectUri, code: o.code }));
@@ -190,14 +204,14 @@ export async function exchangeCode(p: ConnectPlatform, c: Creds, o: { code: stri
     const long = await call(`https://graph.instagram.com/access_token?${q}`);
     const longTok = toTokens(long.body, now);
     // Instagram often omits scope on the long-lived exchange; keep short-token permissions, else the scopes we requested.
-    return {
+    return withRequestedScopeFallback(p, {
       ...longTok,
       accountId: shortTok.accountId ?? longTok.accountId,
-      scope: longTok.scope || shortTok.scope || SCOPES.instagram,
-    };
+      scope: longTok.scope || shortTok.scope,
+    });
   }
   const { body } = await call("https://open.tiktokapis.com/v2/oauth/token/", form({ client_key: c.clientId, client_secret: c.clientSecret, code: o.code, grant_type: "authorization_code", redirect_uri: o.redirectUri }));
-  return toTokens(body, now);
+  return withRequestedScopeFallback(p, toTokens(body, now));
 }
 
 /** New tokens, or null when the platform gives this app no way to refresh (LinkedIn: reconnect). */
