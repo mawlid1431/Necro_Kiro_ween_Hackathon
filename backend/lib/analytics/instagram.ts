@@ -8,11 +8,13 @@ export type InstagramContent = {
   url?: string;
   thumbnailUrl?: string;
   publishedAt?: number;
+  mediaProductType?: string;
   views?: number;
   reach?: number;
   likes?: number;
   comments?: number;
   shares?: number;
+  saves?: number;
 };
 
 export type InstagramAnalyticsResult = { daily: InstagramDaily[]; content: InstagramContent[] };
@@ -91,6 +93,7 @@ export function normalizeInstagramMedia(
     const views = insightMap.get("views") ?? insightMap.get("impressions");
     const reach = insightMap.get("reach");
     const shares = insightMap.get("shares");
+    const saves = insightMap.get("saved");
     const publishedAt = it.timestamp ? Date.parse(it.timestamp) : undefined;
     const row: InstagramContent = {
       platformContentId: it.id,
@@ -99,12 +102,14 @@ export function normalizeInstagramMedia(
       url: it.permalink,
       thumbnailUrl: it.thumbnail_url,
       publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
+      mediaProductType: it.media_product_type ?? it.media_type,
     };
     if (typeof views === "number") row.views = views;
     if (typeof reach === "number") row.reach = reach;
     if (typeof it.like_count === "number") row.likes = it.like_count;
     if (typeof it.comments_count === "number") row.comments = it.comments_count;
     if (typeof shares === "number") row.shares = shares;
+    if (typeof saves === "number") row.saves = saves;
     out.push(row);
   }
   return out;

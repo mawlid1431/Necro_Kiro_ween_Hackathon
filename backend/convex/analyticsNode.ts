@@ -99,12 +99,14 @@ export const syncConnection = internalAction({
           caption?: string;
           thumbnailUrl?: string;
           publishedAt?: number;
+          mediaProductType?: string;
           views?: number;
           impressions?: number;
           reach?: number;
           likes?: number;
           comments?: number;
           shares?: number;
+          saves?: number;
           clicks?: number;
         };
         await ctx.runMutation(internal.analytics.upsertContent, {
@@ -117,12 +119,14 @@ export const syncConnection = internalAction({
           caption: row.caption,
           thumbnailUrl: row.thumbnailUrl,
           publishedAt: row.publishedAt,
+          mediaProductType: row.mediaProductType,
           views: row.views,
           impressions: row.impressions,
           reach: row.reach,
           likes: row.likes,
           comments: row.comments,
           shares: row.shares,
+          saves: row.saves,
           clicks: row.clicks,
         });
       }

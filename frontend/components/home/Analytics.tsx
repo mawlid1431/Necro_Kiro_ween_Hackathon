@@ -214,6 +214,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         <MetricCard label={copy.metricComments} value={t.comments} />
         <MetricCard label={copy.metricShares} value={t.shares} />
         <MetricCard label={copy.metricClicks} value={t.clicks} />
+        <MetricCard label={copy.metricProfile} value={t.profileViews} />
         <MetricCard label={copy.metricGrowth} value={t.followersDelta} />
       </div>
 

@@ -10,6 +10,7 @@ export type MetricTotals = {
   likes?: number;
   comments?: number;
   shares?: number;
+  saves?: number;
   clicks?: number;
   followers?: number;
   followersDelta?: number;
@@ -42,12 +43,14 @@ export type ContentRow = {
   url?: string;
   thumbnailUrl?: string;
   publishedAt?: number;
+  mediaProductType?: string;
   views?: number;
   impressions?: number;
   reach?: number;
   likes?: number;
   comments?: number;
   shares?: number;
+  saves?: number;
   clicks?: number;
   engagementRate?: number;
 };
@@ -89,6 +92,7 @@ const KEYS: (keyof MetricTotals)[] = [
   "likes",
   "comments",
   "shares",
+  "saves",
   "clicks",
   "followers",
   "followersDelta",

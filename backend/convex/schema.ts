@@ -512,7 +512,8 @@ export default defineSchema({
     .index("by_user_platform", ["userId", "platform"])
     .index("by_platform", ["platform"]),
 
-  // Organic analytics snapshots (Dashboard). Tokens stay on connections; these rows hold numbers only.
+  // Organic analytics snapshots for Dashboard (YouTube / TikTok / LinkedIn / Instagram).
+  // Tokens stay on `connections`; these tables store numbers only for charts + live refresh.
   analyticsSync: defineTable({
     userId: v.id("users"),
     connectionId: v.id("connections"),
@@ -529,8 +530,10 @@ export default defineSchema({
     lastError: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
-    .index("by_connection", ["connectionId"]),
+    .index("by_connection", ["connectionId"])
+    .index("by_user_status", ["userId", "status"]),
 
+  // One account-level snapshot per connection + UTC day (reach, views, growth, …).
   analyticsDaily: defineTable({
     userId: v.id("users"),
     connectionId: v.id("connections"),
@@ -542,6 +545,7 @@ export default defineSchema({
     likes: v.optional(v.number()),
     comments: v.optional(v.number()),
     shares: v.optional(v.number()),
+    saves: v.optional(v.number()),
     clicks: v.optional(v.number()),
     followers: v.optional(v.number()),
     followersDelta: v.optional(v.number()),
@@ -553,12 +557,14 @@ export default defineSchema({
     .index("by_user_platform_day", ["userId", "platform", "day"])
     .index("by_connection_day", ["connectionId", "day"]),
 
+  // Per post / Reel / video metrics (lifetime-style from platform APIs).
   analyticsContent: defineTable({
     userId: v.id("users"),
     connectionId: v.id("connections"),
     platform: connectPlatform,
     publishId: v.optional(v.id("publishes")),
     platformContentId: v.optional(v.string()),
+    mediaProductType: v.optional(v.string()), // FEED | REELS | STORY | VIDEO | …
     url: v.optional(v.string()),
     title: v.optional(v.string()),
     caption: v.optional(v.string()),
@@ -570,13 +576,15 @@ export default defineSchema({
     likes: v.optional(v.number()),
     comments: v.optional(v.number()),
     shares: v.optional(v.number()),
+    saves: v.optional(v.number()),
     clicks: v.optional(v.number()),
     engagementRate: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_user_platform", ["userId", "platform"])
     .index("by_connection", ["connectionId"])
-    .index("by_user_platform_content", ["userId", "platform", "platformContentId"]),
+    .index("by_user_platform_content", ["userId", "platform", "platformContentId"])
+    .index("by_user_updated", ["userId", "updatedAt"]),
 
   // Post media (images and videos) from the Witching Hour composer or MCP: the row id is the media id posts and drafts
   // use. The file lives on Cloudinary (`cloud`); `storageId` only while a file passes through Convex storage (the
