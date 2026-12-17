@@ -76,7 +76,6 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const liveBusy = busy || syncing;
 
   const connected = (connections ?? []).filter((c) => c.connected && c.status !== "expired");
-  const needReconnect = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics);
   const canSync = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && c.canReadAnalytics);
   const noSocial = connected.length === 0;
 
@@ -188,58 +187,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
 
       {error ? <p className="text-meta text-danger">{error}</p> : null}
 
-      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <h2 className="font-display text-h3 font-bold">{copy.accountsTitle}</h2>
-        <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
-        <ul className="mt-4 flex flex-col gap-3">
-          {(connections ?? [])
-            .filter((c) => c.configured || c.connected)
-            .map((c) => {
-              const st = accountStatus(c);
-              const who = c.username ? `@${c.username}` : c.name;
-              return (
-                <li key={c.platform} className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-muted/40 px-3 py-3">
-                  <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-ink">{names.names[c.platform]}</p>
-                    <p className="truncate text-meta text-subtle">{c.connected ? who || names.names[c.platform] : copy.statusOffline}</p>
-                    <p
-                      className={cn(
-                        "text-[0.75rem] font-semibold",
-                        st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
-                      )}
-                    >
-                      {st.label}
-                    </p>
-                  </div>
-                  {c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics ? (
-                    <Button size="sm" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
-                      {copy.reconnect}
-                    </Button>
-                  ) : null}
-                </li>
-              );
-            })}
-        </ul>
-      </section>
-
-      {needReconnect.length ? (
-        <ul className="flex flex-col gap-2">
-          {needReconnect.map((c) => (
-            <li key={c.platform} className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-surface p-4 shadow-[var(--card-shadow)]">
-              <PlatformIcon platform={c.platform} brand className="size-8" />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold text-ink">{copy.reconnectTitle}</p>
-                <p className="text-meta text-subtle">{copy.reconnectBody(names.names[c.platform])}</p>
-              </div>
-              <Button size="sm" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
-                {copy.reconnect}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
+      {/* Numbers + charts first — same rhythm as Home stats / Activity */}
       <div className="flex flex-wrap gap-2">
         {RANGES.map((r) => (
           <button
@@ -259,9 +207,9 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
       {!hasTotals ? <p className="text-meta text-subtle">{copy.noSnapshotsYet}</p> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <MetricCard label={copy.metricReach} value={t.reach} />
         <MetricCard label={copy.metricViews} value={t.views} />
         <MetricCard label={copy.metricImpressions} value={t.impressions} />
-        <MetricCard label={copy.metricReach} value={t.reach} />
         <MetricCard label={copy.metricLikes} value={t.likes} />
         <MetricCard label={copy.metricComments} value={t.comments} />
         <MetricCard label={copy.metricShares} value={t.shares} />
@@ -270,45 +218,50 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
       </div>
 
       <ChartCard title={copy.growthTitle} description={copy.growthDesc}>
-        <LineChart labels={labels} series={chartSeries} height={220} ariaLabel={copy.growthTitle} />
+        <LineChart labels={labels} series={chartSeries} height={240} ariaLabel={copy.growthTitle} />
       </ChartCard>
 
       <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <h2 className="font-display text-h3 font-bold">{copy.platformsTitle}</h2>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setPlatform(undefined)}
-            className={cn("rounded-md px-3 py-1.5 text-meta font-semibold", !platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle")}
-          >
-            {copy.allPlatforms}
-          </button>
-          {platforms.map((p) => (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-h3 font-bold">{copy.platformsTitle}</h2>
+          <div className="flex flex-wrap gap-2">
             <button
-              key={p.platform}
               type="button"
-              onClick={() => setPlatform(p.platform)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-meta font-semibold",
-                platform === p.platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle",
-              )}
+              onClick={() => setPlatform(undefined)}
+              className={cn("rounded-md px-3 py-1.5 text-meta font-semibold", !platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle")}
             >
-              <PlatformIcon platform={p.platform} brand className="size-3.5" />
-              {names.names[p.platform]}
+              {copy.allPlatforms}
             </button>
-          ))}
+            {platforms.map((p) => (
+              <button
+                key={p.platform}
+                type="button"
+                onClick={() => setPlatform(p.platform)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-meta font-semibold",
+                  platform === p.platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle",
+                )}
+              >
+                <PlatformIcon platform={p.platform} brand className="size-3.5" />
+                {names.names[p.platform]}
+              </button>
+            ))}
+          </div>
         </div>
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {platforms.map((p) => (
-            <li key={p.platform} className="rounded-lg border border-line bg-surface-muted/40 p-3">
+            <li key={p.platform} className="rounded-xl border border-line bg-surface-muted/40 p-3">
               <div className="flex items-center gap-2 font-semibold">
                 <PlatformIcon platform={p.platform} brand className="size-4" />
                 {names.names[p.platform]}
-                {!p.canReadAnalytics ? <span className="text-meta font-normal text-subtle">· {copy.reconnectTitle}</span> : null}
               </div>
               <p className="mt-2 text-meta text-subtle">
-                {copy.metricReach}: {fmt(p.totals.reach)} · {copy.metricViews}: {fmt(p.totals.views)} · {copy.metricLikes}: {fmt(p.totals.likes)}
+                {copy.metricReach}: {fmt(p.totals.reach)}
               </p>
+              <p className="text-meta text-subtle">
+                {copy.metricViews}: {fmt(p.totals.views)} · {copy.metricLikes}: {fmt(p.totals.likes)}
+              </p>
+              {!p.canReadAnalytics ? <p className="mt-1 text-[0.75rem] font-semibold text-amber-700">{copy.reconnectTitle}</p> : null}
             </li>
           ))}
         </ul>
@@ -372,6 +325,52 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
             </table>
           </div>
         )}
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
+        <h2 className="font-display text-h3 font-bold">{copy.accountsTitle}</h2>
+        <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {(connections ?? [])
+            .filter((c) => c.configured || c.connected)
+            .map((c) => {
+              const st = accountStatus(c);
+              const who = c.username ? `@${c.username}` : c.name;
+              const needsReconnect = c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics;
+              return (
+                <li
+                  key={c.platform}
+                  className={cn(
+                    "flex min-h-[9.5rem] flex-col gap-3 rounded-xl border bg-surface-muted/40 p-3",
+                    needsReconnect ? "border-amber-500/40" : "border-line",
+                  )}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-ink">{names.names[c.platform]}</p>
+                      <p className="truncate text-meta text-subtle">{c.connected ? who || names.names[c.platform] : copy.statusOffline}</p>
+                    </div>
+                  </div>
+                  <p
+                    className={cn(
+                      "text-[0.75rem] font-semibold leading-snug",
+                      st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
+                    )}
+                  >
+                    {needsReconnect ? copy.reconnectBody(names.names[c.platform]) : st.label}
+                  </p>
+                  <div className="mt-auto">
+                    {needsReconnect ? (
+                      <Button size="sm" className="w-full" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
+                        {copy.reconnect}
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+        </ul>
       </section>
 
       {(sync ?? []).some((s) => s.lastError) ? (
