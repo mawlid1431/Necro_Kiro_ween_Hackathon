@@ -77,36 +77,37 @@ export function normalizeInstagramAccountInsights(metrics: InsightMetric[]): Ins
 export function normalizeInstagramMedia(
   items: (MediaItem & { insights?: InsightMetric[] })[],
 ): InstagramContent[] {
-  return items
-    .map((it) => {
-      if (!it.id) return null;
-      const insightMap = new Map<string, number>();
-      for (const m of it.insights ?? []) {
-        if (!m.name) continue;
-        const fromValues = m.values?.[0]?.value;
-        const fromTotal = m.total_value?.value;
-        const n = typeof fromValues === "number" ? fromValues : typeof fromTotal === "number" ? fromTotal : undefined;
-        if (typeof n === "number" && Number.isFinite(n)) insightMap.set(m.name, n);
-      }
-      const views = insightMap.get("views") ?? insightMap.get("impressions");
-      const reach = insightMap.get("reach");
-      const shares = insightMap.get("shares");
-      const publishedAt = it.timestamp ? Date.parse(it.timestamp) : undefined;
-      return {
-        platformContentId: it.id,
-        caption: it.caption,
-        title: it.caption?.slice(0, 80),
-        url: it.permalink,
-        thumbnailUrl: it.thumbnail_url,
-        publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
-        ...(typeof views === "number" ? { views } : {}),
-        ...(typeof reach === "number" ? { reach } : {}),
-        ...(typeof it.like_count === "number" ? { likes: it.like_count } : {}),
-        ...(typeof it.comments_count === "number" ? { comments: it.comments_count } : {}),
-        ...(typeof shares === "number" ? { shares } : {}),
-      } satisfies InstagramContent;
-    })
-    .filter((x): x is InstagramContent => !!x);
+  const out: InstagramContent[] = [];
+  for (const it of items) {
+    if (!it.id) continue;
+    const insightMap = new Map<string, number>();
+    for (const m of it.insights ?? []) {
+      if (!m.name) continue;
+      const fromValues = m.values?.[0]?.value;
+      const fromTotal = m.total_value?.value;
+      const n = typeof fromValues === "number" ? fromValues : typeof fromTotal === "number" ? fromTotal : undefined;
+      if (typeof n === "number" && Number.isFinite(n)) insightMap.set(m.name, n);
+    }
+    const views = insightMap.get("views") ?? insightMap.get("impressions");
+    const reach = insightMap.get("reach");
+    const shares = insightMap.get("shares");
+    const publishedAt = it.timestamp ? Date.parse(it.timestamp) : undefined;
+    const row: InstagramContent = {
+      platformContentId: it.id,
+      caption: it.caption,
+      title: it.caption?.slice(0, 80),
+      url: it.permalink,
+      thumbnailUrl: it.thumbnail_url,
+      publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
+    };
+    if (typeof views === "number") row.views = views;
+    if (typeof reach === "number") row.reach = reach;
+    if (typeof it.like_count === "number") row.likes = it.like_count;
+    if (typeof it.comments_count === "number") row.comments = it.comments_count;
+    if (typeof shares === "number") row.shares = shares;
+    out.push(row);
+  }
+  return out;
 }
 
 async function igGet<T>(path: string, accessToken: string, params: Record<string, string> = {}): Promise<T> {

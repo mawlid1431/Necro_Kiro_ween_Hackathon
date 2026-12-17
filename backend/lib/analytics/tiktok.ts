@@ -33,31 +33,32 @@ type VideoItem = {
 
 /** Map TikTok business/video list items into content rows. Pure. */
 export function normalizeTikTokVideos(items: VideoItem[]): TikTokContent[] {
-  return items
-    .map((it) => {
-      const id = it.item_id ?? it.id;
-      if (!id) return null;
-      const publishedAt =
-        typeof it.create_time === "number"
-          ? it.create_time * (it.create_time < 1e12 ? 1000 : 1)
-          : typeof it.create_time === "string"
-            ? Date.parse(it.create_time)
-            : undefined;
-      return {
-        platformContentId: String(id),
-        caption: it.caption,
-        title: it.caption?.slice(0, 80),
-        url: it.share_url,
-        thumbnailUrl: it.thumbnail_url,
-        publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
-        ...(typeof it.video_views === "number" ? { views: it.video_views } : {}),
-        ...(typeof it.likes === "number" ? { likes: it.likes } : {}),
-        ...(typeof it.comments === "number" ? { comments: it.comments } : {}),
-        ...(typeof it.shares === "number" ? { shares: it.shares } : {}),
-        ...(typeof it.reach === "number" ? { reach: it.reach } : {}),
-      } satisfies TikTokContent;
-    })
-    .filter((x): x is TikTokContent => !!x);
+  const out: TikTokContent[] = [];
+  for (const it of items) {
+    const id = it.item_id ?? it.id;
+    if (!id) continue;
+    const publishedAt =
+      typeof it.create_time === "number"
+        ? it.create_time * (it.create_time < 1e12 ? 1000 : 1)
+        : typeof it.create_time === "string"
+          ? Date.parse(it.create_time)
+          : undefined;
+    const row: TikTokContent = {
+      platformContentId: String(id),
+      caption: it.caption,
+      title: it.caption?.slice(0, 80),
+      url: it.share_url,
+      thumbnailUrl: it.thumbnail_url,
+      publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
+    };
+    if (typeof it.video_views === "number") row.views = it.video_views;
+    if (typeof it.likes === "number") row.likes = it.likes;
+    if (typeof it.comments === "number") row.comments = it.comments;
+    if (typeof it.shares === "number") row.shares = it.shares;
+    if (typeof it.reach === "number") row.reach = it.reach;
+    out.push(row);
+  }
+  return out;
 }
 
 /**
