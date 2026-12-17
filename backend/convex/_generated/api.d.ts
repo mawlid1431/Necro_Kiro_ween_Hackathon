@@ -11,6 +11,8 @@
 import type * as admin from "../admin.js";
 import type * as aiNode from "../aiNode.js";
 import type * as aiUsage from "../aiUsage.js";
+import type * as analytics from "../analytics.js";
+import type * as analyticsNode from "../analyticsNode.js";
 import type * as apiKeys from "../apiKeys.js";
 import type * as askNode from "../askNode.js";
 import type * as captionNode from "../captionNode.js";
@@ -75,6 +77,8 @@ declare const fullApi: ApiFromModules<{
   admin: typeof admin;
   aiNode: typeof aiNode;
   aiUsage: typeof aiUsage;
+  analytics: typeof analytics;
+  analyticsNode: typeof analyticsNode;
   apiKeys: typeof apiKeys;
   askNode: typeof askNode;
   captionNode: typeof captionNode;

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Overview } from "@/components/home/Overview";
+import { Suspense } from "react";
+import { DashboardShell } from "@/components/home/DashboardShell";
 import { Container } from "@/components/layout/Container";
 import { labels } from "@/lib/copy";
 
@@ -12,7 +13,9 @@ export default function DashboardPage() {
   return (
     <main className="flex-1 py-8 sm:py-12">
       <Container>
-        <Overview />
+        <Suspense fallback={<div className="h-40 animate-pulse rounded-2xl bg-surface-muted" />}>
+          <DashboardShell />
+        </Suspense>
       </Container>
     </main>
   );

@@ -1,0 +1,309 @@
+// Dashboard organic analytics: owned snapshots only. Never returns tokens.
+
+import { v } from "convex/values";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { getCurrentUser, requireUser } from "./lib/auth";
+import { internal } from "./_generated/api";
+import { canReadAnalytics } from "../lib/analytics/scopes";
+import {
+  rangeDays,
+  sumMetrics,
+  utcDay,
+  type AnalyticsOverview,
+  type AnalyticsRange,
+  type ContentRow,
+  type MetricTotals,
+  type SeriesPoint,
+  type SyncRow,
+} from "../lib/analytics/types";
+import type { ConnectPlatform } from "../lib/social/post";
+import { connectPlatform } from "./schema";
+
+const ANALYTICS_PLATFORMS: ConnectPlatform[] = ["youtube", "tiktok", "linkedin"];
+
+const rangeValidator = v.union(
+  v.literal("today"),
+  v.literal("7d"),
+  v.literal("30d"),
+  v.literal("90d"),
+  v.literal("12m"),
+);
+
+function dayInRange(day: string, startDay: string, endDay: string): boolean {
+  return day >= startDay && day <= endDay;
+}
+
+function pickMetrics(row: Doc<"analyticsDaily">): MetricTotals {
+  return {
+    ...(row.views !== undefined ? { views: row.views } : {}),
+    ...(row.impressions !== undefined ? { impressions: row.impressions } : {}),
+    ...(row.reach !== undefined ? { reach: row.reach } : {}),
+    ...(row.likes !== undefined ? { likes: row.likes } : {}),
+    ...(row.comments !== undefined ? { comments: row.comments } : {}),
+    ...(row.shares !== undefined ? { shares: row.shares } : {}),
+    ...(row.clicks !== undefined ? { clicks: row.clicks } : {}),
+    ...(row.followers !== undefined ? { followers: row.followers } : {}),
+    ...(row.followersDelta !== undefined ? { followersDelta: row.followersDelta } : {}),
+    ...(row.profileViews !== undefined ? { profileViews: row.profileViews } : {}),
+    ...(row.watchTimeSec !== undefined ? { watchTimeSec: row.watchTimeSec } : {}),
+  };
+}
+
+export const overview = query({
+  args: { range: rangeValidator },
+  handler: async (ctx, { range }): Promise<AnalyticsOverview> => {
+    const user = await getCurrentUser(ctx);
+    if (!user) return { empty: true, range, totals: {}, platforms: [] };
+
+    const connections = (
+      await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect()
+    ).filter((c) => ANALYTICS_PLATFORMS.includes(c.platform) && c.status === "active");
+
+    if (!connections.length) return { empty: true, range, totals: {}, platforms: [] };
+
+    const { startDay, endDay } = rangeDays(range as AnalyticsRange);
+    const daily = await ctx.db
+      .query("analyticsDaily")
+      .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))
+      .collect();
+    const inRange = daily.filter((r) => dayInRange(r.day, startDay, endDay));
+
+    const platforms = connections.map((c) => {
+      const rows = inRange.filter((r) => r.connectionId === c._id).map(pickMetrics);
+      return {
+        platform: c.platform,
+        connectionId: c._id,
+        name: c.name,
+        canReadAnalytics: canReadAnalytics(c.platform, c.scope),
+        totals: sumMetrics(rows),
+      };
+    });
+
+    return {
+      empty: false,
+      range: range as AnalyticsRange,
+      totals: sumMetrics(platforms.map((p) => p.totals)),
+      platforms,
+    };
+  },
+});
+
+export const series = query({
+  args: { range: rangeValidator, platform: v.optional(v.string()) },
+  handler: async (ctx, { range, platform }): Promise<SeriesPoint[]> => {
+    const user = await getCurrentUser(ctx);
+    if (!user) return [];
+    const { startDay, endDay, days } = rangeDays(range as AnalyticsRange);
+    const daily = await ctx.db
+      .query("analyticsDaily")
+      .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))
+      .collect();
+    const filtered = daily.filter((r) => dayInRange(r.day, startDay, endDay) && (!platform || r.platform === platform));
+    return days.map((day) => {
+      const rows = filtered.filter((r) => r.day === day).map(pickMetrics);
+      return { day, ...sumMetrics(rows) };
+    });
+  },
+});
+
+export const content = query({
+  args: {
+    platform: v.optional(v.string()),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, { platform, limit }): Promise<ContentRow[]> => {
+    const user = await getCurrentUser(ctx);
+    if (!user) return [];
+    const cap = Math.min(Math.max(limit ?? 50, 1), 100);
+    let rows: Doc<"analyticsContent">[];
+    if (platform && ANALYTICS_PLATFORMS.includes(platform as ConnectPlatform)) {
+      rows = await ctx.db
+        .query("analyticsContent")
+        .withIndex("by_user_platform", (q) => q.eq("userId", user._id).eq("platform", platform as ConnectPlatform))
+        .take(200);
+    } else {
+      const all = await Promise.all(
+        ANALYTICS_PLATFORMS.map((p) =>
+          ctx.db.query("analyticsContent").withIndex("by_user_platform", (q) => q.eq("userId", user._id).eq("platform", p)).take(100),
+        ),
+      );
+      rows = all.flat();
+    }
+    return rows
+      .sort((a, b) => (b.views ?? b.impressions ?? 0) - (a.views ?? a.impressions ?? 0))
+      .slice(0, cap)
+      .map((r) => ({
+        _id: r._id,
+        platform: r.platform,
+        title: r.title,
+        caption: r.caption,
+        url: r.url,
+        thumbnailUrl: r.thumbnailUrl,
+        publishedAt: r.publishedAt,
+        views: r.views,
+        impressions: r.impressions,
+        likes: r.likes,
+        comments: r.comments,
+        shares: r.shares,
+        clicks: r.clicks,
+        engagementRate: r.engagementRate,
+      }));
+  },
+});
+
+export const syncStatus = query({
+  args: {},
+  handler: async (ctx): Promise<SyncRow[]> => {
+    const user = await getCurrentUser(ctx);
+    if (!user) return [];
+    const rows = await ctx.db.query("analyticsSync").withIndex("by_user", (q) => q.eq("userId", user._id)).collect();
+    return rows.map((r) => ({
+      connectionId: r.connectionId,
+      platform: r.platform,
+      status: r.status,
+      lastSuccessAt: r.lastSuccessAt,
+      lastAttemptAt: r.lastAttemptAt,
+      lastError: r.lastError,
+    }));
+  },
+});
+
+/** Schedules a sync for each of the caller's YouTube / TikTok / LinkedIn connections. */
+export const refresh = mutation({
+  args: { platform: v.optional(connectPlatform) },
+  handler: async (ctx, { platform }) => {
+    const user = await requireUser(ctx);
+    const rows = await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect();
+    const targets = rows.filter(
+      (c) => c.status === "active" && ANALYTICS_PLATFORMS.includes(c.platform) && (!platform || c.platform === platform),
+    );
+    for (const c of targets) {
+      await ctx.scheduler.runAfter(0, internal.analyticsNode.syncConnection, { connectionId: c._id });
+    }
+    return { queued: targets.length };
+  },
+});
+
+export const connectionsDue = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const out: Id<"connections">[] = [];
+    for (const platform of ANALYTICS_PLATFORMS) {
+      const rows = await ctx.db.query("connections").withIndex("by_platform", (q) => q.eq("platform", platform)).collect();
+      for (const c of rows) {
+        if (c.status === "active") out.push(c._id);
+      }
+    }
+    return out;
+  },
+});
+
+export const beginSync = internalMutation({
+  args: { connectionId: v.id("connections") },
+  handler: async (ctx, { connectionId }) => {
+    const c = await ctx.db.get(connectionId);
+    if (!c) return null;
+    const existing = await ctx.db.query("analyticsSync").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).unique();
+    const now = Date.now();
+    if (!canReadAnalytics(c.platform, c.scope)) {
+      const patch = { status: "needs_reconnect" as const, lastAttemptAt: now, lastError: "Reconnect this account to grant analytics access." };
+      if (existing) await ctx.db.patch(existing._id, patch);
+      else await ctx.db.insert("analyticsSync", { userId: c.userId, connectionId, platform: c.platform, ...patch });
+      return null;
+    }
+    if (existing) await ctx.db.patch(existing._id, { status: "syncing", lastAttemptAt: now, lastError: undefined });
+    else await ctx.db.insert("analyticsSync", { userId: c.userId, connectionId, platform: c.platform, status: "syncing", lastAttemptAt: now });
+    return c;
+  },
+});
+
+export const finishSync = internalMutation({
+  args: {
+    connectionId: v.id("connections"),
+    status: v.union(v.literal("ok"), v.literal("error"), v.literal("needs_reconnect")),
+    error: v.optional(v.string()),
+  },
+  handler: async (ctx, { connectionId, status, error }) => {
+    const row = await ctx.db.query("analyticsSync").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).unique();
+    if (!row) return;
+    await ctx.db.patch(row._id, {
+      status,
+      lastError: error,
+      ...(status === "ok" ? { lastSuccessAt: Date.now() } : {}),
+    });
+  },
+});
+
+const dailyMetrics = {
+  views: v.optional(v.number()),
+  impressions: v.optional(v.number()),
+  reach: v.optional(v.number()),
+  likes: v.optional(v.number()),
+  comments: v.optional(v.number()),
+  shares: v.optional(v.number()),
+  clicks: v.optional(v.number()),
+  followers: v.optional(v.number()),
+  followersDelta: v.optional(v.number()),
+  profileViews: v.optional(v.number()),
+  watchTimeSec: v.optional(v.number()),
+};
+
+export const upsertDaily = internalMutation({
+  args: {
+    userId: v.id("users"),
+    connectionId: v.id("connections"),
+    platform: connectPlatform,
+    day: v.string(),
+    ...dailyMetrics,
+  },
+  handler: async (ctx, a) => {
+    const existing = await ctx.db
+      .query("analyticsDaily")
+      .withIndex("by_connection_day", (q) => q.eq("connectionId", a.connectionId).eq("day", a.day))
+      .unique();
+    const { userId, connectionId, platform, day, ...metrics } = a;
+    const body = { userId, connectionId, platform, day, ...metrics, updatedAt: Date.now() };
+    if (existing) await ctx.db.patch(existing._id, body);
+    else await ctx.db.insert("analyticsDaily", body);
+  },
+});
+
+export const upsertContent = internalMutation({
+  args: {
+    userId: v.id("users"),
+    connectionId: v.id("connections"),
+    platform: connectPlatform,
+    platformContentId: v.string(),
+    url: v.optional(v.string()),
+    title: v.optional(v.string()),
+    caption: v.optional(v.string()),
+    thumbnailUrl: v.optional(v.string()),
+    publishedAt: v.optional(v.number()),
+    views: v.optional(v.number()),
+    impressions: v.optional(v.number()),
+    likes: v.optional(v.number()),
+    comments: v.optional(v.number()),
+    shares: v.optional(v.number()),
+    clicks: v.optional(v.number()),
+    engagementRate: v.optional(v.number()),
+  },
+  handler: async (ctx, a) => {
+    const existing = await ctx.db
+      .query("analyticsContent")
+      .withIndex("by_user_platform_content", (q) =>
+        q.eq("userId", a.userId).eq("platform", a.platform).eq("platformContentId", a.platformContentId),
+      )
+      .unique();
+    const body = { ...a, updatedAt: Date.now() };
+    if (existing) await ctx.db.patch(existing._id, body);
+    else await ctx.db.insert("analyticsContent", body);
+  },
+});
+
+/** Default lookback window for a sync pull (UTC days). */
+export function syncWindowDays(now = Date.now()): { startDay: string; endDay: string } {
+  const end = new Date(now);
+  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - 29));
+  return { startDay: utcDay(start), endDay: utcDay(end) };
+}

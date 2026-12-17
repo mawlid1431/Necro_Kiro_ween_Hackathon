@@ -7,6 +7,7 @@ import { internalMutation, internalQuery, mutation, query, type MutationCtx } fr
 import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, mediaId, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
+import { canReadAnalytics as scopeAllowsAnalytics } from "../lib/analytics/scopes";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
 import {
   ARTICLE_PLATFORMS,
@@ -88,6 +89,7 @@ export type ConnectionView = {
   canRefresh: boolean;
   connectedAt?: number;
   needsReconnect?: boolean; // connected, but with too little access to post (a YouTube channel linked read-only)
+  canReadAnalytics: boolean; // connected and the stored scope includes organic analytics access
 };
 
 export const byUserPlatform = (ctx: { db: import("./_generated/server").QueryCtx["db"] }, userId: Id<"users">, platform: ConnectPlatform) =>
@@ -116,6 +118,7 @@ export const list = query({
         canRefresh,
         connectedAt: c?.connectedAt,
         needsReconnect: !!c && platform === "youtube" && !youtubeCanUpload(c.scope),
+        canReadAnalytics: !!c && scopeAllowsAnalytics(platform, c.scope),
       };
     });
   },
