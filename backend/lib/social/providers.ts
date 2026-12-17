@@ -68,6 +68,8 @@ export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirect
     q.set("prompt", "consent select_account"); // Google only re-sends a refresh token on consent; lets you pick the channel's account
     q.set("include_granted_scopes", "true");
   }
+  // Reconnect must re-prompt so newly added analytics scopes (manage_insights) are granted.
+  if (p === "instagram") q.set("force_reauth", "true");
   if (USES_PKCE[p] && o.codeChallenge) {
     q.set("code_challenge", o.codeChallenge);
     q.set("code_challenge_method", "S256");
@@ -132,6 +134,17 @@ const form = (o: Record<string, string>) => ({
 const basic = (c: Creds) => `Basic ${Buffer.from(`${encodeURIComponent(c.clientId)}:${encodeURIComponent(c.clientSecret)}`).toString("base64")}`;
 const inMs = (seconds: unknown, now: number) => (typeof seconds === "number" && seconds > 0 ? now + seconds * 1000 : undefined);
 
+/** Normalize OAuth scope / Instagram `permissions` into a comma-separated string. */
+function scopeFromTokenBody(b: Json): string | undefined {
+  if (typeof b.scope === "string" && b.scope.trim()) return b.scope.trim();
+  const perms = b.permissions;
+  if (typeof perms === "string" && perms.trim()) return perms.trim();
+  if (Array.isArray(perms) && perms.length) {
+    return perms.map(String).map((s) => s.trim()).filter(Boolean).join(",");
+  }
+  return undefined;
+}
+
 function toTokens(b: Json, now: number): Tokens {
   const accessToken = b.access_token;
   if (typeof accessToken !== "string" || !accessToken) throw new SocialError("PLATFORM", "The platform did not return an access token.");
@@ -140,7 +153,7 @@ function toTokens(b: Json, now: number): Tokens {
     refreshToken: typeof b.refresh_token === "string" ? b.refresh_token : undefined,
     expiresAt: inMs(b.expires_in, now),
     refreshExpiresAt: inMs(b.refresh_expires_in ?? b.refresh_token_expires_in, now),
-    scope: typeof b.scope === "string" ? b.scope : undefined,
+    scope: scopeFromTokenBody(b),
     accountId: b.open_id ? String(b.open_id) : b.user_id ? String(b.user_id) : undefined,
   };
 }
@@ -175,7 +188,13 @@ export async function exchangeCode(p: ConnectPlatform, c: Creds, o: { code: stri
     // Swap the 1-hour token for a 60-day one (server side only).
     const q = new URLSearchParams({ grant_type: "ig_exchange_token", client_secret: c.clientSecret, access_token: shortTok.accessToken });
     const long = await call(`https://graph.instagram.com/access_token?${q}`);
-    return { ...toTokens(long.body, now), accountId: shortTok.accountId };
+    const longTok = toTokens(long.body, now);
+    // Instagram often omits scope on the long-lived exchange; keep short-token permissions, else the scopes we requested.
+    return {
+      ...longTok,
+      accountId: shortTok.accountId ?? longTok.accountId,
+      scope: longTok.scope || shortTok.scope || SCOPES.instagram,
+    };
   }
   const { body } = await call("https://open.tiktokapis.com/v2/oauth/token/", form({ client_key: c.clientId, client_secret: c.clientSecret, code: o.code, grant_type: "authorization_code", redirect_uri: o.redirectUri }));
   return toTokens(body, now);
