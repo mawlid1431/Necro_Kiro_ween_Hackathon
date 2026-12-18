@@ -195,6 +195,17 @@ function withRequestedScopeFallback(p: ConnectPlatform, tokens: Tokens): Tokens 
   return { ...tokens, scope: scopesFor(p) };
 }
 
+/** Union prior + new OAuth scopes so a refresh never shrinks analytics access. */
+export function mergeScopes(prev: string | undefined, next: string | undefined): string | undefined {
+  const parts = new Set<string>();
+  for (const raw of [prev, next]) {
+    if (!raw?.trim()) continue;
+    for (const s of raw.split(/[\s,]+/).filter(Boolean)) parts.add(s);
+  }
+  if (!parts.size) return undefined;
+  return [...parts].join(next?.includes(",") || prev?.includes(",") ? "," : " ");
+}
+
 export async function exchangeCode(p: ConnectPlatform, c: Creds, o: { code: string; redirectUri: string; codeVerifier?: string }, now = Date.now()): Promise<Tokens> {
   if (p === "youtube") {
     const { body } = await call(GOOGLE_TOKEN, form({ grant_type: "authorization_code", code: o.code, redirect_uri: o.redirectUri, client_id: c.clientId, client_secret: c.clientSecret }));
@@ -236,12 +247,13 @@ export async function refreshTokens(p: ConnectPlatform, c: Creds, t: Tokens, now
     if (!t.refreshToken) return null;
     const { body } = await call(GOOGLE_TOKEN, form({ grant_type: "refresh_token", refresh_token: t.refreshToken, client_id: c.clientId, client_secret: c.clientSecret }));
     const n = toTokens(body, now);
-    return { ...n, refreshToken: n.refreshToken ?? t.refreshToken }; // Google keeps the same refresh token
+    return { ...n, refreshToken: n.refreshToken ?? t.refreshToken, scope: mergeScopes(t.scope, n.scope) };
   }
   if (p === "linkedin") {
     if (!t.refreshToken) return null;
     const { body } = await call("https://www.linkedin.com/oauth/v2/accessToken", form({ grant_type: "refresh_token", refresh_token: t.refreshToken, client_id: c.clientId, client_secret: c.clientSecret }));
-    return toTokens(body, now);
+    const n = toTokens(body, now);
+    return { ...n, scope: mergeScopes(t.scope, n.scope) };
   }
   if (p === "x") {
     if (!t.refreshToken) return null;
@@ -250,19 +262,19 @@ export async function refreshTokens(p: ConnectPlatform, c: Creds, t: Tokens, now
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: basic(c) },
     });
     const n = toTokens(body, now);
-    return { ...n, refreshToken: n.refreshToken ?? t.refreshToken };
+    return { ...n, refreshToken: n.refreshToken ?? t.refreshToken, scope: mergeScopes(t.scope, n.scope) };
   }
   if (p === "instagram") {
     const q = new URLSearchParams({ grant_type: "ig_refresh_token", access_token: t.accessToken });
     const { body } = await call(`https://graph.instagram.com/refresh_access_token?${q}`);
     const n = toTokens(body, now);
-    // Refresh omits permissions — keep prior scope, else the scopes we request on connect.
-    return withRequestedScopeFallback(p, { ...n, scope: n.scope || t.scope });
+    return withRequestedScopeFallback(p, { ...n, scope: mergeScopes(t.scope, n.scope) });
   }
   if (!t.refreshToken) return null;
   // TikTok rotates refresh tokens: the old one stops working, so the new one must be stored.
   const { body } = await call("https://open.tiktokapis.com/v2/oauth/token/", form({ client_key: c.clientId, client_secret: c.clientSecret, grant_type: "refresh_token", refresh_token: t.refreshToken }));
-  return toTokens(body, now);
+  const n = toTokens(body, now);
+  return { ...n, scope: mergeScopes(t.scope, n.scope) };
 }
 
 // ---------- profile ----------

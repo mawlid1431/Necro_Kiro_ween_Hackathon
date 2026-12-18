@@ -8,7 +8,6 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { seal, unseal } from "../lib/social/crypto";
 import { credsFor, refreshTokens, type Tokens } from "../lib/social/providers";
-import { canReadAnalytics } from "../lib/analytics/scopes";
 import { engagementRate } from "../lib/analytics/types";
 import { fetchYouTubeAnalytics } from "../lib/analytics/youtube";
 import { fetchLinkedInAnalytics } from "../lib/analytics/linkedin";
@@ -54,14 +53,6 @@ export const syncConnection = internalAction({
     if (!started) return;
     const c = started;
     try {
-      if (!canReadAnalytics(c.platform, c.scope)) {
-        await ctx.runMutation(internal.analytics.finishSync, {
-          connectionId,
-          status: "needs_reconnect",
-          error: "Reconnect this account to grant analytics access.",
-        });
-        return;
-      }
       const token = await freshToken(ctx, c);
       const window = syncWindowDays();
       const linkedInUrls =

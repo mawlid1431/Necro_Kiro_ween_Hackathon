@@ -106,29 +106,19 @@ async function youtubeJson<T>(accessToken: string, url: URL): Promise<{ ok: true
   return { ok: true, body: (text ? JSON.parse(text) : {}) as T };
 }
 
-export async function fetchYouTubeAnalytics(
-  accessToken: string,
-  opts: { startDay: string; endDay: string },
-): Promise<YoutubeAnalyticsResult> {
-  // impressions / CTR need the YouTube Reporting job API — not available on this day report.
-  const metrics = "views,likes,comments,shares,estimatedMinutesWatched,subscribersGained,subscribersLost";
-  const reportUrl = new URL("https://youtubeanalytics.googleapis.com/v2/reports");
-  reportUrl.searchParams.set("ids", "channel==MINE");
-  reportUrl.searchParams.set("startDate", opts.startDay);
-  reportUrl.searchParams.set("endDate", opts.endDay);
-  reportUrl.searchParams.set("metrics", metrics);
-  reportUrl.searchParams.set("dimensions", "day");
-  reportUrl.searchParams.set("sort", "day");
-  const report = await youtubeJson<ReportBody>(accessToken, reportUrl);
-  if (!report.ok) {
-    if (report.status === 401 || report.status === 403 || /insufficient|scope|accessNotConfigured|ACCESS_TOKEN/i.test(report.text)) {
-      throw new Error(`YouTube analytics needs yt-analytics.readonly (and YouTube Analytics API enabled). Reconnect YouTube. (${report.text.slice(0, 160)})`);
-    }
-    throw new Error(`YouTube Analytics HTTP ${report.status}: ${report.text.slice(0, 200)}`);
-  }
-  const daily = normalizeYoutubeDayReport(report.body);
+async function fetchChannelSubscribers(accessToken: string, endDay: string): Promise<YoutubeDaily | null> {
+  const statsUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
+  statsUrl.searchParams.set("part", "statistics");
+  statsUrl.searchParams.set("mine", "true");
+  const stats = await youtubeJson<{ items?: { statistics?: { subscriberCount?: string } }[] }>(accessToken, statsUrl);
+  if (!stats.ok) return null;
+  const subRaw = stats.body.items?.[0]?.statistics?.subscriberCount;
+  const subs = subRaw !== undefined ? Number(subRaw) : undefined;
+  if (typeof subs !== "number" || !Number.isFinite(subs)) return null;
+  return { day: endDay, followers: subs };
+}
 
-  let content: YoutubeContent[] = [];
+async function fetchVideoContent(accessToken: string): Promise<YoutubeContent[]> {
   const searchUrl = new URL("https://www.googleapis.com/youtube/v3/search");
   searchUrl.searchParams.set("part", "snippet");
   searchUrl.searchParams.set("forMine", "true");
@@ -138,7 +128,6 @@ export async function fetchYouTubeAnalytics(
   const search = await youtubeJson<{ items?: { id?: { videoId?: string } }[] }>(accessToken, searchUrl);
   let ids = search.ok ? (search.body.items ?? []).map((it) => it.id?.videoId).filter((id): id is string => !!id) : [];
 
-  // Fallback: uploads playlist when search.list is empty or denied.
   if (!ids.length) {
     const chUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
     chUrl.searchParams.set("part", "contentDetails");
@@ -155,33 +144,79 @@ export async function fetchYouTubeAnalytics(
     }
   }
 
-  if (ids.length) {
-    const videosUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
-    videosUrl.searchParams.set("part", "snippet,statistics");
-    videosUrl.searchParams.set("id", ids.slice(0, 25).join(","));
-    const videos = await youtubeJson<{
-      items?: {
-        id?: string;
-        snippet?: { title?: string; publishedAt?: string; thumbnails?: { medium?: { url?: string }; default?: { url?: string } } };
-        statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
-      }[];
-    }>(accessToken, videosUrl);
-    if (videos.ok) content = normalizeYoutubeVideos(videos.body.items ?? []);
+  if (!ids.length) return [];
+  const videosUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
+  videosUrl.searchParams.set("part", "snippet,statistics");
+  videosUrl.searchParams.set("id", ids.slice(0, 25).join(","));
+  const videos = await youtubeJson<{
+    items?: {
+      id?: string;
+      snippet?: { title?: string; publishedAt?: string; thumbnails?: { medium?: { url?: string }; default?: { url?: string } } };
+      statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+    }[];
+  }>(accessToken, videosUrl);
+  return videos.ok ? normalizeYoutubeVideos(videos.body.items ?? []) : [];
+}
+
+/**
+ * Prefer YouTube Analytics day series when yt-analytics.readonly is granted.
+ * If Analytics API is missing/denied, fall back to Data API video + subscriber totals
+ * so a connected channel still shows real views/likes/subscribers.
+ */
+export async function fetchYouTubeAnalytics(
+  accessToken: string,
+  opts: { startDay: string; endDay: string },
+): Promise<YoutubeAnalyticsResult> {
+  const metrics = "views,likes,comments,shares,estimatedMinutesWatched,subscribersGained,subscribersLost";
+  const reportUrl = new URL("https://youtubeanalytics.googleapis.com/v2/reports");
+  reportUrl.searchParams.set("ids", "channel==MINE");
+  reportUrl.searchParams.set("startDate", opts.startDay);
+  reportUrl.searchParams.set("endDate", opts.endDay);
+  reportUrl.searchParams.set("metrics", metrics);
+  reportUrl.searchParams.set("dimensions", "day");
+  reportUrl.searchParams.set("sort", "day");
+  const report = await youtubeJson<ReportBody>(accessToken, reportUrl);
+
+  let daily: YoutubeDaily[] = [];
+  if (report.ok) {
+    daily = normalizeYoutubeDayReport(report.body);
+  } else {
+    const denied =
+      report.status === 401 ||
+      report.status === 403 ||
+      /insufficient|scope|accessNotConfigured|ACCESS_TOKEN|youtubeAnalytics/i.test(report.text);
+    // Data API fallback still needs youtube.readonly — do not pretend Analytics succeeded.
+    if (!denied) {
+      throw new Error(`YouTube Analytics HTTP ${report.status}: ${report.text.slice(0, 200)}`);
+    }
   }
 
-  // Absolute subscriber count (Data API) stamped on endDay — separate from daily sub delta.
-  const statsUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
-  statsUrl.searchParams.set("part", "statistics");
-  statsUrl.searchParams.set("mine", "true");
-  const stats = await youtubeJson<{ items?: { statistics?: { subscriberCount?: string; viewCount?: string } }[] }>(accessToken, statsUrl);
-  if (stats.ok) {
-    const subRaw = stats.body.items?.[0]?.statistics?.subscriberCount;
-    const subs = subRaw !== undefined ? Number(subRaw) : undefined;
-    if (typeof subs === "number" && Number.isFinite(subs)) {
-      const end = daily.find((d) => d.day === opts.endDay);
-      if (end) end.followers = subs;
-      else daily.push({ day: opts.endDay, followers: subs });
-    }
+  const content = await fetchVideoContent(accessToken);
+  const subs = await fetchChannelSubscribers(accessToken, opts.endDay);
+
+  if (!daily.length && content.length) {
+    const totals = content.reduce(
+      (acc, c) => {
+        if (c.views !== undefined) acc.views = (acc.views ?? 0) + c.views;
+        if (c.likes !== undefined) acc.likes = (acc.likes ?? 0) + c.likes;
+        if (c.comments !== undefined) acc.comments = (acc.comments ?? 0) + c.comments;
+        return acc;
+      },
+      {} as MetricTotals,
+    );
+    if (Object.keys(totals).length) daily.push({ day: opts.endDay, ...totals });
+  }
+
+  if (subs) {
+    const end = daily.find((d) => d.day === opts.endDay);
+    if (end) end.followers = subs.followers;
+    else daily.push(subs);
+  }
+
+  if (!daily.length && !content.length) {
+    throw new Error(
+      "YouTube returned no analytics. Enable YouTube Analytics API in Google Cloud, then Allow analytics again (needs yt-analytics.readonly).",
+    );
   }
 
   return { daily, content };

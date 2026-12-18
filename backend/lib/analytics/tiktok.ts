@@ -110,7 +110,9 @@ async function listPage(
   const errMsg = body.error?.message || `TikTok Analytics HTTP ${res.status}`;
   if (!res.ok || (errCode && errCode !== "ok")) {
     if (/scope|permission|auth|403|401|access_token/i.test(errMsg) || res.status === 401 || res.status === 403) {
-      throw new Error(`TikTok analytics needs video.list. Reconnect TikTok. (${errMsg.slice(0, 160)})`);
+      throw new Error(
+        `TikTok needs the video.list product on your TikTok app, then Allow analytics again. (${errMsg.slice(0, 140)})`,
+      );
     }
     throw new Error(`TikTok Analytics: ${errMsg.slice(0, 200)}`);
   }

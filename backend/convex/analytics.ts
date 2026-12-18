@@ -254,15 +254,11 @@ export const beginSync = internalMutation({
   args: { connectionId: v.id("connections") },
   handler: async (ctx, { connectionId }) => {
     const c = await ctx.db.get(connectionId);
-    if (!c) return null;
+    if (!c || c.status !== "active") return null;
     const existing = await ctx.db.query("analyticsSync").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).unique();
     const now = Date.now();
-    if (!canReadAnalytics(c.platform, c.scope)) {
-      const patch = { status: "needs_reconnect" as const, lastAttemptAt: now, lastError: "Reconnect this account to grant analytics access." };
-      if (existing) await ctx.db.patch(existing._id, patch);
-      else await ctx.db.insert("analyticsSync", { userId: c.userId, connectionId, platform: c.platform, ...patch });
-      return null;
-    }
+    // Always attempt the platform API. Stored OAuth scope strings are often incomplete
+    // (Instagram null, LinkedIn drops unapproved products) — real 401/403 decide needs_reconnect.
     if (existing) await ctx.db.patch(existing._id, { status: "syncing", lastAttemptAt: now, lastError: undefined });
     else await ctx.db.insert("analyticsSync", { userId: c.userId, connectionId, platform: c.platform, status: "syncing", lastAttemptAt: now });
     return c;

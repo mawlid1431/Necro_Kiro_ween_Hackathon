@@ -8,7 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, mediaId, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { canReadAnalytics as scopeAllowsAnalytics } from "../lib/analytics/scopes";
-import { credsFor, youtubeCanUpload } from "../lib/social/providers";
+import { credsFor, mergeScopes, youtubeCanUpload } from "../lib/social/providers";
 import {
   ARTICLE_PLATFORMS,
   cleanYouTubeTags,
@@ -258,7 +258,7 @@ export const updateTokens = internalMutation({
       refreshToken: t.refreshToken ?? c.refreshToken,
       expiresAt: t.expiresAt,
       refreshExpiresAt: t.refreshExpiresAt ?? c.refreshExpiresAt,
-      scope: t.scope ?? c.scope,
+      scope: mergeScopes(c.scope, t.scope) ?? t.scope ?? c.scope,
       status: "active",
       refreshedAt: Date.now(),
     });

@@ -201,9 +201,15 @@ export async function fetchInstagramAnalytics(
   accessToken: string,
   opts: { igUserId: string; startDay: string; endDay: string },
 ): Promise<InstagramAnalyticsResult> {
-  const daily = await fetchAccountDaily(accessToken, opts.igUserId, opts.startDay, opts.endDay);
+  // Insights need manage_insights; media likes may still work with basic publish scopes.
+  let daily: InstagramDaily[] = [];
+  let insightsDenied: Error | null = null;
+  try {
+    daily = await fetchAccountDaily(accessToken, opts.igUserId, opts.startDay, opts.endDay);
+  } catch (e) {
+    insightsDenied = e instanceof Error ? e : new Error(String(e));
+  }
 
-  // Absolute followers on the IG user (not always exposed as a day series).
   const profile = await igGet<{ followers_count?: number }>(`/${opts.igUserId}`, accessToken, {
     fields: "followers_count",
   }).catch(() => null);
@@ -216,6 +222,9 @@ export async function fetchInstagramAnalytics(
   const mediaBody = await igGet<{ data?: MediaItem[] }>(`/${opts.igUserId}/media`, accessToken, {
     fields: "id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count",
     limit: "25",
+  }).catch((e) => {
+    if (insightsDenied) throw insightsDenied;
+    throw e;
   });
 
   const items: (MediaItem & { insights?: InsightMetric[] })[] = [];
@@ -226,7 +235,6 @@ export async function fetchInstagramAnalytics(
   }
   const content = normalizeInstagramMedia(items);
 
-  // If account series was empty but media has reach/views, stamp a daily rollup on endDay.
   if (!daily.length && content.length) {
     const totals = content.reduce(
       (acc, c) => {
@@ -240,6 +248,13 @@ export async function fetchInstagramAnalytics(
       {} as MetricTotals,
     );
     if (Object.keys(totals).length) daily.push({ day: opts.endDay, ...totals });
+  }
+
+  if (!daily.length && !content.length) {
+    throw (
+      insightsDenied ??
+      new Error("Instagram returned no analytics. Allow analytics (manage_insights), then Refresh live.")
+    );
   }
 
   return { daily, content };

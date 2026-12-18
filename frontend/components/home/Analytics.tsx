@@ -44,20 +44,27 @@ function MetricCard({ label, value }: { label: string; value: number | undefined
 
 type AccountAction = "connect" | "reconnect" | "allow_analytics" | null;
 
-/** Connect = never linked. Reconnect = was linked then expired/disconnected. Allow analytics = still linked, missing analytics scopes. */
-function accountAction(c: ConnectionView): AccountAction {
+type SyncHint = { status?: string; lastError?: string | null; lastSuccessAt?: number | null };
+
+/** Connect = never linked. Reconnect = expired/disconnected. Allow analytics = API said scopes are missing. */
+function accountAction(c: ConnectionView, sync?: SyncHint): AccountAction {
   if (!SYNC_PLATFORMS.has(c.platform)) return null;
   if (!c.connected) return "connect";
   if (c.status === "expired") return "reconnect";
-  if (!c.canReadAnalytics) return "allow_analytics";
+  if (sync?.status === "needs_reconnect") return "allow_analytics";
+  // Scope string missing analytics, and we never got a successful sync — prompt to grant access.
+  if (!c.canReadAnalytics && !sync?.lastSuccessAt) return "allow_analytics";
   return null;
 }
 
-function accountStatus(c: ConnectionView): { label: string; tone: "ok" | "warn" | "soon" | "off" } {
+function accountStatus(c: ConnectionView, sync?: SyncHint): { label: string; tone: "ok" | "warn" | "soon" | "off" } {
   if (!c.connected) return { label: copy.statusOffline, tone: "off" };
   if (c.status === "expired") return { label: copy.statusExpired, tone: "warn" };
   if (c.platform === "x") return { label: copy.statusSoon, tone: "soon" };
-  if (SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics) return { label: copy.statusNeedAnalytics, tone: "warn" };
+  if (sync?.status === "ok" || sync?.lastSuccessAt) return { label: copy.statusReady, tone: "ok" };
+  if (sync?.status === "needs_reconnect" || (!c.canReadAnalytics && !sync?.lastSuccessAt)) {
+    return { label: copy.statusNeedAnalytics, tone: "warn" };
+  }
   if (SYNC_PLATFORMS.has(c.platform)) return { label: copy.statusReady, tone: "ok" };
   return { label: copy.statusSoon, tone: "soon" };
 }
@@ -93,7 +100,8 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const liveBusy = busy || syncing;
 
   const connected = (connections ?? []).filter((c) => c.connected && c.status !== "expired");
-  const canSync = connected.filter((c) => SYNC_PLATFORMS.has(c.platform) && c.canReadAnalytics);
+  // Pull for every connected analytics platform — backend reports real API errors if scopes are missing.
+  const canSync = connected.filter((c) => SYNC_PLATFORMS.has(c.platform));
   const noSocial = !loading && connected.length === 0;
 
   async function pullLive(force = false) {
@@ -218,12 +226,12 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
         <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {accountRows.map((c) => {
-            const st = accountStatus(c);
+            const syncRow = (sync ?? []).find((s) => s.platform === c.platform);
+            const st = accountStatus(c, syncRow);
             const who = c.username ? `@${c.username}` : c.name;
-            const action = accountAction(c);
+            const action = accountAction(c, syncRow);
             const needsAction = action !== null;
             const totals = totalsByPlatform.get(c.platform);
-            const syncRow = (sync ?? []).find((s) => s.platform === c.platform);
             const err = syncRow?.lastError;
             const lastOk = syncRow?.lastSuccessAt;
             const body =
@@ -232,7 +240,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                 : action === "reconnect"
                   ? copy.reconnectBody(names.names[c.platform])
                   : action === "allow_analytics"
-                    ? copy.analyticsBody(names.names[c.platform])
+                    ? err || copy.analyticsBody(names.names[c.platform])
                     : st.label;
             const cta =
               action === "connect" ? copy.connect : action === "reconnect" ? copy.reconnect : action === "allow_analytics" ? copy.allowAnalytics : null;
