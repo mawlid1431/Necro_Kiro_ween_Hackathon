@@ -96,10 +96,21 @@ export function normalizeYoutubeVideos(
     });
 }
 
+async function youtubeJson<T>(accessToken: string, url: URL): Promise<{ ok: true; body: T } | { ok: false; status: number; text: string }> {
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(60_000),
+  });
+  const text = await res.text();
+  if (!res.ok) return { ok: false, status: res.status, text };
+  return { ok: true, body: (text ? JSON.parse(text) : {}) as T };
+}
+
 export async function fetchYouTubeAnalytics(
   accessToken: string,
   opts: { startDay: string; endDay: string },
 ): Promise<YoutubeAnalyticsResult> {
+  // impressions / CTR need the YouTube Reporting job API — not available on this day report.
   const metrics = "views,likes,comments,shares,estimatedMinutesWatched,subscribersGained,subscribersLost";
   const reportUrl = new URL("https://youtubeanalytics.googleapis.com/v2/reports");
   reportUrl.searchParams.set("ids", "channel==MINE");
@@ -108,53 +119,54 @@ export async function fetchYouTubeAnalytics(
   reportUrl.searchParams.set("metrics", metrics);
   reportUrl.searchParams.set("dimensions", "day");
   reportUrl.searchParams.set("sort", "day");
-  const reportRes = await fetch(reportUrl, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(60_000),
-  });
-  const reportText = await reportRes.text();
-  if (!reportRes.ok) {
-    if (reportRes.status === 401 || reportRes.status === 403 || /insufficient|scope|accessNotConfigured|ACCESS_TOKEN/i.test(reportText)) {
-      throw new Error(`YouTube analytics needs yt-analytics.readonly (and YouTube Analytics API enabled). Reconnect YouTube. (${reportText.slice(0, 160)})`);
+  const report = await youtubeJson<ReportBody>(accessToken, reportUrl);
+  if (!report.ok) {
+    if (report.status === 401 || report.status === 403 || /insufficient|scope|accessNotConfigured|ACCESS_TOKEN/i.test(report.text)) {
+      throw new Error(`YouTube analytics needs yt-analytics.readonly (and YouTube Analytics API enabled). Reconnect YouTube. (${report.text.slice(0, 160)})`);
     }
-    throw new Error(`YouTube Analytics HTTP ${reportRes.status}: ${reportText.slice(0, 200)}`);
+    throw new Error(`YouTube Analytics HTTP ${report.status}: ${report.text.slice(0, 200)}`);
   }
-  const reportBody = JSON.parse(reportText) as ReportBody;
-  const daily = normalizeYoutubeDayReport(reportBody);
+  const daily = normalizeYoutubeDayReport(report.body);
 
+  let content: YoutubeContent[] = [];
   const searchUrl = new URL("https://www.googleapis.com/youtube/v3/search");
   searchUrl.searchParams.set("part", "snippet");
   searchUrl.searchParams.set("forMine", "true");
   searchUrl.searchParams.set("type", "video");
-  searchUrl.searchParams.set("order", "viewCount");
-  searchUrl.searchParams.set("maxResults", "15");
-  const searchRes = await fetch(searchUrl, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(60_000),
-  });
-  let content: YoutubeContent[] = [];
-  if (searchRes.ok) {
-    const searchBody = (await searchRes.json()) as { items?: { id?: { videoId?: string } }[] };
-    const ids = (searchBody.items ?? []).map((it) => it.id?.videoId).filter((id): id is string => !!id);
-    if (ids.length) {
-      const videosUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
-      videosUrl.searchParams.set("part", "snippet,statistics");
-      videosUrl.searchParams.set("id", ids.join(","));
-      const videosRes = await fetch(videosUrl, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (videosRes.ok) {
-        const videosBody = (await videosRes.json()) as {
-          items?: {
-            id?: string;
-            snippet?: { title?: string; publishedAt?: string; thumbnails?: { medium?: { url?: string }; default?: { url?: string } } };
-            statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
-          }[];
-        };
-        content = normalizeYoutubeVideos(videosBody.items ?? []);
-      }
+  searchUrl.searchParams.set("order", "date");
+  searchUrl.searchParams.set("maxResults", "25");
+  const search = await youtubeJson<{ items?: { id?: { videoId?: string } }[] }>(accessToken, searchUrl);
+  let ids = search.ok ? (search.body.items ?? []).map((it) => it.id?.videoId).filter((id): id is string => !!id) : [];
+
+  // Fallback: uploads playlist when search.list is empty or denied.
+  if (!ids.length) {
+    const chUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
+    chUrl.searchParams.set("part", "contentDetails");
+    chUrl.searchParams.set("mine", "true");
+    const ch = await youtubeJson<{ items?: { contentDetails?: { relatedPlaylists?: { uploads?: string } } }[] }>(accessToken, chUrl);
+    const uploads = ch.ok ? ch.body.items?.[0]?.contentDetails?.relatedPlaylists?.uploads : undefined;
+    if (uploads) {
+      const plUrl = new URL("https://www.googleapis.com/youtube/v3/playlistItems");
+      plUrl.searchParams.set("part", "contentDetails");
+      plUrl.searchParams.set("playlistId", uploads);
+      plUrl.searchParams.set("maxResults", "25");
+      const pl = await youtubeJson<{ items?: { contentDetails?: { videoId?: string } }[] }>(accessToken, plUrl);
+      if (pl.ok) ids = (pl.body.items ?? []).map((it) => it.contentDetails?.videoId).filter((id): id is string => !!id);
     }
+  }
+
+  if (ids.length) {
+    const videosUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
+    videosUrl.searchParams.set("part", "snippet,statistics");
+    videosUrl.searchParams.set("id", ids.slice(0, 25).join(","));
+    const videos = await youtubeJson<{
+      items?: {
+        id?: string;
+        snippet?: { title?: string; publishedAt?: string; thumbnails?: { medium?: { url?: string }; default?: { url?: string } } };
+        statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
+      }[];
+    }>(accessToken, videosUrl);
+    if (videos.ok) content = normalizeYoutubeVideos(videos.body.items ?? []);
   }
 
   return { daily, content };

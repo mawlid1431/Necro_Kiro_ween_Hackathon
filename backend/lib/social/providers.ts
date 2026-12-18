@@ -254,7 +254,9 @@ export async function refreshTokens(p: ConnectPlatform, c: Creds, t: Tokens, now
   if (p === "instagram") {
     const q = new URLSearchParams({ grant_type: "ig_refresh_token", access_token: t.accessToken });
     const { body } = await call(`https://graph.instagram.com/refresh_access_token?${q}`);
-    return toTokens(body, now);
+    const n = toTokens(body, now);
+    // Refresh omits permissions — keep prior scope, else the scopes we request on connect.
+    return withRequestedScopeFallback(p, { ...n, scope: n.scope || t.scope });
   }
   if (!t.refreshToken) return null;
   // TikTok rotates refresh tokens: the old one stops working, so the new one must be stored.

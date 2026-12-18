@@ -21,17 +21,24 @@ type VideoItem = {
   item_id?: string;
   id?: string;
   video_views?: number;
+  view_count?: number;
   likes?: number;
+  like_count?: number;
   comments?: number;
+  comment_count?: number;
   shares?: number;
+  share_count?: number;
   reach?: number;
   caption?: string;
+  title?: string;
+  video_description?: string;
   share_url?: string;
   thumbnail_url?: string;
+  cover_image_url?: string;
   create_time?: number | string;
 };
 
-/** Map TikTok business/video list items into content rows. Pure. */
+/** Map TikTok Display API / business video list items into content rows. Pure. */
 export function normalizeTikTokVideos(items: VideoItem[]): TikTokContent[] {
   const out: TikTokContent[] = [];
   for (const it of items) {
@@ -43,58 +50,98 @@ export function normalizeTikTokVideos(items: VideoItem[]): TikTokContent[] {
         : typeof it.create_time === "string"
           ? Date.parse(it.create_time)
           : undefined;
+    const caption = it.caption ?? it.video_description ?? it.title;
+    const views = it.view_count ?? it.video_views;
+    const likes = it.like_count ?? it.likes;
+    const comments = it.comment_count ?? it.comments;
+    const shares = it.share_count ?? it.shares;
     const row: TikTokContent = {
       platformContentId: String(id),
-      caption: it.caption,
-      title: it.caption?.slice(0, 80),
+      caption,
+      title: (it.title ?? caption)?.slice(0, 80),
       url: it.share_url,
-      thumbnailUrl: it.thumbnail_url,
+      thumbnailUrl: it.cover_image_url ?? it.thumbnail_url,
       publishedAt: Number.isFinite(publishedAt) ? publishedAt : undefined,
     };
-    if (typeof it.video_views === "number") row.views = it.video_views;
-    if (typeof it.likes === "number") row.likes = it.likes;
-    if (typeof it.comments === "number") row.comments = it.comments;
-    if (typeof it.shares === "number") row.shares = it.shares;
+    if (typeof views === "number") row.views = views;
+    if (typeof likes === "number") row.likes = likes;
+    if (typeof comments === "number") row.comments = comments;
+    if (typeof shares === "number") row.shares = shares;
     if (typeof it.reach === "number") row.reach = it.reach;
     out.push(row);
   }
   return out;
 }
 
+type ListBody = {
+  data?: { videos?: VideoItem[]; cursor?: number; has_more?: boolean };
+  error?: { code?: string; message?: string; log_id?: string };
+};
+
+const VIDEO_FIELDS =
+  "id,create_time,cover_image_url,share_url,video_description,title,like_count,comment_count,share_count,view_count";
+
+async function listPage(
+  accessToken: string,
+  cursor: number | undefined,
+): Promise<{ videos: VideoItem[]; cursor?: number; hasMore: boolean }> {
+  const url = new URL("https://open.tiktokapis.com/v2/video/list/");
+  url.searchParams.set("fields", VIDEO_FIELDS);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json; charset=UTF-8",
+    },
+    body: JSON.stringify({
+      max_count: 20,
+      ...(cursor !== undefined ? { cursor } : {}),
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const text = await res.text();
+  let body: ListBody = {};
+  try {
+    body = text ? (JSON.parse(text) as ListBody) : {};
+  } catch {
+    body = { error: { message: text.slice(0, 200) } };
+  }
+  const errCode = body.error?.code;
+  const errMsg = body.error?.message || `TikTok Analytics HTTP ${res.status}`;
+  if (!res.ok || (errCode && errCode !== "ok")) {
+    if (/scope|permission|auth|403|401|access_token/i.test(errMsg) || res.status === 401 || res.status === 403) {
+      throw new Error(`TikTok analytics needs video.list. Reconnect TikTok. (${errMsg.slice(0, 160)})`);
+    }
+    throw new Error(`TikTok Analytics: ${errMsg.slice(0, 200)}`);
+  }
+  return {
+    videos: body.data?.videos ?? [],
+    cursor: body.data?.cursor,
+    hasMore: !!body.data?.has_more,
+  };
+}
+
 /**
- * Fetch TikTok organic video metrics when the app/token allows it.
- * Login-Kit-only tokens without video.list will fail — caller marks needs_reconnect.
+ * Fetch TikTok organic video metrics via Login Kit Display API (`/v2/video/list/`).
+ * Requires `video.list`. Does not use the Business API — Necro tokens are Login Kit tokens.
  */
 export async function fetchTikTokAnalytics(
   accessToken: string,
   opts: { openId: string; startDay: string; endDay: string },
 ): Promise<TikTokAnalyticsResult> {
+  void opts.openId;
   void opts.startDay;
-  void opts.endDay;
-  // Prefer Business API video list when available; fall back with a clear note.
-  const url = new URL("https://business-api.tiktok.com/open_api/v1.3/business/video/list/");
-  url.searchParams.set("business_id", opts.openId);
-  url.searchParams.set("fields", JSON.stringify(["item_id", "caption", "share_url", "thumbnail_url", "create_time", "video_views", "likes", "comments", "shares", "reach"]));
-  url.searchParams.set("max_count", "20");
-  const res = await fetch(url, {
-    headers: { "Access-Token": accessToken },
-    signal: AbortSignal.timeout(60_000),
-  });
-  const text = await res.text();
-  let body: { code?: number; message?: string; data?: { videos?: VideoItem[]; list?: VideoItem[] } } = {};
-  try {
-    body = text ? (JSON.parse(text) as typeof body) : {};
-  } catch {
-    body = { message: text.slice(0, 200) };
+
+  const items: VideoItem[] = [];
+  let cursor: number | undefined;
+  // Cap pages to stay inside rate limits; newest videos first.
+  for (let page = 0; page < 3; page++) {
+    const batch = await listPage(accessToken, cursor);
+    items.push(...batch.videos);
+    if (!batch.hasMore || batch.cursor === undefined) break;
+    cursor = batch.cursor;
   }
-  if (!res.ok || (typeof body.code === "number" && body.code !== 0)) {
-    const msg = body.message || `TikTok Analytics HTTP ${res.status}`;
-    if (/scope|permission|auth|403|401/i.test(msg) || res.status === 401 || res.status === 403) {
-      throw new Error(`TikTok analytics needs video.list (and product approval). Reconnect TikTok. (${msg.slice(0, 160)})`);
-    }
-    throw new Error(`TikTok Analytics: ${msg.slice(0, 200)}`);
-  }
-  const items = body.data?.videos ?? body.data?.list ?? [];
+
   const content = normalizeTikTokVideos(items);
   const totals = content.reduce(
     (acc, c) => {
@@ -102,11 +149,14 @@ export async function fetchTikTokAnalytics(
       if (c.likes !== undefined) acc.likes = (acc.likes ?? 0) + c.likes;
       if (c.comments !== undefined) acc.comments = (acc.comments ?? 0) + c.comments;
       if (c.shares !== undefined) acc.shares = (acc.shares ?? 0) + c.shares;
-      if (c.reach !== undefined) acc.reach = (acc.reach ?? 0) + c.reach;
       return acc;
     },
     {} as MetricTotals,
   );
   const daily: TikTokDaily[] = Object.keys(totals).length ? [{ day: opts.endDay, ...totals }] : [];
-  return { daily, content };
+  return {
+    daily,
+    content,
+    note: "TikTok Display API returns lifetime totals per video, not a day series.",
+  };
 }

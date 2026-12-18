@@ -63,11 +63,15 @@ export const syncConnection = internalAction({
       }
       const token = await freshToken(ctx, c);
       const window = syncWindowDays();
+      const linkedInUrls =
+        c.platform === "linkedin"
+          ? await ctx.runQuery(internal.analytics.linkedInPostUrls, { userId: c.userId, limit: 15 })
+          : [];
       const result =
         c.platform === "youtube"
           ? await fetchYouTubeAnalytics(token, window)
           : c.platform === "linkedin"
-            ? await fetchLinkedInAnalytics(token, window)
+            ? await fetchLinkedInAnalytics(token, { ...window, postUrls: linkedInUrls })
             : c.platform === "tiktok"
               ? await fetchTikTokAnalytics(token, { openId: c.accountId, ...window })
               : c.platform === "instagram"

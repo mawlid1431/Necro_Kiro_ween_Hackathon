@@ -232,11 +232,14 @@ export const saveConnection = internalMutation({
     avatarUrl: v.optional(v.string()),
     ...sealedFields,
   },
-  handler: async (ctx, a) => {
+  handler: async (ctx, a): Promise<Id<"connections">> => {
     const existing = await byUserPlatform(ctx, a.userId, a.platform);
     const now = Date.now();
-    if (existing) await ctx.db.replace(existing._id, { ...a, status: "active", connectedAt: now, refreshedAt: now });
-    else await ctx.db.insert("connections", { ...a, status: "active", connectedAt: now, refreshedAt: now });
+    if (existing) {
+      await ctx.db.replace(existing._id, { ...a, status: "active", connectedAt: now, refreshedAt: now });
+      return existing._id;
+    }
+    return await ctx.db.insert("connections", { ...a, status: "active", connectedAt: now, refreshedAt: now });
   },
 });
 

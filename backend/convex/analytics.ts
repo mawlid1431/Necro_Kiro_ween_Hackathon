@@ -215,6 +215,26 @@ export const connectionsDue = internalQuery({
   },
 });
 
+/** Recent LinkedIn post URLs Necro published — used to pull per-post analytics (LinkedIn has no member post list without r_member_social). */
+export const linkedInPostUrls = internalQuery({
+  args: { userId: v.id("users"), limit: v.optional(v.number()) },
+  handler: async (ctx, { userId, limit }) => {
+    const cap = Math.min(Math.max(limit ?? 15, 1), 25);
+    const rows = await ctx.db
+      .query("publishes")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(80);
+    const urls: string[] = [];
+    for (const r of rows) {
+      if (r.platform !== "linkedin" || r.status !== "posted" || !r.url) continue;
+      urls.push(r.url);
+      if (urls.length >= cap) break;
+    }
+    return urls;
+  },
+});
+
 export const beginSync = internalMutation({
   args: { connectionId: v.id("connections") },
   handler: async (ctx, { connectionId }) => {

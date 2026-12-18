@@ -105,7 +105,7 @@ export const complete = action({
     try {
       const tokens = await exchangeCode(platform, creds, { code, redirectUri: redirectUri(platform), codeVerifier: saved.verifier });
       const profile = await fetchProfile(platform, tokens.accessToken, tokens.accountId);
-      await ctx.runMutation(internal.social.saveConnection, {
+      const connectionId = await ctx.runMutation(internal.social.saveConnection, {
         userId,
         platform,
         accountId: profile.accountId,
@@ -114,6 +114,8 @@ export const complete = action({
         avatarUrl: profile.avatarUrl,
         ...sealTokens(tokens),
       });
+      // Connection success ≠ analytics success: queue a sync; UI shows needs_reconnect / errors separately.
+      await ctx.scheduler.runAfter(0, internal.analyticsNode.syncConnection, { connectionId });
       return { name: profile.name || profile.username || NAMES[platform] };
     } catch (e) {
       if (e instanceof SocialError) fail("FORBIDDEN", `${NAMES[platform]} said: ${e.message}`);

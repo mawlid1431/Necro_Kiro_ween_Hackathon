@@ -178,8 +178,6 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const compareKeys = (["reach", "views", "impressions", "likes", "comments", "shares"] as const).filter(
     (k) => comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
   );
-  const syncErrors = (sync ?? []).filter((s) => s.lastError);
-
   const TitleTag = embedded ? "h2" : "h1";
 
   return (
@@ -210,7 +208,9 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
             const who = c.username ? `@${c.username}` : c.name;
             const needsReconnect = c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics;
             const totals = totalsByPlatform.get(c.platform);
-            const err = syncErrors.find((s) => s.platform === c.platform)?.lastError;
+            const syncRow = (sync ?? []).find((s) => s.platform === c.platform);
+            const err = syncRow?.lastError;
+            const lastOk = syncRow?.lastSuccessAt;
             return (
               <li
                 key={c.platform}
@@ -239,7 +239,10 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                     {copy.metricReach}: {fmt(totals.reach)} · {copy.metricViews}: {fmt(totals.views)} · {copy.metricLikes}: {fmt(totals.likes)}
                   </p>
                 ) : null}
-                {err && !needsReconnect ? <p className="text-[0.75rem] text-subtle">{err}</p> : null}
+                {lastOk && !needsReconnect ? (
+                  <p className="text-[0.7rem] text-subtle">{copy.accountSynced(timeAgo(lastOk))}</p>
+                ) : null}
+                {err && !needsReconnect ? <p className="text-[0.75rem] text-danger">{err}</p> : null}
                 <div className="mt-auto">
                   {needsReconnect ? (
                     <Button size="sm" className="w-full" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
