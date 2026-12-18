@@ -173,8 +173,11 @@ export const landing = {
     },
   ] satisfies { key: LabelKey; body: string }[],
   macbook: {
+    overline: "The desktop",
     title: "Your whole loop, on one desk",
-    sub: "Dashboard · Analytics · Witching Hour",
+    lead: "Unread and risen counts, read-next scores, scheduled posts, analytics and every connected account — the same Home you open after you sign in.",
+    scrollTitle: "Scroll to open Necro",
+    sub: "Home · Analytics · Witching Hour",
   },
   showcase: {
     overline: "See it in action",
