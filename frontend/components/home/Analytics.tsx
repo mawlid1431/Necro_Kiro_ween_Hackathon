@@ -242,6 +242,11 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                 {lastOk && !needsReconnect ? (
                   <p className="text-[0.7rem] text-subtle">{copy.accountSynced(timeAgo(lastOk))}</p>
                 ) : null}
+                {syncRow?.reportingStartDay && syncRow.reportingEndDay && !needsReconnect ? (
+                  <p className="text-[0.7rem] text-subtle">
+                    {copy.reportingWindow(syncRow.reportingStartDay, syncRow.reportingEndDay)}
+                  </p>
+                ) : null}
                 {err && !needsReconnect ? <p className="text-[0.75rem] text-danger">{err}</p> : null}
                 <div className="mt-auto">
                   {needsReconnect ? (

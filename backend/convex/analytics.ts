@@ -169,6 +169,8 @@ export const syncStatus = query({
       lastSuccessAt: r.lastSuccessAt,
       lastAttemptAt: r.lastAttemptAt,
       lastError: r.lastError,
+      reportingStartDay: r.reportingStartDay,
+      reportingEndDay: r.reportingEndDay,
     }));
   },
 });
@@ -259,14 +261,23 @@ export const finishSync = internalMutation({
     connectionId: v.id("connections"),
     status: v.union(v.literal("ok"), v.literal("error"), v.literal("needs_reconnect")),
     error: v.optional(v.string()),
+    reportingStartDay: v.optional(v.string()),
+    reportingEndDay: v.optional(v.string()),
   },
-  handler: async (ctx, { connectionId, status, error }) => {
+  handler: async (ctx, { connectionId, status, error, reportingStartDay, reportingEndDay }) => {
     const row = await ctx.db.query("analyticsSync").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).unique();
     if (!row) return;
+    // Failed syncs must not wipe lastSuccessAt / reporting window (keep last good snapshot metadata).
     await ctx.db.patch(row._id, {
       status,
-      lastError: error,
-      ...(status === "ok" ? { lastSuccessAt: Date.now() } : {}),
+      lastError: status === "ok" ? undefined : error,
+      ...(status === "ok"
+        ? {
+            lastSuccessAt: Date.now(),
+            ...(reportingStartDay ? { reportingStartDay } : {}),
+            ...(reportingEndDay ? { reportingEndDay } : {}),
+          }
+        : {}),
     });
   },
 });

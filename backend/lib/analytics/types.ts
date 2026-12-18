@@ -62,7 +62,27 @@ export type SyncRow = {
   lastSuccessAt?: number;
   lastAttemptAt?: number;
   lastError?: string;
+  /** UTC YYYY-MM-DD bounds of the last successful pull (platform reporting window). */
+  reportingStartDay?: string;
+  reportingEndDay?: string;
 };
+
+/** Engagement / impressions-or-views when both sides exist. */
+export function engagementRate(row: {
+  views?: number;
+  impressions?: number;
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
+  clicks?: number;
+}): number | undefined {
+  const base = row.views ?? row.impressions;
+  if (typeof base !== "number" || !Number.isFinite(base) || base <= 0) return undefined;
+  const eng =
+    (row.likes ?? 0) + (row.comments ?? 0) + (row.shares ?? 0) + (row.saves ?? 0) + (row.clicks ?? 0);
+  return Math.round((eng / base) * 10000) / 10000;
+}
 
 /** Inclusive UTC day bounds for a range ending at `now`. */
 export function rangeDays(range: AnalyticsRange, now = Date.now()): { startDay: string; endDay: string; days: string[] } {

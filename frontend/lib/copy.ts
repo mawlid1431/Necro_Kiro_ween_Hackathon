@@ -857,6 +857,7 @@ export const analytics = {
   updated: (ago: string) => `Live · last successful sync ${ago}`,
   neverSynced: "No successful analytics sync yet. Reconnect accounts that ask for permission, then Refresh live.",
   accountSynced: (ago: string) => `Synced ${ago}`,
+  reportingWindow: (start: string, end: string) => `Reporting ${start} → ${end}`,
   unavailable: "Not available",
   noSnapshotsYet: "No analytics snapshots yet. Reconnect for analytics if prompted, then use Refresh live. Missing metrics stay Not available — never invented.",
   rangeToday: "Today",

@@ -9,6 +9,7 @@ import type { Doc } from "./_generated/dataModel";
 import { seal, unseal } from "../lib/social/crypto";
 import { credsFor, refreshTokens, type Tokens } from "../lib/social/providers";
 import { canReadAnalytics } from "../lib/analytics/scopes";
+import { engagementRate } from "../lib/analytics/types";
 import { fetchYouTubeAnalytics } from "../lib/analytics/youtube";
 import { fetchLinkedInAnalytics } from "../lib/analytics/linkedin";
 import { fetchTikTokAnalytics } from "../lib/analytics/tiktok";
@@ -113,6 +114,7 @@ export const syncConnection = internalAction({
           saves?: number;
           clicks?: number;
         };
+        const rate = engagementRate(row);
         await ctx.runMutation(internal.analytics.upsertContent, {
           userId: c.userId,
           connectionId: c._id,
@@ -132,9 +134,15 @@ export const syncConnection = internalAction({
           shares: row.shares,
           saves: row.saves,
           clicks: row.clicks,
+          engagementRate: rate,
         });
       }
-      await ctx.runMutation(internal.analytics.finishSync, { connectionId, status: "ok" });
+      await ctx.runMutation(internal.analytics.finishSync, {
+        connectionId,
+        status: "ok",
+        reportingStartDay: window.startDay,
+        reportingEndDay: window.endDay,
+      });
     } catch (e) {
       const message = e instanceof Error ? e.message : "Analytics sync failed.";
       const needsReconnect = /expired|reconnect|401|insufficient|scope/i.test(message);

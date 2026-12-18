@@ -528,6 +528,9 @@ export default defineSchema({
     lastSuccessAt: v.optional(v.number()),
     lastAttemptAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
+    // UTC day bounds of the last successful API pull (not the sync clock time).
+    reportingStartDay: v.optional(v.string()),
+    reportingEndDay: v.optional(v.string()),
   })
     .index("by_user", ["userId"])
     .index("by_connection", ["connectionId"])
@@ -563,7 +566,7 @@ export default defineSchema({
     connectionId: v.id("connections"),
     platform: connectPlatform,
     publishId: v.optional(v.id("publishes")),
-    platformContentId: v.optional(v.string()),
+    platformContentId: v.string(),
     mediaProductType: v.optional(v.string()), // FEED | REELS | STORY | VIDEO | …
     url: v.optional(v.string()),
     title: v.optional(v.string()),
