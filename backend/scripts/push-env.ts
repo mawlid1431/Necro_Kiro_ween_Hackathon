@@ -32,13 +32,14 @@ const PUSH = [
   "POST_IMAGE_SECRET",
   "LINKEDIN_CLIENT_ID",
   "LINKEDIN_CLIENT_SECRET",
-  "LINKEDIN_ANALYTICS_SCOPES", // optional: set to 0 until Community Management API is approved
+  "LINKEDIN_ANALYTICS_SCOPES", // optional: set to 1 after Community Management API is approved
   "X_CLIENT_ID",
   "X_CLIENT_SECRET",
   "INSTAGRAM_APP_ID",
   "INSTAGRAM_APP_SECRET",
   "TIKTOK_CLIENT_KEY",
   "TIKTOK_CLIENT_SECRET",
+  "TIKTOK_ANALYTICS_SCOPES", // optional: set to 1 after sandbox has video.list + user.info.stats
   "YOUTUBE_CLIENT_ID", // Google Cloud OAuth client (Web application), YouTube Data API v3 enabled
   "YOUTUBE_CLIENT_SECRET",
   "CLOUDINARY_CLOUD_NAME",

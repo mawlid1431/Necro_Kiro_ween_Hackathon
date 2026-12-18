@@ -72,14 +72,25 @@ test("authorize URLs: PKCE only for X, client_key for TikTok, comma scopes for I
   expect(x.host).toBe("x.com");
   expect(x.searchParams.get("code_challenge_method")).toBe("S256");
   expect(x.searchParams.get("scope")).toContain("tweet.write");
+  delete process.env.LINKEDIN_ANALYTICS_SCOPES;
+  delete process.env.TIKTOK_ANALYTICS_SCOPES;
   const li = new URL(authorizeUrl("linkedin", base));
   expect(li.searchParams.get("code_challenge")).toBeNull();
-  expect(li.searchParams.get("scope")).toBe("openid profile w_member_social r_member_postAnalytics r_member_profileAnalytics");
+  // Default: posting only so connect works before Community Management is approved.
+  expect(li.searchParams.get("scope")).toBe("openid profile w_member_social");
   expect(li.searchParams.get("prompt")).toBe("consent");
+  process.env.LINKEDIN_ANALYTICS_SCOPES = "1";
+  expect(new URL(authorizeUrl("linkedin", base)).searchParams.get("scope")).toContain("r_member_postAnalytics");
+  delete process.env.LINKEDIN_ANALYTICS_SCOPES;
   const tt = new URL(authorizeUrl("tiktok", base));
   expect(tt.searchParams.get("client_key")).toBe("id");
-  expect(tt.searchParams.get("scope")).toBe("user.info.basic,video.publish,video.list");
+  expect(tt.searchParams.get("scope")).toBe("user.info.basic,video.publish");
   expect(tt.searchParams.get("disable_auto_auth")).toBe("1");
+  process.env.TIKTOK_ANALYTICS_SCOPES = "1";
+  expect(new URL(authorizeUrl("tiktok", base)).searchParams.get("scope")).toBe(
+    "user.info.basic,video.publish,user.info.stats,video.list",
+  );
+  delete process.env.TIKTOK_ANALYTICS_SCOPES;
   const ig = new URL(authorizeUrl("instagram", base));
   expect(ig.searchParams.get("scope")).toBe(
     "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",

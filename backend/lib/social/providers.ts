@@ -46,24 +46,38 @@ export const USES_PKCE: Record<ConnectPlatform, boolean> = { linkedin: false, x:
 const LINKEDIN_POSTING_SCOPES = "openid profile w_member_social";
 const LINKEDIN_ANALYTICS_SCOPES = "r_member_postAnalytics r_member_profileAnalytics";
 
-/** Scopes requested on connect/reconnect. LinkedIn analytics can be turned off without touching posting. */
+/** TikTok posting (sandbox-safe). Analytics extras need video.list / user.info.stats on the TikTok app. */
+const TIKTOK_POSTING_SCOPES = "user.info.basic,video.publish";
+const TIKTOK_ANALYTICS_SCOPES = "user.info.stats,video.list";
+
+/** Opt-in extras: unset/0 = posting only (connect never fails on unapproved analytics products). Set =1 after LinkedIn Community Management / TikTok sandbox scopes are ready. */
+function analyticsScopesEnabled(flag: string | undefined): boolean {
+  return flag === "1" || flag === "true";
+}
+
+/** Scopes requested on connect/reconnect. Posting/scheduling stay available without analytics products. */
 function scopesFor(p: ConnectPlatform): string {
   if (p === "linkedin") {
-    // Set LINKEDIN_ANALYTICS_SCOPES=0 in Convex env if LinkedIn returns unauthorized_scope_error
-    // until Community Management API is approved. Posting/scheduling keep working either way.
-    if (process.env.LINKEDIN_ANALYTICS_SCOPES === "0") return LINKEDIN_POSTING_SCOPES;
-    return `${LINKEDIN_POSTING_SCOPES} ${LINKEDIN_ANALYTICS_SCOPES}`;
+    if (analyticsScopesEnabled(process.env.LINKEDIN_ANALYTICS_SCOPES)) {
+      return `${LINKEDIN_POSTING_SCOPES} ${LINKEDIN_ANALYTICS_SCOPES}`;
+    }
+    return LINKEDIN_POSTING_SCOPES;
+  }
+  if (p === "tiktok") {
+    if (analyticsScopesEnabled(process.env.TIKTOK_ANALYTICS_SCOPES)) {
+      return `${TIKTOK_POSTING_SCOPES},${TIKTOK_ANALYTICS_SCOPES}`;
+    }
+    return TIKTOK_POSTING_SCOPES;
   }
   return SCOPES[p];
 }
 
 const SCOPES: Record<ConnectPlatform, string> = {
-  linkedin: `${LINKEDIN_POSTING_SCOPES} ${LINKEDIN_ANALYTICS_SCOPES}`,
+  linkedin: LINKEDIN_POSTING_SCOPES,
   x: "tweet.read tweet.write users.read offline.access media.write",
   // manage_insights: organic reach / views / profile visits for Dashboard Analytics (Meta Instagram Login).
   instagram: "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",
-  // video.list = organic video metrics; user.info.stats = follower / like totals when TikTok approves the scope.
-  tiktok: "user.info.basic,user.info.stats,video.publish,video.list",
+  tiktok: TIKTOK_POSTING_SCOPES,
   // readonly + upload for posting; yt-analytics.readonly for Dashboard organic analytics.
   youtube: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly",
 };

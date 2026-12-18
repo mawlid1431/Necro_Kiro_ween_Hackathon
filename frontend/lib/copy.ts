@@ -451,7 +451,7 @@ export const connectors = {
   connecting: "Opening…",
   connected: "Connected",
   expired: "Expired: reconnect",
-  analyticsReconnect: "Posting still works. Reconnect once to unlock Dashboard analytics.",
+  analyticsReconnect: "Posting and scheduling still work. Allow analytics on reconnect when your app has those products.",
   notSetUp: "Coming soon: not set up on this server yet.",
   as: (n: string) => `as ${n}`,
   expires: (d: string) => `Access until ${d}`,
