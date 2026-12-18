@@ -42,10 +42,22 @@ function MetricCard({ label, value }: { label: string; value: number | undefined
   );
 }
 
+type AccountAction = "connect" | "reconnect" | "allow_analytics" | null;
+
+/** Connect = never linked. Reconnect = was linked then expired/disconnected. Allow analytics = still linked, missing analytics scopes. */
+function accountAction(c: ConnectionView): AccountAction {
+  if (!SYNC_PLATFORMS.has(c.platform)) return null;
+  if (!c.connected) return "connect";
+  if (c.status === "expired") return "reconnect";
+  if (!c.canReadAnalytics) return "allow_analytics";
+  return null;
+}
+
 function accountStatus(c: ConnectionView): { label: string; tone: "ok" | "warn" | "soon" | "off" } {
-  if (!c.connected || c.status === "expired") return { label: copy.statusOffline, tone: "off" };
+  if (!c.connected) return { label: copy.statusOffline, tone: "off" };
+  if (c.status === "expired") return { label: copy.statusExpired, tone: "warn" };
   if (c.platform === "x") return { label: copy.statusSoon, tone: "soon" };
-  if (SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics) return { label: copy.statusNeedReconnect, tone: "warn" };
+  if (SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics) return { label: copy.statusNeedAnalytics, tone: "warn" };
   if (SYNC_PLATFORMS.has(c.platform)) return { label: copy.statusReady, tone: "ok" };
   return { label: copy.statusSoon, tone: "soon" };
 }
@@ -124,7 +136,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
     await pullLive(true);
   }
 
-  async function reconnect(platformKey: SyncPlatform) {
+  async function startOAuth(platformKey: SyncPlatform) {
     setBusy(true);
     setError(null);
     try {
@@ -168,6 +180,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const chartSeries = [
     { key: "reach", label: copy.metricReach, color: CHART_COLORS.blue, values: (series ?? []).map((p) => p.reach ?? 0) },
     { key: "views", label: copy.metricViews, color: CHART_COLORS.green, values: (series ?? []).map((p) => p.views ?? 0) },
+    { key: "likes", label: copy.metricLikes, color: CHART_COLORS.violet, values: (series ?? []).map((p) => p.likes ?? 0) },
     { key: "growth", label: copy.metricGrowth, color: CHART_COLORS.amber, values: (series ?? []).map((p) => p.followersDelta ?? 0) },
   ];
   const labels = (series ?? []).map((p) => p.day.slice(5));
@@ -175,10 +188,11 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const accountRows = (connections ?? []).filter((c) => c.configured || c.connected);
   const filterPlatforms = accountRows.filter((c) => c.connected && c.status !== "expired" && SYNC_PLATFORMS.has(c.platform));
   const comparePlatforms = platforms.filter((p) => Object.keys(p.totals).length > 0);
-  const compareKeys = (["reach", "views", "impressions", "likes", "comments", "shares"] as const).filter(
+  const compareKeys = (["reach", "views", "impressions", "likes", "comments", "shares", "followers"] as const).filter(
     (k) => comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
   );
   const TitleTag = embedded ? "h2" : "h1";
+  const hasYoutube = platforms.some((p) => p.platform === "youtube");
 
   return (
     <div id="analytics" className="scroll-mt-24 flex flex-col gap-6">
@@ -206,24 +220,35 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
           {accountRows.map((c) => {
             const st = accountStatus(c);
             const who = c.username ? `@${c.username}` : c.name;
-            const needsReconnect = c.connected && SYNC_PLATFORMS.has(c.platform) && !c.canReadAnalytics;
+            const action = accountAction(c);
+            const needsAction = action !== null;
             const totals = totalsByPlatform.get(c.platform);
             const syncRow = (sync ?? []).find((s) => s.platform === c.platform);
             const err = syncRow?.lastError;
             const lastOk = syncRow?.lastSuccessAt;
+            const body =
+              action === "connect"
+                ? copy.connectBody(names.names[c.platform])
+                : action === "reconnect"
+                  ? copy.reconnectBody(names.names[c.platform])
+                  : action === "allow_analytics"
+                    ? copy.analyticsBody(names.names[c.platform])
+                    : st.label;
+            const cta =
+              action === "connect" ? copy.connect : action === "reconnect" ? copy.reconnect : action === "allow_analytics" ? copy.allowAnalytics : null;
             return (
               <li
                 key={c.platform}
                 className={cn(
                   "flex min-h-[10rem] flex-col gap-2 rounded-xl border bg-surface-muted/40 p-3",
-                  needsReconnect ? "border-amber-500/40" : "border-line",
+                  needsAction ? "border-amber-500/40" : "border-line",
                 )}
               >
                 <div className="flex items-start gap-2.5">
                   <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold text-ink">{names.names[c.platform]}</p>
-                    <p className="truncate text-meta text-subtle">{c.connected ? who || names.names[c.platform] : copy.statusOffline}</p>
+                    <p className="truncate text-meta text-subtle">{c.connected && c.status !== "expired" ? who || names.names[c.platform] : copy.statusOffline}</p>
                   </div>
                 </div>
                 <p
@@ -232,26 +257,29 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                     st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
                   )}
                 >
-                  {needsReconnect ? copy.reconnectBody(names.names[c.platform]) : st.label}
+                  {body}
                 </p>
                 {totals && Object.keys(totals).length > 0 ? (
                   <p className="text-meta text-subtle">
                     {copy.metricReach}: {fmt(totals.reach)} · {copy.metricViews}: {fmt(totals.views)} · {copy.metricLikes}: {fmt(totals.likes)}
+                    {totals.followers !== undefined ? ` · ${c.platform === "youtube" ? copy.metricSubscribers : copy.metricFollowers}: ${fmt(totals.followers)}` : ""}
                   </p>
                 ) : null}
-                {lastOk && !needsReconnect ? (
+                {lastOk && !needsAction ? (
                   <p className="text-[0.7rem] text-subtle">{copy.accountSynced(timeAgo(lastOk))}</p>
                 ) : null}
-                {syncRow?.reportingStartDay && syncRow.reportingEndDay && !needsReconnect ? (
+                {syncRow?.reportingStartDay && syncRow.reportingEndDay && !needsAction ? (
                   <p className="text-[0.7rem] text-subtle">
                     {copy.reportingWindow(syncRow.reportingStartDay, syncRow.reportingEndDay)}
                   </p>
                 ) : null}
-                {err && !needsReconnect ? <p className="text-[0.75rem] text-danger">{err}</p> : null}
+                {err && action !== "allow_analytics" && action !== "reconnect" ? (
+                  <p className="text-[0.75rem] text-danger">{err}</p>
+                ) : null}
                 <div className="mt-auto">
-                  {needsReconnect ? (
-                    <Button size="sm" className="w-full" onClick={() => void reconnect(c.platform as SyncPlatform)} disabled={busy}>
-                      {copy.reconnect}
+                  {cta ? (
+                    <Button size="sm" className="w-full" onClick={() => void startOAuth(c.platform as SyncPlatform)} disabled={busy}>
+                      {cta}
                     </Button>
                   ) : null}
                 </div>
@@ -287,8 +315,10 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         <MetricCard label={copy.metricComments} value={t.comments} />
         <MetricCard label={copy.metricShares} value={t.shares} />
         <MetricCard label={copy.metricClicks} value={t.clicks} />
-        <MetricCard label={copy.metricProfile} value={t.profileViews} />
+        <MetricCard label={hasYoutube ? copy.metricSubscribers : copy.metricFollowers} value={t.followers} />
         <MetricCard label={copy.metricGrowth} value={t.followersDelta} />
+        <MetricCard label={copy.metricProfile} value={t.profileViews} />
+        <MetricCard label={copy.metricWatch} value={t.watchTimeSec !== undefined ? Math.round(t.watchTimeSec / 60) : undefined} />
       </div>
 
       <ChartCard

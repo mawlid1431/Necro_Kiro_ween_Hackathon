@@ -203,6 +203,16 @@ export async function fetchInstagramAnalytics(
 ): Promise<InstagramAnalyticsResult> {
   const daily = await fetchAccountDaily(accessToken, opts.igUserId, opts.startDay, opts.endDay);
 
+  // Absolute followers on the IG user (not always exposed as a day series).
+  const profile = await igGet<{ followers_count?: number }>(`/${opts.igUserId}`, accessToken, {
+    fields: "followers_count",
+  }).catch(() => null);
+  if (typeof profile?.followers_count === "number" && Number.isFinite(profile.followers_count)) {
+    const end = daily.find((d) => d.day === opts.endDay);
+    if (end) end.followers = profile.followers_count;
+    else daily.push({ day: opts.endDay, followers: profile.followers_count });
+  }
+
   const mediaBody = await igGet<{ data?: MediaItem[] }>(`/${opts.igUserId}/media`, accessToken, {
     fields: "id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count",
     limit: "25",

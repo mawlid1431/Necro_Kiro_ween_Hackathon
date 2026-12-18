@@ -121,9 +121,27 @@ async function listPage(
   };
 }
 
+async function fetchFollowerCount(accessToken: string): Promise<number | undefined> {
+  const url = new URL("https://open.tiktokapis.com/v2/user/info/");
+  url.searchParams.set("fields", "follower_count,likes_count,video_count");
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) return undefined;
+  const body = (await res.json()) as {
+    data?: { user?: { follower_count?: number; likes_count?: number } };
+    error?: { code?: string };
+  };
+  if (body.error?.code && body.error.code !== "ok") return undefined;
+  const n = body.data?.user?.follower_count;
+  return typeof n === "number" && Number.isFinite(n) ? n : undefined;
+}
+
 /**
  * Fetch TikTok organic video metrics via Login Kit Display API (`/v2/video/list/`).
  * Requires `video.list`. Does not use the Business API — Necro tokens are Login Kit tokens.
+ * Followers need `user.info.stats` when TikTok has approved that scope on the app.
  */
 export async function fetchTikTokAnalytics(
   accessToken: string,
@@ -153,6 +171,8 @@ export async function fetchTikTokAnalytics(
     },
     {} as MetricTotals,
   );
+  const followers = await fetchFollowerCount(accessToken).catch(() => undefined);
+  if (followers !== undefined) totals.followers = followers;
   const daily: TikTokDaily[] = Object.keys(totals).length ? [{ day: opts.endDay, ...totals }] : [];
   return {
     daily,

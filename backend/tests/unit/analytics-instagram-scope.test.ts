@@ -33,6 +33,7 @@ test("youtube / linkedin / tiktok authorize URLs keep posting scopes and add ana
   const tt = authorizeUrl("tiktok", { clientId: "c", redirectUri: "https://r", state: "s" });
   expect(tt).toContain("video.publish");
   expect(tt).toContain("video.list");
+  expect(tt).toContain("user.info.stats");
   expect(tt).toContain("disable_auto_auth=1");
 
   expect(requestedScopes("youtube")).toContain("yt-analytics.readonly");

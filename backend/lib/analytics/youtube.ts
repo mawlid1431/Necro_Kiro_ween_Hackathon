@@ -169,5 +169,20 @@ export async function fetchYouTubeAnalytics(
     if (videos.ok) content = normalizeYoutubeVideos(videos.body.items ?? []);
   }
 
+  // Absolute subscriber count (Data API) stamped on endDay — separate from daily sub delta.
+  const statsUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
+  statsUrl.searchParams.set("part", "statistics");
+  statsUrl.searchParams.set("mine", "true");
+  const stats = await youtubeJson<{ items?: { statistics?: { subscriberCount?: string; viewCount?: string } }[] }>(accessToken, statsUrl);
+  if (stats.ok) {
+    const subRaw = stats.body.items?.[0]?.statistics?.subscriberCount;
+    const subs = subRaw !== undefined ? Number(subRaw) : undefined;
+    if (typeof subs === "number" && Number.isFinite(subs)) {
+      const end = daily.find((d) => d.day === opts.endDay);
+      if (end) end.followers = subs;
+      else daily.push({ day: opts.endDay, followers: subs });
+    }
+  }
+
   return { daily, content };
 }

@@ -63,12 +63,14 @@ export const overview = query({
 
     if (!connections.length) return { empty: true, range, totals: {}, platforms: [] };
 
+    // Only this user's connection ids — never mix another account's snapshots.
+    const ownIds = new Set(connections.map((c) => c._id));
     const { startDay, endDay } = rangeDays(range as AnalyticsRange);
     const daily = await ctx.db
       .query("analyticsDaily")
       .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))
       .collect();
-    const inRange = daily.filter((r) => dayInRange(r.day, startDay, endDay));
+    const inRange = daily.filter((r) => dayInRange(r.day, startDay, endDay) && ownIds.has(r.connectionId));
 
     const platforms = connections.map((c) => {
       const rows = inRange.filter((r) => r.connectionId === c._id).map(pickMetrics);
@@ -95,12 +97,18 @@ export const series = query({
   handler: async (ctx, { range, platform }): Promise<SeriesPoint[]> => {
     const user = await getCurrentUser(ctx);
     if (!user) return [];
+    const connections = (
+      await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect()
+    ).filter((c) => ANALYTICS_PLATFORMS.includes(c.platform) && c.status === "active");
+    const ownIds = new Set(connections.map((c) => c._id));
     const { startDay, endDay, days } = rangeDays(range as AnalyticsRange);
     const daily = await ctx.db
       .query("analyticsDaily")
       .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))
       .collect();
-    const filtered = daily.filter((r) => dayInRange(r.day, startDay, endDay) && (!platform || r.platform === platform));
+    const filtered = daily.filter(
+      (r) => dayInRange(r.day, startDay, endDay) && ownIds.has(r.connectionId) && (!platform || r.platform === platform),
+    );
     return days.map((day) => {
       const rows = filtered.filter((r) => r.day === day).map(pickMetrics);
       return { day, ...sumMetrics(rows) };
@@ -116,6 +124,10 @@ export const content = query({
   handler: async (ctx, { platform, limit }): Promise<ContentRow[]> => {
     const user = await getCurrentUser(ctx);
     if (!user) return [];
+    const connections = (
+      await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect()
+    ).filter((c) => ANALYTICS_PLATFORMS.includes(c.platform) && c.status === "active");
+    const ownIds = new Set(connections.map((c) => c._id));
     const cap = Math.min(Math.max(limit ?? 50, 1), 100);
     let rows: Doc<"analyticsContent">[];
     if (platform && ANALYTICS_PLATFORMS.includes(platform as ConnectPlatform)) {
@@ -132,6 +144,7 @@ export const content = query({
       rows = all.flat();
     }
     return rows
+      .filter((r) => ownIds.has(r.connectionId))
       .sort((a, b) => (b.views ?? b.impressions ?? 0) - (a.views ?? a.impressions ?? 0))
       .slice(0, cap)
       .map((r) => ({

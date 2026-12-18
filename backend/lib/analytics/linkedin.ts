@@ -243,11 +243,27 @@ async function fetchPostTotals(
   return out;
 }
 
+async function fetchFollowerCount(accessToken: string, endDay: string): Promise<LinkedInDaily | null> {
+  try {
+    const body = (await liGet(accessToken, "/rest/memberFollowersCount?q=me")) as {
+      elements?: { memberFollowersCount?: number }[];
+    };
+    const n = body.elements?.[0]?.memberFollowersCount;
+    if (typeof n !== "number" || !Number.isFinite(n)) return null;
+    return { day: endDay, followers: n };
+  } catch {
+    // Needs r_member_profileAnalytics — leave followers absent when the product isn't granted.
+    return null;
+  }
+}
+
 export async function fetchLinkedInAnalytics(
   accessToken: string,
   opts: { startDay: string; endDay: string; postUrls?: string[] },
 ): Promise<LinkedInAnalyticsResult> {
-  const daily = await fetchMemberSeries(accessToken, opts.startDay, opts.endDay);
+  let daily = await fetchMemberSeries(accessToken, opts.startDay, opts.endDay);
+  const followers = await fetchFollowerCount(accessToken, opts.endDay);
+  if (followers) daily = mergeLinkedInDaily([...daily, followers]);
 
   const content: LinkedInContent[] = [];
   const seen = new Set<string>();

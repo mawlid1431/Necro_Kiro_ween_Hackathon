@@ -62,7 +62,8 @@ const SCOPES: Record<ConnectPlatform, string> = {
   x: "tweet.read tweet.write users.read offline.access media.write",
   // manage_insights: organic reach / views / profile visits for Dashboard Analytics (Meta Instagram Login).
   instagram: "instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights",
-  tiktok: "user.info.basic,video.publish,video.list",
+  // video.list = organic video metrics; user.info.stats = follower / like totals when TikTok approves the scope.
+  tiktok: "user.info.basic,user.info.stats,video.publish,video.list",
   // readonly + upload for posting; yt-analytics.readonly for Dashboard organic analytics.
   youtube: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly",
 };
