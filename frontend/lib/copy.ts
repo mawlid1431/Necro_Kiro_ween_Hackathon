@@ -172,13 +172,6 @@ export const landing = {
       body: "Turn an article into LinkedIn, X, Instagram and TikTok posts in your own voice, then post them in one click.",
     },
   ] satisfies { key: LabelKey; body: string }[],
-  macbook: {
-    overline: "The desktop",
-    title: "Your whole loop, on one desk",
-    lead: "Unread and risen counts, read-next scores, scheduled posts, analytics and every connected account — the same Home you open after you sign in.",
-    scrollTitle: "Scroll to open Necro",
-    sub: "Home · Analytics · Witching Hour",
-  },
   showcase: {
     overline: "See it in action",
     title: "From the feed to the post, in one calm place",
@@ -197,6 +190,13 @@ export const landing = {
         title: "Witching Hour: your calendar, live",
         body: "Schedule posts for later, or add your own image and let AI write the caption. Connected accounts post on their own; the rest remind you when it's time.",
         points: ["Calendar and timeline that update as posts go out", "Reminders with one-tap sharing on your phone", "Move or cancel anything before it goes"],
+      },
+      {
+        key: "analytics",
+        step: "Grow",
+        title: "Analytics: see what your posts reach",
+        body: "Views, reach, likes and followers from the YouTube, TikTok, Instagram and LinkedIn accounts you connect, in one place, from each platform's real numbers.",
+        points: ["Filter by platform and pick any date range", "See which posts and which accounts bring the most views", "Only your own accounts, never anyone else's"],
       },
     ],
   },

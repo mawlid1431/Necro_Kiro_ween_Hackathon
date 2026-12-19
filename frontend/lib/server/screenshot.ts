@@ -19,7 +19,8 @@ export type PageDef = { title: string; path: string; inputs?: PageInput[]; secti
 /** Every page a signed-in user can open, by id. `inputs` are the ids the page needs. */
 export const PAGES = {
   dashboard: { title: "Home overview", path: "/dashboard", about: "Stats, Activity chart, MCP calls chart, up next, recently posted, read next, accounts, setup" },
-  analytics: { title: "Charts (Home activity)", path: "/dashboard", section: "activity", about: "The Activity line chart (new articles, posts, AI uses, MCP calls) and the MCP calls bar chart" },
+  analytics: { title: "Analytics", path: "/dashboard", query: { tab: "analytics" }, about: "Views, reach, likes, followers and top posts for the connected YouTube, TikTok, Instagram and LinkedIn accounts, with the platform filter and date range" },
+  activity: { title: "Charts (Home activity)", path: "/dashboard", section: "activity", about: "The Activity line chart (new articles, posts, AI uses, MCP calls) and the MCP calls bar chart" },
   setup: { title: "Setup checklist", path: "/dashboard", section: "setup", about: "The setup steps on Home (only shown until they are all done)" },
   feeds: { title: "Graveyard (all feeds)", path: "/graveyard", about: "Every feed with status, unread count and folders" },
   "feed-doctor": { title: "Feed Doctor", path: "/graveyard", query: { tab: "doctor" }, about: "Broken and sleeping feeds with fixes" },
@@ -38,14 +39,18 @@ export const PAGES = {
   discover: { title: "Discover", path: "/discover", about: "Shared feed collections" },
   settings: { title: "Settings (all)", path: "/settings", about: "Every Settings section" },
   "settings-profile": { title: "Settings: Profile", path: "/settings", section: "profile", about: "Display name, interests, language, timezone" },
-  "settings-connections": { title: "Settings: Connected accounts", path: "/settings", section: "connections", about: "LinkedIn, X, Instagram, TikTok" },
+  "settings-connections": { title: "Settings: Connected accounts", path: "/settings", section: "connections", about: "LinkedIn, X, Instagram, TikTok, YouTube: connection status and reconnect" },
   "settings-voice": { title: "Settings: Voice", path: "/settings", section: "voice", about: "Tone, audience, words, sample posts" },
   "settings-learning": { title: "Settings: Learning", path: "/settings", section: "learning", about: "What Necro learned from your reading" },
   "settings-privacy": { title: "Settings: Privacy", path: "/settings", section: "privacy", about: "Private mode" },
   "settings-keys": { title: "Settings: MCP keys and connected apps", path: "/settings", section: "keys", about: "Keys, apps, scopes and the MCP activity log (key values are masked)" },
   "settings-usage": { title: "Settings: Usage and export", path: "/settings", section: "usage", about: "Daily AI limits used, OPML export" },
   "settings-data": { title: "Settings: Your data", path: "/settings", section: "data", about: "Export and delete your account" },
-  docs: { title: "Docs", path: "/docs", about: "Necro's documentation" },
+  docs: { title: "Docs", path: "/docs", about: "Necro's documentation, with the tutorial video" },
+  home: { title: "Landing page", path: "/", about: "Necro's public front page" },
+  privacy: { title: "Privacy Policy", path: "/privacy", about: "What Necro stores, who processes it, and how long it is kept" },
+  terms: { title: "Terms of Service", path: "/terms", about: "The rules for using Necro" },
+  "code-of-conduct": { title: "Code of Conduct", path: "/code-of-conduct", about: "How to treat people, platforms and content on Necro" },
 } as const satisfies Record<string, PageDef>;
 
 export type PageId = keyof typeof PAGES;

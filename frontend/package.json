@@ -17,7 +17,6 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@resvg/resvg-js": "^2.6.2",
     "@sparticuz/chromium": "141.0.0",
-    "@tabler/icons-react": "^3.59.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "convex": "^1.49.0",

@@ -162,236 +162,68 @@ export function CalendarScreen() {
   );
 }
 
-/** Wide desktop Dashboard mock for the MacBook scroll lid — mirrors Home (stats, read next, posts, accounts). */
-export function DashboardDesktopScreen() {
-  const bars = [28, 42, 36, 58, 44, 72, 51, 68, 47, 81, 63, 55, 74, 88];
-  const readNext = [
-    { score: 91, title: "Why small teams ship faster", source: "Simon Willison" },
-    { score: 84, title: "The quiet return of RSS", source: "The Verge" },
-    { score: 78, title: "What rose for builders this week", source: "Necro digest" },
+/** Analytics: views, reach and followers across the connected accounts, with a chart and the views per platform. */
+export function AnalyticsScreen() {
+  const bars = [32, 45, 38, 56, 49, 70, 62, 78, 66, 88, 74, 92];
+  const stats = [
+    { label: "Views", value: "48.2K", delta: "+18%" },
+    { label: "Reach", value: "31.6K", delta: "+12%" },
+    { label: "Likes", value: "2,941", delta: "+9%" },
+    { label: "Followers", value: "+214", delta: "+6%" },
   ];
-  const upNext = [
-    { p: "instagram" as const, title: "Reel: what rose this week", when: "Fri 9:00 AM" },
-    { p: "youtube" as const, title: "Why RSS is back from the dead", when: "Sat 6:00 PM" },
-  ];
-  const recent = [
-    { p: "linkedin" as const, title: "Small teams ship faster when…", when: "Wed 8:10 PM" },
-    { p: "x" as const, title: "Three notes from today’s Crypt", when: "Tue 1:22 PM" },
-  ];
-  const accounts = [
-    ["linkedin", "LinkedIn", "@mowlid", "Live"],
-    ["instagram", "Instagram", "@dev_malitos", "Live"],
-    ["youtube", "YouTube", "@dev_malitos", "Live"],
-    ["tiktok", "TikTok", "malitos", "Live"],
-    ["x", "X", "@malitos", "Live"],
+  const platforms = [
+    { platform: "youtube", name: "YouTube", views: "21.4K", pct: 100 },
+    { platform: "tiktok", name: "TikTok", views: "14.9K", pct: 70 },
+    { platform: "instagram", name: "Instagram", views: "8.3K", pct: 39 },
+    { platform: "linkedin", name: "LinkedIn", views: "3.6K", pct: 17 },
   ] as const;
-
   return (
-    <div className="flex h-full flex-col bg-page text-left text-ink select-none">
-      {/* Browser chrome */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-muted px-2.5 py-1.5">
-        <span className="flex gap-1" aria-hidden>
-          <span className="size-1.5 rounded-full bg-danger/70" />
-          <span className="size-1.5 rounded-full bg-candle/80" />
-          <span className="size-1.5 rounded-full bg-ecto-dim/80" />
-        </span>
-        <div className="mx-auto flex h-4 w-[58%] items-center gap-1 rounded-full border border-line bg-surface px-2">
-          <span className="size-1.5 shrink-0 rounded-full bg-ecto-dim/70" aria-hidden />
-          <span className="truncate text-[0.4rem] font-medium text-subtle">necro.malitos.tech/dashboard</span>
-        </div>
-        <span className="text-[0.35rem] font-semibold text-subtle">100%</span>
+    <>
+      <ScreenHeader title="Analytics" sub="Your accounts · last 28 days" />
+      <div className="mx-3 flex gap-1">
+        {["All", "YouTube", "TikTok", "Instagram"].map((c, i) => (
+          <span
+            key={c}
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[0.5rem] font-semibold",
+              i === 0 ? "bg-ink text-page" : "border border-line text-subtle",
+            )}
+          >
+            {c}
+          </span>
+        ))}
       </div>
-
-      {/* App chrome — Home | Analytics tabs like the real Dashboard */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-3 py-1.5">
-        <span className="font-display text-[0.6rem] font-bold tracking-[0.14em]">NECRO</span>
-        <nav className="flex gap-0.5 rounded-md bg-surface-muted p-0.5">
-          <span className="rounded bg-surface px-2 py-0.5 text-[0.45rem] font-semibold shadow-sm ring-1 ring-line">Home</span>
-          <span className="px-2 py-0.5 text-[0.45rem] font-semibold text-subtle">Analytics</span>
-        </nav>
-        <span className="ml-auto rounded-md bg-ecto px-2 py-0.5 text-[0.4rem] font-bold text-on-ecto">+ New post</span>
+      <div className="mx-3 mt-2 grid grid-cols-2 gap-1">
+        {stats.map((s) => (
+          <div key={s.label} className="rounded-lg border border-line bg-surface px-2 py-1.5">
+            <p className="text-[0.5rem] text-subtle">{s.label}</p>
+            <p className="font-display text-[0.875rem] leading-5 font-bold text-ink">{s.value}</p>
+            <p className="text-[0.5rem] font-semibold text-ecto-ink">{s.delta}</p>
+          </div>
+        ))}
       </div>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2">
-        <div className="flex shrink-0 items-end justify-between gap-2">
-          <div>
-            <p className="font-display text-[0.78rem] font-bold leading-none">Good evening</p>
-            <p className="mt-0.5 text-[0.4rem] text-subtle">Thursday · here is what rose and what is next</p>
-          </div>
-          <div className="flex gap-1">
-            <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[0.38rem] font-semibold">Read what rose</span>
-            <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[0.38rem] font-semibold">Witching Hour</span>
-          </div>
-        </div>
-
-        {/* Due banner — matches Home “needs you” strip */}
-        <div className="flex shrink-0 items-center gap-1.5 rounded-md border border-candle bg-candle/10 px-2 py-1">
-          <Clock className="size-2.5 shrink-0 text-candle" aria-hidden />
-          <span className="text-[0.4rem] font-semibold">1 post is due — open Witching Hour</span>
-          <span className="ml-auto text-[0.35rem] text-subtle">now</span>
-        </div>
-
-        <div className="grid shrink-0 grid-cols-4 gap-1.5">
-          {[
-            ["Unread", "383", "in 3 feeds", false],
-            ["Rose today", "254", "↑ 18% vs last week", true],
-            ["Posted", "4", "last 30 days", false],
-            ["Scheduled", "2", "1 due soon", true],
-          ].map(([label, value, hint, warn]) => (
-            <div key={label as string} className="rounded-lg border border-line bg-surface px-1.5 py-1 shadow-[var(--card-shadow)]">
-              <p className="text-[0.38rem] font-semibold text-subtle">{label as string}</p>
-              <p className="font-display text-[0.68rem] font-bold leading-tight">{value as string}</p>
-              <p className={cn("text-[0.32rem]", warn ? "text-candle" : "text-ecto-ink")}>{hint as string}</p>
-            </div>
+      <div className="mx-3 mt-2 rounded-lg border border-line bg-surface p-2">
+        <p className="text-[0.5625rem] font-bold text-ink">Reach &amp; views</p>
+        <div className="mt-1.5 flex h-14 items-end gap-[3px]">
+          {bars.map((h, i) => (
+            <span key={i} className="flex-1 rounded-t-sm bg-ecto/70" style={{ height: `${h}%` }} />
           ))}
         </div>
-
-        <div className="grid min-h-0 flex-1 grid-cols-[1.25fr_1fr_0.9fr] gap-1.5">
-          {/* Activity + read next */}
-          <div className="flex min-h-0 flex-col gap-1.5">
-            <div className="flex min-h-0 flex-[1.15] flex-col rounded-lg border border-line bg-surface p-1.5 shadow-[var(--card-shadow)]">
-              <div className="flex items-center justify-between gap-1">
-                <div>
-                  <p className="text-[0.48rem] font-bold">Activity</p>
-                  <p className="text-[0.32rem] text-subtle">Last 14 days · articles risen</p>
-                </div>
-                <div className="flex gap-0.5 rounded bg-surface-muted p-0.5">
-                  {["Articles", "AI", "Posts", "MCP"].map((t, i) => (
-                    <span key={t} className={cn("rounded px-1 py-0.5 text-[0.3rem] font-semibold", i === 0 ? "bg-surface text-ink shadow-sm" : "text-subtle")}>
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="mt-1.5 flex min-h-0 flex-1 items-end gap-0.5">
-                {bars.map((h, i) => (
-                  <span
-                    key={i}
-                    className="flex-1 rounded-t-sm bg-gradient-to-t from-ecto/35 to-ecto-dim"
-                    style={{ height: `${h}%` }}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="min-h-0 flex-1 rounded-lg border border-line bg-surface p-1.5 shadow-[var(--card-shadow)]">
-              <div className="flex items-center justify-between">
-                <p className="text-[0.48rem] font-bold">Read next</p>
-                <span className="text-[0.3rem] font-semibold text-ecto-ink">The Crypt →</span>
-              </div>
-              <ul className="mt-1 flex flex-col gap-1">
-                {readNext.map((row) => (
-                  <li key={row.title} className="flex items-start gap-1">
-                    <span className="grid size-3.5 shrink-0 place-items-center rounded bg-ecto/20 text-[0.32rem] font-bold text-ecto-ink tabular-nums">
-                      {row.score}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-[0.4rem] font-semibold leading-tight">{row.title}</span>
-                      <span className="text-[0.3rem] text-subtle">{row.source}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {/* Posts: up next + recent */}
-          <div className="flex min-h-0 flex-col gap-1.5">
-            <div className="min-h-0 flex-1 rounded-lg border border-line bg-surface p-1.5 shadow-[var(--card-shadow)]">
-              <div className="flex items-center justify-between">
-                <p className="text-[0.48rem] font-bold">Your posts</p>
-                <span className="text-[0.3rem] font-semibold text-ecto-ink">Witching Hour →</span>
-              </div>
-              <p className="mt-1 text-[0.32rem] font-bold text-subtle">Up next</p>
-              <ul className="mt-0.5 flex flex-col gap-1">
-                {upNext.map((row) => (
-                  <li key={row.title} className="flex items-start gap-1">
-                    <PlatformIcon platform={row.p} brand className="mt-0.5 size-2.5 shrink-0" />
-                    <span className="min-w-0">
-                      <span className="block truncate text-[0.4rem] font-semibold leading-tight">{row.title}</span>
-                      <span className="text-[0.3rem] text-subtle">Scheduled · {row.when}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-[0.32rem] font-bold text-subtle">Recent</p>
-              <ul className="mt-0.5 flex flex-col gap-1">
-                {recent.map((row) => (
-                  <li key={row.title} className="flex items-start gap-1">
-                    <PlatformIcon platform={row.p} brand className="mt-0.5 size-2.5 shrink-0" />
-                    <span className="min-w-0">
-                      <span className="block truncate text-[0.4rem] font-semibold leading-tight">{row.title}</span>
-                      <span className="text-[0.3rem] text-subtle">Posted · {row.when}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="shrink-0 rounded-lg border border-line bg-surface p-1.5 shadow-[var(--card-shadow)]">
-              <p className="text-[0.48rem] font-bold">Analytics snapshot</p>
-              <div className="mt-1 grid grid-cols-3 gap-1">
-                {[
-                  ["Reach", "12.4k"],
-                  ["Views", "8.1k"],
-                  ["Eng.", "642"],
-                ].map(([l, v]) => (
-                  <div key={l} className="rounded bg-surface-muted px-1 py-0.5 text-center">
-                    <p className="text-[0.3rem] text-subtle">{l}</p>
-                    <p className="text-[0.42rem] font-bold tabular-nums">{v}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Accounts + tools */}
-          <div className="flex min-h-0 flex-col gap-1.5">
-            <div className="min-h-0 flex-1 rounded-lg border border-line bg-surface p-1.5 shadow-[var(--card-shadow)]">
-              <div className="flex items-center justify-between">
-                <p className="text-[0.48rem] font-bold">Connected</p>
-                <span className="text-[0.3rem] font-semibold text-ecto-ink">Analytics →</span>
-              </div>
-              <ul className="mt-1 flex flex-col gap-1">
-                {accounts.map(([p, name, who, st]) => (
-                  <li key={p} className="flex items-center gap-1">
-                    <PlatformIcon platform={p} brand className="size-2.5 shrink-0" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[0.38rem] font-semibold leading-tight">{name}</span>
-                      <span className="block truncate text-[0.3rem] text-subtle">{who}</span>
-                    </span>
-                    <span className="text-[0.3rem] font-semibold text-ecto-ink">{st}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div className="shrink-0 rounded-lg border border-line bg-surface p-1.5 shadow-[var(--card-shadow)]">
-              <p className="text-[0.48rem] font-bold">Tools today</p>
-              <ul className="mt-1 space-y-1">
-                {[
-                  ["Séances", 12, 100],
-                  ["Resurrects", 4, 50],
-                  ["Captions", 2, 30],
-                ].map(([label, used, limit]) => (
-                  <li key={label as string}>
-                    <div className="flex justify-between text-[0.32rem]">
-                      <span className="font-semibold">{label}</span>
-                      <span className="text-subtle tabular-nums">
-                        {used}/{limit}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-line">
-                      <div
-                        className="h-full rounded-full bg-ecto-dim"
-                        style={{ width: `${(Number(used) / Number(limit)) * 100}%` }}
-                      />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
       </div>
-    </div>
+      <p className="mx-3 mt-2 text-[0.625rem] font-bold text-ink">Views by platform</p>
+      <div className="mx-3 mt-1 flex flex-col gap-1">
+        {platforms.map((p) => (
+          <div key={p.platform} className="flex items-center gap-1.5">
+            <PlatformIcon platform={p.platform} brand className="size-3 shrink-0" />
+            <span className="w-12 text-[0.5625rem] font-semibold text-ink">{p.name}</span>
+            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted">
+              <span className="block h-full rounded-full bg-ecto-ink/70" style={{ width: `${p.pct}%` }} />
+            </span>
+            <span className="w-8 text-right text-[0.5rem] text-subtle tabular-nums">{p.views}</span>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 

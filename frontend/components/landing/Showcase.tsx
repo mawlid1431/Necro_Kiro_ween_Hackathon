@@ -3,11 +3,12 @@ import { Check } from "lucide-react";
 import { Container } from "@/components/layout/Container";
 import { landing } from "@/lib/copy";
 import { cn } from "@/lib/utils";
-import { CalendarScreen, Phone, ResurrectScreen } from "./Mockups";
+import { AnalyticsScreen, CalendarScreen, Phone, ResurrectScreen } from "./Mockups";
 
 const screens: Record<string, ReactNode> = {
   resurrect: <ResurrectScreen />,
   calendar: <CalendarScreen />,
+  analytics: <AnalyticsScreen />,
 };
 
 const panels = [
