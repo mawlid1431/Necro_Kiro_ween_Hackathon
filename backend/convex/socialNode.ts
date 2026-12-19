@@ -36,6 +36,8 @@ import {
   credsFor,
   exchangeCode,
   fetchProfile,
+  linkedInAnalyticsCreds,
+  LINKEDIN_ANALYTICS_ONLY_SCOPES,
   completeInstagramContainer,
   publishInstagram,
   publishInstagramVideo,
@@ -81,9 +83,19 @@ function requireCreds(p: ConnectPlatform): Creds {
 
 /** Step 1: where to send the browser. The state and PKCE verifier are stored for the callback. */
 export const begin = action({
-  args: { platform: connectPlatform },
-  handler: async (ctx, { platform }): Promise<{ url: string }> => {
+  args: { platform: connectPlatform, purpose: v.optional(v.literal("analytics")) },
+  handler: async (ctx, { platform, purpose }): Promise<{ url: string }> => {
     const userId = await ctx.runQuery(internal.users.currentId, {});
+    // LinkedIn analytics uses its own app (see linkedInAnalyticsCreds). Other platforms reconnect normally.
+    if (purpose === "analytics" && platform === "linkedin") {
+      const ac = linkedInAnalyticsCreds();
+      if (!ac) fail("FORBIDDEN", "LinkedIn analytics is not set up on this Necro server yet.");
+      const conn = await ctx.runQuery(internal.social.getConnection, { userId, platform });
+      if (!conn) fail("FORBIDDEN", "Connect LinkedIn first, then allow analytics.");
+      const state = randomToken(24);
+      await ctx.runMutation(internal.social.saveState, { userId, platform, state, purpose });
+      return { url: authorizeUrl(platform, { clientId: ac.clientId, redirectUri: redirectUri(platform), state, scope: LINKEDIN_ANALYTICS_ONLY_SCOPES }) };
+    }
     const creds = requireCreds(platform);
     const state = randomToken(24);
     const verifier = USES_PKCE[platform] ? randomToken(48) : undefined;
@@ -101,6 +113,7 @@ export const complete = action({
     if (code.length > 2048 || state.length > 200) fail("INVALID_INPUT", "That sign-in link is not valid.");
     const saved = await ctx.runMutation(internal.social.takeState, { userId, platform, state });
     if (!saved) fail("FORBIDDEN", "This connection attempt expired or was already used. Start again from Connectors.");
+    if (saved.purpose === "analytics" && platform === "linkedin") return await completeLinkedInAnalytics(ctx, userId, code);
     const creds = requireCreds(platform);
     try {
       const tokens = await exchangeCode(platform, creds, { code, redirectUri: redirectUri(platform), codeVerifier: saved.verifier });
@@ -123,6 +136,28 @@ export const complete = action({
     }
   },
 });
+
+/** Second LinkedIn sign-in: analytics app only. The token joins the existing posting connection. */
+async function completeLinkedInAnalytics(ctx: ActionCtx, userId: Id<"users">, code: string): Promise<{ name: string }> {
+  const ac = linkedInAnalyticsCreds();
+  if (!ac) fail("FORBIDDEN", "LinkedIn analytics is not set up on this Necro server yet.");
+  try {
+    const tokens = await exchangeCode("linkedin", ac, { code, redirectUri: redirectUri("linkedin") });
+    // The shared exchange falls back to posting scopes when LinkedIn omits `scope`; only trust real analytics scopes.
+    const scope = /r_member_postAnalytics/.test(tokens.scope ?? "") ? tokens.scope : undefined;
+    const connectionId = await ctx.runMutation(internal.social.saveAnalyticsTokens, {
+      userId,
+      platform: "linkedin",
+      ...sealTokens({ ...tokens, scope }),
+    });
+    if (!connectionId) fail("FORBIDDEN", "Connect LinkedIn first, then allow analytics.");
+    await ctx.scheduler.runAfter(0, internal.analyticsNode.syncConnection, { connectionId });
+    return { name: "LinkedIn analytics" };
+  } catch (e) {
+    if (e instanceof SocialError) fail("FORBIDDEN", `LinkedIn said: ${e.message}`);
+    throw e;
+  }
+}
 
 function sealTokens(t: Tokens) {
   return {

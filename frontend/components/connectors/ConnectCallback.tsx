@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAction } from "convex/react";
 import { useConvexAuth } from "convex/react";
@@ -12,8 +11,12 @@ import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/field";
 import { connectors as copy } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
+import { oauthReturnPath } from "@/lib/oauthReturn";
 
-/** Where each platform sends the browser back. Hands `code` + `state` to Convex once, then returns to Connectors. */
+/**
+ * Where each platform sends the browser back. Hands `code` + `state` to Convex once, then returns to the page
+ * that started the sign-in (e.g. Dashboard → Analytics), or Settings → Connections by default.
+ */
 export function ConnectCallback({ platform }: { platform: ConnectPlatform }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -33,7 +36,7 @@ export function ConnectCallback({ platform }: { platform: ConnectPlatform }) {
     complete({ platform, code, state })
       .then((r) => {
         setResult({ ok: true, text: copy.callbackDone(name, r.name) });
-        router.replace(`/settings?connected=${platform}#connections`);
+        router.replace(oauthReturnPath(platform, `/settings?connected=${platform}#connections`));
       })
       .catch((e) => setResult({ ok: false, text: errorMessage(e) }));
   }, [isAuthenticated, code, state, denied, platform, complete, name, router]);
@@ -45,8 +48,9 @@ export function ConnectCallback({ platform }: { platform: ConnectPlatform }) {
       <PlatformIcon platform={platform} brand className="size-12" />
       {message ? <Notice tone={message.ok ? "ok" : "error"}>{message.text}</Notice> : <p role="status" className="text-body text-subtle">{copy.callbackWorking(name)}</p>}
       {message && !message.ok ? (
-        <Button asChild variant="secondary">
-          <Link href="/settings#connections">{copy.back}</Link>
+        // Cancel or error: "Back" also returns to where the user started (e.g. Analytics).
+        <Button variant="secondary" onClick={() => router.push(oauthReturnPath(platform, "/settings#connections"))}>
+          {copy.back}
         </Button>
       ) : null}
     </div>

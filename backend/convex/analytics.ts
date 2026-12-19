@@ -84,7 +84,7 @@ export const overview = query({
         platform: c.platform,
         connectionId: c._id,
         name: c.name,
-        canReadAnalytics: canReadAnalytics(c.platform, c.scope),
+        canReadAnalytics: canReadAnalytics(c.platform, [c.scope, c.analyticsScope].filter(Boolean).join(" ")),
         totals: sumMetrics(rows),
       };
     });
@@ -373,3 +373,22 @@ export function syncWindowDays(now = Date.now()): { startDay: string; endDay: st
   const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - 29));
   return { startDay: utcDay(start), endDay: utcDay(end) };
 }
+
+const PURGE_BATCH = 200;
+
+/**
+ * Delete every analytics row for one disconnected account, in batches (a year of daily rows plus content
+ * can exceed one mutation's limits). Reschedules itself until nothing is left.
+ */
+export const purgeConnection = internalMutation({
+  args: { connectionId: v.id("connections") },
+  handler: async (ctx, { connectionId }) => {
+    const rows = [
+      ...(await ctx.db.query("analyticsDaily").withIndex("by_connection_day", (q) => q.eq("connectionId", connectionId)).take(PURGE_BATCH)),
+      ...(await ctx.db.query("analyticsContent").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(PURGE_BATCH)),
+      ...(await ctx.db.query("analyticsSync").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(PURGE_BATCH)),
+    ];
+    for (const r of rows) await ctx.db.delete(r._id);
+    if (rows.length) await ctx.scheduler.runAfter(0, internal.analytics.purgeConnection, { connectionId });
+  },
+});

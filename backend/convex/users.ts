@@ -238,6 +238,9 @@ export const deleteBatch = internalMutation({
       await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", userId)).take(BATCH),
       await ctx.db.query("oauthStates").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH),
       await ctx.db.query("publishes").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH),
+      await ctx.db.query("analyticsDaily").withIndex("by_user_day", (q) => q.eq("userId", userId)).take(BATCH),
+      await ctx.db.query("analyticsContent").withIndex("by_user_updated", (q) => q.eq("userId", userId)).take(BATCH),
+      await ctx.db.query("analyticsSync").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH),
     ].flat();
     const uploads = await ctx.db.query("uploads").withIndex("by_user", (q) => q.eq("userId", userId)).take(BATCH);
     for (const u of uploads) {

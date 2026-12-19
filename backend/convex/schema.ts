@@ -505,6 +505,12 @@ export default defineSchema({
     expiresAt: v.optional(v.number()),
     refreshExpiresAt: v.optional(v.number()),
     scope: v.optional(v.string()),
+    // LinkedIn only: a second token from a separate analytics-only app (Community Management API must be
+    // the only product on its app, so it cannot share the posting app). Sealed like accessToken.
+    analyticsAccessToken: v.optional(v.string()),
+    analyticsRefreshToken: v.optional(v.string()),
+    analyticsExpiresAt: v.optional(v.number()),
+    analyticsScope: v.optional(v.string()),
     status: v.union(v.literal("active"), v.literal("expired")),
     connectedAt: v.number(),
     refreshedAt: v.optional(v.number()),
@@ -677,6 +683,8 @@ export default defineSchema({
     platform: connectPlatform,
     state: v.string(),
     verifier: v.optional(v.string()),
+    // "analytics" = the separate LinkedIn analytics sign-in; absent = the normal connect.
+    purpose: v.optional(v.literal("analytics")),
     createdAt: v.number(),
   })
     .index("by_state", ["state"])

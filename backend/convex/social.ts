@@ -118,7 +118,7 @@ export const list = query({
         canRefresh,
         connectedAt: c?.connectedAt,
         needsReconnect: !!c && platform === "youtube" && !youtubeCanUpload(c.scope),
-        canReadAnalytics: !!c && scopeAllowsAnalytics(platform, c.scope),
+        canReadAnalytics: !!c && scopeAllowsAnalytics(platform, mergeScopes(c.scope, c.analyticsScope)),
       };
     });
   },
@@ -129,7 +129,10 @@ export const disconnect = mutation({
   handler: async (ctx, { platform }) => {
     const user = await requireUser(ctx);
     const c = await byUserPlatform(ctx, user._id, platform);
-    if (c) await ctx.db.delete(c._id);
+    if (!c) return;
+    await ctx.db.delete(c._id);
+    // Disconnecting also removes that account's analytics (privacy policy promise).
+    await ctx.scheduler.runAfter(0, internal.analytics.purgeConnection, { connectionId: c._id });
   },
 });
 
@@ -191,7 +194,13 @@ export const publishesForItem = query({
 // ---------- internal: OAuth state ----------
 
 export const saveState = internalMutation({
-  args: { userId: v.id("users"), platform: connectPlatform, state: v.string(), verifier: v.optional(v.string()) },
+  args: {
+    userId: v.id("users"),
+    platform: connectPlatform,
+    state: v.string(),
+    verifier: v.optional(v.string()),
+    purpose: v.optional(v.literal("analytics")),
+  },
   handler: async (ctx, a) => {
     // Old unfinished attempts by this user are dropped.
     const old = await ctx.db.query("oauthStates").withIndex("by_user", (q) => q.eq("userId", a.userId)).collect();
@@ -208,7 +217,7 @@ export const takeState = internalMutation({
     if (!row) return null;
     await ctx.db.delete(row._id);
     if (row.userId !== userId || row.platform !== platform || row.createdAt < Date.now() - STATE_TTL_MS) return null;
-    return { verifier: row.verifier };
+    return { verifier: row.verifier, purpose: row.purpose };
   },
 });
 
@@ -236,7 +245,14 @@ export const saveConnection = internalMutation({
     const existing = await byUserPlatform(ctx, a.userId, a.platform);
     const now = Date.now();
     if (existing) {
-      await ctx.db.replace(existing._id, { ...a, status: "active", connectedAt: now, refreshedAt: now });
+      // Reconnecting for posting must not drop a separate LinkedIn analytics grant.
+      const keep = {
+        analyticsAccessToken: existing.analyticsAccessToken,
+        analyticsRefreshToken: existing.analyticsRefreshToken,
+        analyticsExpiresAt: existing.analyticsExpiresAt,
+        analyticsScope: existing.analyticsScope,
+      };
+      await ctx.db.replace(existing._id, { ...a, ...keep, status: "active", connectedAt: now, refreshedAt: now });
       return existing._id;
     }
     return await ctx.db.insert("connections", { ...a, status: "active", connectedAt: now, refreshedAt: now });
@@ -261,6 +277,37 @@ export const updateTokens = internalMutation({
       scope: mergeScopes(c.scope, t.scope) ?? t.scope ?? c.scope,
       status: "active",
       refreshedAt: Date.now(),
+    });
+  },
+});
+
+/** Stores the separate LinkedIn analytics token on the user's existing LinkedIn connection. */
+export const saveAnalyticsTokens = internalMutation({
+  args: { userId: v.id("users"), platform: connectPlatform, ...sealedFields },
+  handler: async (ctx, { userId, platform, accessToken, refreshToken, expiresAt, scope }): Promise<Id<"connections"> | null> => {
+    const c = await byUserPlatform(ctx, userId, platform);
+    if (!c) return null;
+    await ctx.db.patch(c._id, {
+      analyticsAccessToken: accessToken,
+      analyticsRefreshToken: refreshToken,
+      analyticsExpiresAt: expiresAt,
+      analyticsScope: scope,
+    });
+    return c._id;
+  },
+});
+
+/** Refreshed LinkedIn analytics token (separate app). */
+export const updateAnalyticsTokens = internalMutation({
+  args: { connectionId: v.id("connections"), ...sealedFields },
+  handler: async (ctx, { connectionId, accessToken, refreshToken, expiresAt, scope }) => {
+    const c = await ctx.db.get(connectionId);
+    if (!c) return;
+    await ctx.db.patch(connectionId, {
+      analyticsAccessToken: accessToken,
+      analyticsRefreshToken: refreshToken ?? c.analyticsRefreshToken,
+      analyticsExpiresAt: expiresAt,
+      analyticsScope: mergeScopes(c.analyticsScope, scope),
     });
   },
 });

@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 15, 2026">
+    <LegalPage title="Privacy Policy" updated="December 19, 2026">
       <p>
         Necro (necro.malitos.tech) is an RSS reader that summarises articles with AI and helps you share them. It is made
         by Mowlid Haibe and Arsikin Samaeng. This page explains
@@ -33,6 +33,12 @@ export default function PrivacyPage() {
           choices you made for it, such as a video&apos;s title or audience). An image or video you upload for a post is
           stored until you delete it or your account.
         </li>
+        <li>
+          <strong>Analytics for your connected accounts</strong>, only for accounts you connect and only from your own
+          account: daily totals (such as views, reach, likes, comments, shares and followers) and the numbers for each of
+          your own posts or videos (title or caption, link, publish date and its counts). The exact numbers per platform are
+          listed below. They are shown only to you.
+        </li>
       </ul>
 
       <h2>How we use it</h2>
@@ -50,6 +56,12 @@ export default function PrivacyPage() {
           you scheduled is due, or when you approve a post your AI assistant prepared. Necro never reads your social feed,
           messages or contacts, and never posts on its own.
         </li>
+        <li>
+          To show your <strong>Analytics</strong> page (Dashboard → Analytics): how your own posts and accounts perform,
+          as charts, totals and a top-posts list. Necro refreshes these numbers about once an hour and when you open the
+          page. They are never shown to other users, never sold, never used for ads and never sent to AI providers. If you
+          connect an AI assistant with read access, it can read your analytics too.
+        </li>
       </ul>
 
       <h2>Who processes your data</h2>
@@ -65,12 +77,24 @@ export default function PrivacyPage() {
           an MP4 video), through their official APIs, under their own privacy policies.
         </li>
         <li>
+          <strong>Instagram (Meta)</strong>: for a connected professional account, Necro also reads, for your own account
+          and posts only, reach, views, profile visits, likes, comments, saves, shares, total interactions and your follower
+          count, through the Instagram API&apos;s insights.
+        </li>
+        <li>
+          <strong>LinkedIn</strong>: once you allow analytics, Necro also reads, for your own posts only, impressions,
+          members reached, reactions, comments and reshares. LinkedIn grants this access separately from posting, so you
+          may be asked to allow it on its own.
+        </li>
+        <li>
           <strong>TikTok</strong>: if you connect an account, Necro reads its open id, display name and picture, and, each
           time you post, the settings TikTok shows on the post screen (which audiences your account allows, whether comments,
           Duet and Stitch are turned off, and the longest video it accepts). Necro uploads to it only the videos you post or
           schedule yourself (or approve in your AI assistant), with the caption, audience, interaction settings, commercial
-          disclosure and AI-generated label you chose. Necro never reads your TikTok videos, followers or messages, and never
-          edits or deletes your posts. You can disconnect in Settings at any time, which deletes the stored tokens, and you
+          disclosure and AI-generated label you chose. If you allow analytics, Necro also reads the list of your own public
+          videos (title, description, cover image, link, date, and their views, likes, comments and shares) and your account
+          totals (followers, likes and video count) to show them on your Analytics page. Necro never reads your messages or
+          other people&apos;s videos, and never edits or deletes your posts. You can disconnect in Settings at any time, which deletes the stored tokens, and you
           can also remove Necro from your TikTok app&apos;s security settings. TikTok&apos;s own terms apply:{" "}
           <a href="https://www.tiktok.com/legal/page/global/terms-of-service/en" target="_blank" rel="noopener noreferrer">
             TikTok Terms of Service
@@ -84,8 +108,10 @@ export default function PrivacyPage() {
         <li>
           <strong>YouTube (Google)</strong>: if you connect a channel, Necro reads its id, name, handle and picture through
           the YouTube API Services to show which channel is connected, and uploads to it only the videos you post or
-          schedule yourself (or approve in your AI assistant), with the title, description and privacy you chose. Necro
-          never edits or deletes your existing videos. A video you upload for a post is stored until you delete it or
+          schedule yourself (or approve in your AI assistant), with the title, description and privacy you chose. If you
+          allow analytics, Necro also reads, through the YouTube Analytics API (read-only), your channel&apos;s views,
+          likes, comments, shares, watch time and subscribers gained or lost, plus the list of your own uploads with their
+          counts. Necro never edits or deletes your existing videos. A video you upload for a post is stored until you delete it or
           your account. Necro&apos;s use of
           information received from Google APIs adheres to the{" "}
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
@@ -116,10 +142,15 @@ export default function PrivacyPage() {
       <h2>How long we keep it</h2>
       <ul>
         <li>Read, unstarred articles older than 90 days are deleted automatically every day.</li>
-        <li>Disconnecting a social account deletes its stored tokens straight away. You can also remove Necro&apos;s access in that platform&apos;s own settings.</li>
+        <li>
+          Disconnecting a social account deletes its stored tokens straight away, and its analytics shortly after. You can
+          also remove Necro&apos;s access in that platform&apos;s own settings.
+        </li>
+        <li>Analytics are kept while the account stays connected, so you can compare over time (up to about two years).</li>
         <li>
           <strong>Deleting your account</strong> (Settings → Your data) deletes everything you own in Necro: feeds,
-          articles, summaries, drafts, voice profile, keys and their usage counts, connected apps and connected accounts.
+          articles, summaries, drafts, voice profile, keys and their usage counts, connected apps, connected accounts and
+          their analytics.
         </li>
         <li>Deleting a revoked MCP key (Settings → MCP keys) removes it and its usage counts for good.</li>
       </ul>

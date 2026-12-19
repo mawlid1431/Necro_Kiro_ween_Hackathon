@@ -7,7 +7,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { seal, unseal } from "../lib/social/crypto";
-import { credsFor, refreshTokens, type Tokens } from "../lib/social/providers";
+import { credsFor, linkedInAnalyticsCreds, refreshTokens, type Tokens } from "../lib/social/providers";
 import { engagementRate } from "../lib/analytics/types";
 import { fetchYouTubeAnalytics } from "../lib/analytics/youtube";
 import { fetchLinkedInAnalytics } from "../lib/analytics/linkedin";
@@ -46,6 +46,25 @@ async function freshToken(ctx: ActionCtx, c: Doc<"connections">): Promise<string
   return next.accessToken;
 }
 
+/**
+ * LinkedIn with a separate analytics grant: use that token (refreshed with the analytics app). Returns null when
+ * there is no such grant, so the caller falls back to the posting token.
+ */
+async function linkedInAnalyticsToken(ctx: ActionCtx, c: Doc<"connections">): Promise<string | null> {
+  if (c.platform !== "linkedin" || !c.analyticsAccessToken) return null;
+  const soon = Date.now() + 5 * 60 * 1000;
+  if (!c.analyticsExpiresAt || c.analyticsExpiresAt > soon) return unseal(c.analyticsAccessToken);
+  const creds = linkedInAnalyticsCreds();
+  const refresh = c.analyticsRefreshToken ? unseal(c.analyticsRefreshToken) : undefined;
+  const next =
+    creds && refresh
+      ? await refreshTokens("linkedin", creds, { accessToken: unseal(c.analyticsAccessToken), refreshToken: refresh, scope: c.analyticsScope }).catch(() => null)
+      : null;
+  if (!next) throw new Error("LinkedIn analytics access expired. Allow analytics again to reconnect.");
+  await ctx.runMutation(internal.social.updateAnalyticsTokens, { connectionId: c._id, ...sealTokens(next) });
+  return next.accessToken;
+}
+
 export const syncConnection = internalAction({
   args: { connectionId: v.id("connections") },
   handler: async (ctx, { connectionId }) => {
@@ -53,7 +72,7 @@ export const syncConnection = internalAction({
     if (!started) return;
     const c = started;
     try {
-      const token = await freshToken(ctx, c);
+      const token = (await linkedInAnalyticsToken(ctx, c)) ?? (await freshToken(ctx, c));
       const window = syncWindowDays();
       const linkedInUrls =
         c.platform === "linkedin"

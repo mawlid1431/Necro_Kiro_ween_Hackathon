@@ -40,6 +40,19 @@ export function credsFor(p: ConnectPlatform, env: Record<string, string | undefi
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
+/**
+ * LinkedIn analytics-only app (Community Management API must be the only product on its app, so it cannot
+ * share the posting app). Optional: when unset, LinkedIn analytics stays off and posting is unaffected.
+ */
+export const LINKEDIN_ANALYTICS_CRED_VARS = ["LINKEDIN_ANALYTICS_CLIENT_ID", "LINKEDIN_ANALYTICS_CLIENT_SECRET"] as const;
+export const LINKEDIN_ANALYTICS_ONLY_SCOPES = "r_member_postAnalytics r_member_profileAnalytics";
+
+export function linkedInAnalyticsCreds(env: Record<string, string | undefined> = process.env): Creds | null {
+  const clientId = env[LINKEDIN_ANALYTICS_CRED_VARS[0]]?.trim();
+  const clientSecret = env[LINKEDIN_ANALYTICS_CRED_VARS[1]]?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
 export const USES_PKCE: Record<ConnectPlatform, boolean> = { linkedin: false, x: true, instagram: false, tiktok: false, youtube: false };
 
 /** LinkedIn posting stays on Share + OpenID. Analytics extras need Community Management API on the app. */
@@ -85,13 +98,16 @@ const SCOPES: Record<ConnectPlatform, string> = {
 const LINKEDIN_VERSION = () => process.env.LINKEDIN_API_VERSION || "202611";
 const IG_GRAPH = () => `https://graph.instagram.com${process.env.INSTAGRAM_GRAPH_VERSION ? `/${process.env.INSTAGRAM_GRAPH_VERSION}` : ""}`;
 
-export function authorizeUrl(p: ConnectPlatform, o: { clientId: string; redirectUri: string; state: string; codeChallenge?: string }): string {
+export function authorizeUrl(
+  p: ConnectPlatform,
+  o: { clientId: string; redirectUri: string; state: string; codeChallenge?: string; scope?: string },
+): string {
   const q = new URLSearchParams();
   if (p === "tiktok") q.set("client_key", o.clientId);
   else q.set("client_id", o.clientId);
   q.set("response_type", "code");
   q.set("redirect_uri", o.redirectUri);
-  q.set("scope", scopesFor(p));
+  q.set("scope", o.scope ?? scopesFor(p));
   q.set("state", o.state);
   if (p === "youtube") {
     q.set("access_type", "offline"); // a refresh token, so the connection renews like LinkedIn's

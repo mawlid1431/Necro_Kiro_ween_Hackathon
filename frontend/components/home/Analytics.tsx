@@ -12,6 +12,7 @@ import { LineChart, ChartCard, Sparkline, CHART_COLORS } from "@/components/home
 import { Button } from "@/components/ui/button";
 import { analytics as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
+import { rememberOAuthReturn } from "@/lib/oauthReturn";
 import { cn } from "@/lib/utils";
 import { timeAgo } from "@/components/crypt/ItemList";
 
@@ -171,11 +172,14 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
     await pullLive(true);
   }
 
-  async function startOAuth(platformKey: SyncPlatform) {
+  async function startOAuth(platformKey: SyncPlatform, forAnalytics = false) {
     setBusy(true);
     setError(null);
     try {
-      const { url } = await begin({ platform: platformKey });
+      // LinkedIn analytics signs in to a separate analytics-only LinkedIn app; others just reconnect.
+      const purpose = forAnalytics && platformKey === "linkedin" ? ("analytics" as const) : undefined;
+      const { url } = await begin({ platform: platformKey, purpose });
+      rememberOAuthReturn(platformKey); // come back to this Analytics page after the platform sign-in
       window.location.assign(url);
     } catch (e) {
       setError(errorMessage(e));
@@ -419,7 +423,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                 </p>
               ) : null}
               {cta ? (
-                <Button size="sm" variant={action === "connect" ? "default" : "secondary"} className="mt-auto w-full" onClick={() => void startOAuth(c.platform as SyncPlatform)} disabled={busy}>
+                <Button size="sm" variant={action === "connect" ? "default" : "secondary"} className="mt-auto w-full" onClick={() => void startOAuth(c.platform as SyncPlatform, action === "allow_analytics")} disabled={busy}>
                   {cta}
                 </Button>
               ) : null}

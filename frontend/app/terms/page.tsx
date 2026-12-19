@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of Service" updated="December 15, 2026">
+    <LegalPage title="Terms of Service" updated="December 19, 2026">
       <p>
         These terms apply to Necro at necro.malitos.tech, made by Mowlid Haibe and Arsikin Samaeng. By using
         Necro you agree to them. Our{" "}
@@ -18,7 +18,8 @@ export default function TermsPage() {
       <h2>The service</h2>
       <p>
         Necro lets you follow RSS and Atom feeds, read articles, get AI summaries, create social-post drafts, connect your
-        own social accounts to post or schedule posts, images and videos to them, and connect AI assistants (such as Kiro, Claude, Cursor, Grok or ChatGPT) through its
+        own social accounts to post or schedule posts, images and videos to them, see analytics for those accounts, and
+        connect AI assistants (such as Kiro, Claude, Cursor, Grok or ChatGPT) through its
         MCP server, with a personal key or by signing in with Necro. It is free and provided as is. We
         may change or stop features, and we apply fair-use limits (for example on AI requests and posts per hour).
       </p>
@@ -70,6 +71,26 @@ export default function TermsPage() {
           Until Necro passes a platform&apos;s app review, that platform may keep posts made through Necro private (for
           example TikTok shows them to you only, and YouTube keeps uploads private). You can change this in the
           platform&apos;s own app.
+        </li>
+      </ul>
+
+      <h2>Analytics</h2>
+      <ul>
+        <li>
+          The Analytics page shows numbers for the LinkedIn, Instagram, TikTok and YouTube accounts you connect and allow,
+          read from each platform&apos;s official API. You only ever see your own accounts, never anyone else&apos;s.
+        </li>
+        <li>
+          Numbers come from the platforms and can be late, incomplete or changed by them. A metric a platform does not
+          give shows as &quot;Not available&quot;: Necro never estimates or invents numbers.
+        </li>
+        <li>
+          You can stop analytics for an account at any time by disconnecting it in Settings, which deletes its stored
+          analytics. The platforms&apos; own terms apply to this data, including the{" "}
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
+            Google API Services User Data Policy
+          </a>{" "}
+          for YouTube.
         </li>
       </ul>
 
