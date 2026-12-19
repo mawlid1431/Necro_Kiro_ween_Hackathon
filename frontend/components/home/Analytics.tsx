@@ -220,7 +220,13 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const t = platform ? (selected?.totals ?? {}) : (overview?.totals ?? {});
   const hasTotals = Object.keys(t).length > 0;
   const pts = series ?? [];
-  const labels = pts.map((p) => p.day.slice(5));
+  // Long windows cross years, so "01-01" would repeat: show "Jan 2025" there, "MM-DD" for short ones.
+  const longWindow = pts.length > 120;
+  const labels = pts.map((p) =>
+    longWindow
+      ? new Date(`${p.day}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" })
+      : p.day.slice(5),
+  );
   const allSeries = [
     { key: "views", label: copy.metricViews, color: CHART_COLORS.green, values: pts.map((p) => p.views ?? 0) },
     { key: "reach", label: copy.metricReach, color: CHART_COLORS.blue, values: pts.map((p) => p.reach ?? 0) },
