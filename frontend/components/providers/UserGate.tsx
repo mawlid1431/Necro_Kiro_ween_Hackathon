@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "@backend/convex/_generated/api";
@@ -20,10 +20,15 @@ export function UserGate({ children }: { children: ReactNode }) {
   const me = useQuery(api.users.me, isAuthenticated ? {} : "skip");
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   useEffect(() => {
-    if (isLoaded && !isSignedIn) router.replace(`/sign-in?redirect_url=${encodeURIComponent(pathname)}`);
-  }, [isLoaded, isSignedIn, pathname, router]);
+    if (!isLoaded || isSignedIn) return;
+    // Keep ?code&state (and any other query) so OAuth callbacks survive a mid-connect sign-in.
+    const q = searchParams.toString();
+    const back = q ? `${pathname}?${q}` : pathname;
+    router.replace(`/sign-in?redirect_url=${encodeURIComponent(back)}`);
+  }, [isLoaded, isSignedIn, pathname, searchParams, router]);
 
   if (!isLoaded || !isSignedIn || isLoading || !isAuthenticated || !me) {
     // Keep a full-height shell so refresh does not shrink the page then jump when content appears.

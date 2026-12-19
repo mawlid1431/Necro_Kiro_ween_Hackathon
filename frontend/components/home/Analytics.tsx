@@ -8,7 +8,7 @@ import { api } from "@backend/convex/_generated/api";
 import type { AnalyticsRange } from "@backend/lib/analytics/types";
 import type { ConnectionView } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
-import { LineChart, ChartCard, CHART_COLORS } from "@/components/home/Charts";
+import { LineChart, ChartCard, Sparkline, CHART_COLORS } from "@/components/home/Charts";
 import { Button } from "@/components/ui/button";
 import { analytics as copy, connectors as names } from "@/lib/copy";
 import { errorMessage } from "@/lib/errors";
@@ -33,13 +33,12 @@ function fmt(n: number | undefined): string {
   return n.toLocaleString();
 }
 
-function MetricCard({ label, value }: { label: string; value: number | undefined }) {
-  return (
-    <div className="rounded-2xl border border-line bg-surface p-4 shadow-[var(--card-shadow)]">
-      <p className="text-meta text-subtle">{label}</p>
-      <p className={cn("mt-1 font-display text-h3 font-bold", value === undefined ? "text-subtle" : "text-ink")}>{fmt(value)}</p>
-    </div>
-  );
+/** Turn raw platform API errors (JSON blobs, scope names) into one short, readable line. Full text stays in the tooltip. */
+function friendlyError(platform: string, err: string): string {
+  if (platform === "linkedin" && /r_member_postAnalytics|ACCESS_DENIED|Community Management|partnerApi/i.test(err)) return copy.errLinkedinAccess;
+  if (platform === "tiktok" && /video\.list|scope_not_authorized|did not authorize/i.test(err)) return copy.errTiktokAccess;
+  const clean = err.replace(/\(?\{[\s\S]*\}\)?/g, "").replace(/\s+/g, " ").trim();
+  return clean ? (clean.length > 140 ? `${clean.slice(0, 140)}…` : clean) : copy.errGeneric;
 }
 
 type AccountAction = "connect" | "reconnect" | "allow_analytics" | null;
@@ -185,156 +184,187 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
 
   const t = overview?.totals ?? {};
   const hasTotals = Object.keys(t).length > 0;
-  const chartSeries = [
-    { key: "reach", label: copy.metricReach, color: CHART_COLORS.blue, values: (series ?? []).map((p) => p.reach ?? 0) },
-    { key: "views", label: copy.metricViews, color: CHART_COLORS.green, values: (series ?? []).map((p) => p.views ?? 0) },
-    { key: "likes", label: copy.metricLikes, color: CHART_COLORS.violet, values: (series ?? []).map((p) => p.likes ?? 0) },
-    { key: "growth", label: copy.metricGrowth, color: CHART_COLORS.amber, values: (series ?? []).map((p) => p.followersDelta ?? 0) },
+  const pts = series ?? [];
+  const labels = pts.map((p) => p.day.slice(5));
+  const allSeries = [
+    { key: "views", label: copy.metricViews, color: CHART_COLORS.green, values: pts.map((p) => p.views ?? 0) },
+    { key: "reach", label: copy.metricReach, color: CHART_COLORS.blue, values: pts.map((p) => p.reach ?? 0) },
+    { key: "likes", label: copy.metricLikes, color: CHART_COLORS.violet, values: pts.map((p) => p.likes ?? 0) },
+    { key: "growth", label: copy.metricGrowth, color: CHART_COLORS.amber, values: pts.map((p) => p.followersDelta ?? 0) },
   ];
-  const labels = (series ?? []).map((p) => p.day.slice(5));
+  // Only chart lines that have real data — empty lines are just noise.
+  const chartSeries = allSeries.filter((s) => s.values.some((v) => v !== 0));
   const platforms = overview?.platforms ?? [];
   const accountRows = (connections ?? []).filter((c) => c.configured || c.connected);
   const filterPlatforms = accountRows.filter((c) => c.connected && c.status !== "expired" && SYNC_PLATFORMS.has(c.platform));
-  const comparePlatforms = platforms.filter((p) => Object.keys(p.totals).length > 0);
-  const compareKeys = (["reach", "views", "impressions", "likes", "comments", "shares", "followers"] as const).filter(
-    (k) => comparePlatforms.filter((p) => p.totals[k] !== undefined).length >= 2,
-  );
   const TitleTag = embedded ? "h2" : "h1";
   const hasYoutube = platforms.some((p) => p.platform === "youtube");
 
+  // Four headline numbers, only the ones a platform actually reports.
+  const kpis = [
+    { key: "views", label: copy.metricViews, value: t.views ?? t.impressions, spark: allSeries[0] },
+    { key: "reach", label: copy.metricReach, value: t.reach, spark: allSeries[1] },
+    { key: "likes", label: copy.metricLikes, value: t.likes, spark: allSeries[2] },
+    { key: "followers", label: hasYoutube ? copy.metricSubscribers : copy.metricFollowers, value: t.followers, spark: allSeries[3] },
+  ].filter((k) => k.value !== undefined);
+
+  const byPlatform = platforms
+    .map((p) => ({ platform: p.platform, value: p.totals.views ?? p.totals.impressions ?? 0 }))
+    .filter((p) => p.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const byPlatformMax = Math.max(1, ...byPlatform.map((p) => p.value));
+
+  const top = [...(content ?? [])]
+    .map((row) => ({ row, v: row.views ?? row.impressions ?? 0 }))
+    .sort((a, b) => b.v - a.v)
+    .slice(0, 5);
+  const topMax = Math.max(1, ...top.map((x) => x.v));
+
   return (
-    <div id="analytics" className="scroll-mt-24 flex flex-col gap-6">
+    <div id="analytics" className="scroll-mt-24 flex flex-col gap-5">
+      {/* Header: title, sync state, range + refresh in one row */}
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <TitleTag className={cn("font-display font-bold", embedded ? "text-h3" : "text-h2")}>{copy.title}</TitleTag>
-          <p className="text-meta text-subtle">{copy.subtitle}</p>
           <p className={cn("mt-1 text-meta", liveBusy ? "text-ecto-ink" : "text-subtle")}>
             {liveBusy ? copy.liveUpdating : lastSync ? copy.updated(timeAgo(lastSync)) : copy.neverSynced}
           </p>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={liveBusy || !canSync.length}>
-          <RefreshCw aria-hidden className={cn("size-4", liveBusy && "animate-spin")} strokeWidth={1.75} />
-          {liveBusy ? copy.refreshing : copy.refresh}
-        </Button>
-      </div>
-
-      {error ? <p className="text-meta text-danger">{error}</p> : null}
-
-      {/* One accounts block: status, metrics, reconnect — not repeated below */}
-      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <h2 className="font-display text-h3 font-bold">{copy.accountsTitle}</h2>
-        <p className="mt-1 text-meta text-subtle">{copy.accountsHint}</p>
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {accountRows.map((c) => {
-            const syncRow = (sync ?? []).find((s) => s.platform === c.platform);
-            const st = accountStatus(c, syncRow);
-            const who = c.username ? `@${c.username}` : c.name;
-            const action = accountAction(c, syncRow);
-            const needsAction = action !== null;
-            const totals = totalsByPlatform.get(c.platform);
-            const err = syncRow?.lastError;
-            const lastOk = syncRow?.lastSuccessAt;
-            const body =
-              action === "connect"
-                ? copy.connectBody(names.names[c.platform])
-                : action === "reconnect"
-                  ? copy.reconnectBody(names.names[c.platform])
-                  : action === "allow_analytics"
-                    ? err || copy.analyticsBody(names.names[c.platform])
-                    : st.label;
-            const cta =
-              action === "connect" ? copy.connect : action === "reconnect" ? copy.reconnect : action === "allow_analytics" ? copy.allowAnalytics : null;
-            return (
-              <li
-                key={c.platform}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-lg bg-surface-muted p-0.5" role="group" aria-label="Range">
+            {RANGES.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setRange(r.id)}
+                aria-pressed={range === r.id}
                 className={cn(
-                  "flex min-h-[10rem] flex-col gap-2 rounded-xl border bg-surface-muted/40 p-3",
-                  needsAction ? "border-amber-500/40" : "border-line",
+                  "rounded-md px-2.5 py-1 text-meta font-semibold transition-colors",
+                  range === r.id ? "bg-ecto/25 text-ecto-ink" : "text-subtle hover:text-ink",
                 )}
               >
-                <div className="flex items-start gap-2.5">
-                  <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-ink">{names.names[c.platform]}</p>
-                    <p className="truncate text-meta text-subtle">{c.connected && c.status !== "expired" ? who || names.names[c.platform] : copy.statusOffline}</p>
-                  </div>
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={liveBusy || !canSync.length}>
+            <RefreshCw aria-hidden className={cn("size-4", liveBusy && "animate-spin")} strokeWidth={1.75} />
+            {liveBusy ? copy.refreshing : copy.refresh}
+          </Button>
+        </div>
+      </div>
+
+      {error ? <p className="break-words text-meta text-danger [overflow-wrap:anywhere]">{error}</p> : null}
+
+      {/* Accounts: compact, one line of status each */}
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {accountRows.map((c) => {
+          const syncRow = (sync ?? []).find((s) => s.platform === c.platform);
+          const st = accountStatus(c, syncRow);
+          const action = accountAction(c, syncRow);
+          const name = names.names[c.platform];
+          const who = c.connected && c.status !== "expired" ? (c.username ? `@${c.username}` : c.name) || name : copy.statusOffline;
+          const rawErr = syncRow?.lastError ?? undefined;
+          const message =
+            action === "connect"
+              ? copy.connectBody(name)
+              : action === "reconnect"
+                ? copy.reconnectBody(name)
+                : rawErr
+                  ? friendlyError(c.platform, rawErr)
+                  : action === "allow_analytics"
+                    ? copy.analyticsBody(name)
+                    : null;
+          const isError = !!rawErr && action !== "connect" && action !== "reconnect";
+          const live = st.tone === "ok" && !isError;
+          const totals = totalsByPlatform.get(c.platform);
+          const views = totals?.views ?? totals?.impressions;
+          const cta =
+            action === "connect" ? copy.connect : action === "reconnect" ? copy.reconnect : action === "allow_analytics" ? copy.allowAnalytics : null;
+          return (
+            <li
+              key={c.platform}
+              className={cn(
+                "flex min-w-0 flex-col gap-2 rounded-2xl border bg-surface p-4 shadow-[var(--card-shadow)]",
+                isError || action ? "border-amber-500/40" : "border-line",
+              )}
+            >
+              <div className="flex items-center gap-2.5">
+                <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-semibold text-ink">{name}</p>
+                  <p className="truncate text-meta text-subtle">{who}</p>
                 </div>
-                <p
+                <span
                   className={cn(
-                    "text-[0.75rem] font-semibold leading-snug",
-                    st.tone === "ok" ? "text-ecto-ink" : st.tone === "warn" ? "text-amber-700" : "text-subtle",
+                    "inline-flex shrink-0 items-center gap-1.5 text-[0.75rem] font-semibold",
+                    live ? "text-ecto-ink" : action || isError ? "text-amber-600" : "text-subtle",
                   )}
                 >
-                  {body}
+                  <span className={cn("size-2 rounded-full", live ? "bg-ecto" : action || isError ? "bg-amber-500" : "bg-subtle/50")} aria-hidden />
+                  {live ? copy.statusReady : action === "connect" ? copy.statusOffline : copy.statusNeedsAccess}
+                </span>
+              </div>
+              {message ? (
+                <p
+                  title={rawErr}
+                  className="line-clamp-3 break-words text-[0.8125rem] leading-snug text-subtle [overflow-wrap:anywhere]"
+                >
+                  {message}
                 </p>
-                {totals && Object.keys(totals).length > 0 ? (
-                  <p className="text-meta text-subtle">
-                    {copy.metricReach}: {fmt(totals.reach)} · {copy.metricViews}: {fmt(totals.views)} · {copy.metricLikes}: {fmt(totals.likes)}
-                    {totals.followers !== undefined ? ` · ${c.platform === "youtube" ? copy.metricSubscribers : copy.metricFollowers}: ${fmt(totals.followers)}` : ""}
-                  </p>
-                ) : null}
-                {lastOk && !needsAction ? (
-                  <p className="text-[0.7rem] text-subtle">{copy.accountSynced(timeAgo(lastOk))}</p>
-                ) : null}
-                {syncRow?.reportingStartDay && syncRow.reportingEndDay && !needsAction ? (
-                  <p className="text-[0.7rem] text-subtle">
-                    {copy.reportingWindow(syncRow.reportingStartDay, syncRow.reportingEndDay)}
-                  </p>
-                ) : null}
-                {err && action !== "allow_analytics" && action !== "reconnect" ? (
-                  <p className="text-[0.75rem] text-danger">{err}</p>
-                ) : null}
-                <div className="mt-auto">
-                  {cta ? (
-                    <Button size="sm" className="w-full" onClick={() => void startOAuth(c.platform as SyncPlatform)} disabled={busy}>
-                      {cta}
-                    </Button>
+              ) : live ? (
+                <p className="text-[0.8125rem] text-subtle">
+                  {views !== undefined ? (
+                    <>
+                      <span className="font-semibold text-ink tabular-nums">{fmt(views)}</span> {copy.metricViews.toLowerCase()}
+                      {totals?.followers !== undefined ? (
+                        <>
+                          {" · "}
+                          <span className="font-semibold text-ink tabular-nums">{fmt(totals.followers)}</span>{" "}
+                          {(c.platform === "youtube" ? copy.metricSubscribers : copy.metricFollowers).toLowerCase()}
+                        </>
+                      ) : null}
+                    </>
+                  ) : syncRow?.lastSuccessAt ? (
+                    copy.accountSynced(timeAgo(syncRow.lastSuccessAt))
                   ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <div className="flex flex-wrap gap-2">
-        {RANGES.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            onClick={() => setRange(r.id)}
-            className={cn(
-              "rounded-md px-3 py-1.5 text-meta font-semibold",
-              range === r.id ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle hover:text-ink",
-            )}
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
+                </p>
+              ) : null}
+              {cta ? (
+                <Button size="sm" variant={action === "connect" ? "default" : "secondary"} className="mt-auto w-full" onClick={() => void startOAuth(c.platform as SyncPlatform)} disabled={busy}>
+                  {cta}
+                </Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
 
       {!hasTotals ? <p className="text-meta text-subtle">{copy.noSnapshotsYet}</p> : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        <MetricCard label={copy.metricReach} value={t.reach} />
-        <MetricCard label={copy.metricViews} value={t.views} />
-        <MetricCard label={copy.metricImpressions} value={t.impressions} />
-        <MetricCard label={copy.metricLikes} value={t.likes} />
-        <MetricCard label={copy.metricComments} value={t.comments} />
-        <MetricCard label={copy.metricShares} value={t.shares} />
-        <MetricCard label={copy.metricClicks} value={t.clicks} />
-        <MetricCard label={hasYoutube ? copy.metricSubscribers : copy.metricFollowers} value={t.followers} />
-        <MetricCard label={copy.metricGrowth} value={t.followersDelta} />
-        <MetricCard label={copy.metricProfile} value={t.profileViews} />
-        <MetricCard label={copy.metricWatch} value={t.watchTimeSec !== undefined ? Math.round(t.watchTimeSec / 60) : undefined} />
-      </div>
+      {/* Headline numbers with a sparkline each */}
+      {kpis.length ? (
+        <div className={cn("grid gap-3 sm:grid-cols-2", kpis.length >= 4 ? "lg:grid-cols-4" : kpis.length === 3 ? "lg:grid-cols-3" : "")}>
+          {kpis.map((k) => (
+            <div key={k.key} className="rounded-2xl border border-line bg-surface p-4 shadow-[var(--card-shadow)]">
+              <p className="flex items-center gap-1.5 text-meta text-subtle">
+                <span className="size-2 rounded-full" style={{ background: k.spark.color }} aria-hidden />
+                {k.label}
+              </p>
+              <p className="mt-1 font-display text-h3 font-bold text-ink tabular-nums">{fmt(k.value)}</p>
+              {k.spark.values.some((v) => v !== 0) ? <Sparkline values={k.spark.values} color={k.spark.color} className="mt-2" /> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
 
+      {/* Main trend */}
       <ChartCard
         title={copy.growthTitle}
         description={copy.growthDesc}
         action={
           filterPlatforms.length > 1 ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap justify-end gap-1.5">
               <button
                 type="button"
                 onClick={() => setPlatform(undefined)}
@@ -347,83 +377,89 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                   key={c.platform}
                   type="button"
                   onClick={() => setPlatform(c.platform)}
+                  aria-label={names.names[c.platform]}
+                  title={names.names[c.platform]}
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[0.75rem] font-semibold",
-                    platform === c.platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle",
+                    "inline-flex items-center rounded-md px-2 py-1",
+                    platform === c.platform ? "bg-ecto/25" : "bg-surface-muted opacity-70 hover:opacity-100",
                   )}
                 >
-                  <PlatformIcon platform={c.platform} brand className="size-3" />
-                  {names.names[c.platform]}
+                  <PlatformIcon platform={c.platform} brand className="size-4" />
                 </button>
               ))}
             </div>
           ) : undefined
         }
       >
-        <LineChart labels={labels} series={chartSeries} height={240} ariaLabel={copy.growthTitle} />
+        {chartSeries.length ? (
+          <LineChart labels={labels} series={chartSeries} height={260} ariaLabel={copy.growthTitle} format={(n) => n.toLocaleString()} />
+        ) : (
+          <p className="py-16 text-center text-meta text-subtle">{copy.noSnapshotsYet}</p>
+        )}
       </ChartCard>
 
-      <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-        <h2 className="font-display text-h3 font-bold">{copy.contentTitle}</h2>
-        {!content?.length ? (
-          <p className="mt-2 text-meta text-subtle">{copy.contentEmpty}</p>
-        ) : (
-          <ul className="mt-3 divide-y divide-line">
-            {content.map((row) => (
-              <li key={row._id} className="flex flex-wrap items-center gap-3 py-3">
-                <PlatformIcon platform={row.platform} brand className="size-4 shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-ink">{row.title || row.caption || names.names[row.platform]}</p>
-                  <p className="text-meta text-subtle">
-                    {copy.metricReach}: {fmt(row.reach)} · {copy.metricViews}: {fmt(row.views ?? row.impressions)} · {copy.metricLikes}: {fmt(row.likes)}
-                  </p>
-                </div>
-                {row.url ? (
-                  <a href={row.url} target="_blank" rel="noopener noreferrer" className="text-meta font-semibold text-ecto-ink hover:underline">
-                    View
-                  </a>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {/* Two simple visuals side by side: where views come from, and what performed best */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        {byPlatform.length ? (
+          <ChartCard title={copy.byPlatformTitle} description={copy.byPlatformDesc}>
+            <ul className="flex flex-col gap-3">
+              {byPlatform.map((p) => (
+                <li key={p.platform} className="flex items-center gap-3">
+                  <PlatformIcon platform={p.platform} brand className="size-5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-1 flex justify-between gap-2 text-meta">
+                      <span className="font-semibold text-ink">{names.names[p.platform]}</span>
+                      <span className="tabular-nums text-subtle">{fmt(p.value)}</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
+                      <div className="necro-grow-x h-full rounded-full bg-ecto" style={{ width: `${(p.value / byPlatformMax) * 100}%` }} />
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </ChartCard>
+        ) : null}
 
-      {comparePlatforms.length >= 2 ? (
-        <section className="rounded-2xl border border-line bg-surface p-5 shadow-[var(--card-shadow)]">
-          <h2 className="font-display text-h3 font-bold">{copy.compareTitle}</h2>
-          {compareKeys.length < 1 ? (
-            <p className="mt-2 text-meta text-subtle">{copy.compareEmpty}</p>
+        <ChartCard title={copy.contentTitle} className={byPlatform.length ? undefined : "lg:col-span-2"}>
+          {!top.length ? (
+            <p className="text-meta text-subtle">{copy.contentEmpty}</p>
           ) : (
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[20rem] text-left text-meta">
-                <thead>
-                  <tr className="border-b border-line text-subtle">
-                    <th className="py-2 pr-3 font-semibold">Platform</th>
-                    {compareKeys.map((k) => (
-                      <th key={k} className="py-2 pr-3 font-semibold">
-                        {k}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {comparePlatforms.map((p) => (
-                    <tr key={p.platform} className="border-b border-line/60">
-                      <td className="py-2 pr-3 font-semibold">{names.names[p.platform]}</td>
-                      {compareKeys.map((k) => (
-                        <td key={k} className="py-2 pr-3">
-                          {fmt(p.totals[k])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ol className="flex flex-col gap-3">
+              {top.map(({ row, v }, i) => {
+                const title = row.title || row.caption || names.names[row.platform];
+                const inner = (
+                  <>
+                    <div className="mb-1 flex items-center gap-2 text-meta">
+                      <span className="w-4 shrink-0 text-subtle tabular-nums">{i + 1}</span>
+                      <PlatformIcon platform={row.platform} brand className="size-4 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-semibold text-ink">{title}</span>
+                      <span className="shrink-0 tabular-nums text-subtle">
+                        {fmt(v)}
+                        {row.likes !== undefined ? ` · ♥ ${fmt(row.likes)}` : ""}
+                      </span>
+                    </div>
+                    <div className="ml-6 h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                      <div className="h-full rounded-full necro-grow-x bg-[#60A5FA]" style={{ width: `${(v / topMax) * 100}%` }} />
+                    </div>
+                  </>
+                );
+                return (
+                  <li key={row._id}>
+                    {row.url ? (
+                      <a href={row.url} target="_blank" rel="noopener noreferrer" className="block rounded-md hover:opacity-80">
+                        {inner}
+                      </a>
+                    ) : (
+                      inner
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
           )}
-        </section>
-      ) : null}
+        </ChartCard>
+      </div>
     </div>
   );
 }

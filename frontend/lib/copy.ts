@@ -890,6 +890,12 @@ export const analytics = {
   compareEmpty: "Connect at least two of your platforms with compatible metrics to compare.",
   allPlatforms: "All",
   syncError: "Sync error",
+  byPlatformTitle: "Views by platform",
+  byPlatformDesc: "Where your views come from",
+  errLinkedinAccess: "LinkedIn hasn’t approved post analytics for this app yet (Community Management API). Posting still works.",
+  errTiktokAccess: "TikTok didn’t share video stats. Add video.list to your TikTok app, then allow analytics again.",
+  errGeneric: "Couldn’t read analytics from this account. Try Refresh live.",
+  statusNeedsAccess: "Needs access",
 } as const;
 
 export const tabs = {
