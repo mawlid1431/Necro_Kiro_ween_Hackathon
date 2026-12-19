@@ -166,6 +166,8 @@ export async function postView(ctx: QueryCtx | MutationCtx, rows: Doc<"publishes
       status: r.status,
       liveUrl: r.url ?? null,
       error: r.error ?? null,
+      // Not a block: tell the user this reason (same video already on that account, TikTok audience before approval).
+      warning: r.note?.startsWith("Warning: ") && r.status !== "posted" ? r.note.slice(9) : null,
       postedAt: r.status === "posted" && r.finishedAt ? zoned(r.finishedAt) : null,
     })),
   };

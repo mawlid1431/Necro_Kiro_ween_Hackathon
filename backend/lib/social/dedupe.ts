@@ -32,6 +32,17 @@ export const articleKey = (itemId: string, platform: SocialPlatform) => `a:${pla
 export const manualKey = (platform: SocialPlatform, text: string, imageId?: string) =>
   `m:${platform}:${imageId ?? "-"}:${hash64(normalizeCaption(text))}`;
 
+/** Every manual key for this video on this platform, whatever the caption: `m:<platform>:<video>:`. */
+export const videoKeyPrefix = (platform: SocialPlatform, video: string) => `m:${platform}:${video}:`;
+
+/** What to tell the user when the same video already went (or is going) to that account with another caption. */
+export function sameVideoMessage(platformName: string, row: { status: PublishStatus; at?: number; createdAt: number }, fmt: (ms: number) => string): string {
+  const when = fmt(row.at ?? row.createdAt);
+  if (row.status === "posted") return `Your video is already posted to this ${platformName} account (${when}). Posting the same video again to one account can look like spam to ${platformName}; check that you meant to.`;
+  if (row.status === "posting") return `This video is already going out to your ${platformName} account.`;
+  return `This video is already scheduled for your ${platformName} account (${when}). Check that you meant to post it twice.`;
+}
+
 /** What to tell the user when the same post already exists. */
 export function duplicateMessage(platformName: string, row: { status: PublishStatus; at?: number; createdAt: number }, fmt: (ms: number) => string): string {
   const when = fmt(row.at ?? row.createdAt);

@@ -416,3 +416,18 @@ describe("styled captions on the calendar", () => {
     expect(() => JSON.parse(JSON.stringify(row.itemTitle))).not.toThrow();
   });
 });
+
+describe("same video to one account: a warning, not a block", () => {
+  it("schedules it again with a new caption, and says the video is already scheduled there", async () => {
+    const { t, alice, aliceId } = await setup();
+    await connectInstagram(t, aliceId);
+    const video = await upload(t, aliceId, "video/mp4");
+    const at = Date.now() + 2 * HOUR;
+    const [first] = await alice.mutation(api.social.composePost, { caption: "First caption", platforms: ["instagram"], storageId: video, at });
+    expect(first.warning).toBeUndefined();
+    const [second] = await alice.mutation(api.social.composePost, { caption: "A brand new caption from the AI", platforms: ["instagram"], storageId: video, at: at + HOUR });
+    expect(second.warning).toMatch(/already scheduled for your Instagram account/);
+    const row = await t.run((ctx) => ctx.db.get(second.publishId));
+    expect(row).toMatchObject({ status: "scheduled", note: expect.stringMatching(/^Warning: /) });
+  });
+});

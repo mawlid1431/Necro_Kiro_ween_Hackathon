@@ -8,7 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, mediaId, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { canReadAnalytics as scopeAllowsAnalytics } from "../lib/analytics/scopes";
-import { analyticsAvailable, credsFor, mergeScopes, youtubeCanUpload } from "../lib/social/providers";
+import { analyticsAvailable, credsFor, mergeScopes, tiktokAudienceError, youtubeCanUpload } from "../lib/social/providers";
 import {
   ARTICLE_PLATFORMS,
   cleanYouTubeTags,
@@ -36,7 +36,7 @@ import {
   type YouTubeOptions,
 } from "../lib/social/post";
 import { internal } from "./_generated/api";
-import { articleKey, duplicateMessage, isBlocking, manualKey } from "../lib/social/dedupe";
+import { articleKey, duplicateMessage, isBlocking, manualKey, sameVideoMessage, videoKeyPrefix } from "../lib/social/dedupe";
 import { recordShared } from "./circle";
 import { editableError } from "../lib/social/postStatus";
 import { clip } from "../lib/text";
@@ -58,6 +58,16 @@ const fmtWhen = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace(
 /** A row with the same content that is going out, waiting or posted (cancelled and failed rows do not count). */
 async function blockingDuplicate(ctx: { db: import("./_generated/server").QueryCtx["db"] }, userId: Id<"users">, key: string, except?: Id<"publishes">) {
   const rows = await ctx.db.query("publishes").withIndex("by_user_key", (q) => q.eq("userId", userId).eq("contentKey", key)).take(50);
+  return rows.find((r) => r._id !== except && isBlocking(r.status)) ?? null;
+}
+
+/** A post of the same video on the same platform (any caption) that is waiting, going out or posted. */
+async function blockingSameVideo(ctx: { db: import("./_generated/server").QueryCtx["db"] }, userId: Id<"users">, platform: SocialPlatform, video: string, except?: Id<"publishes">) {
+  const prefix = videoKeyPrefix(platform, video);
+  const rows = await ctx.db
+    .query("publishes")
+    .withIndex("by_user_key", (q) => q.eq("userId", userId).gte("contentKey", prefix).lt("contentKey", prefix + "\uffff"))
+    .take(50);
   return rows.find((r) => r._id !== except && isBlocking(r.status)) ?? null;
 }
 
@@ -862,6 +872,21 @@ export async function composeFor(
     // The image is identified by its content (SHA-256) when known, so a re-upload of the same picture still matches.
     const keys = new Map(chosen.map((p) => [p, manualKey(p, text, upload?.contentHash ?? upload?._id)] as const));
     for (const p of chosen) await refuseDuplicate(ctx, user._id, keys.get(p)!, p);
+    // Warnings, not blocks: the user sees why and decides.
+    // The same video already on that account with another caption (an AI may write a new caption each time).
+    const warnings = new Map<SocialPlatform, string>();
+    for (const p of chosen) {
+      const w: string[] = [];
+      if (video && upload) {
+        const same = await blockingSameVideo(ctx, user._id, p, upload.contentHash ?? upload._id);
+        if (same) w.push(sameVideoMessage(PLATFORM_NAMES[p], same, fmtWhen));
+      }
+      if (p === "tiktok" && tk) {
+        const audience = tiktokAudienceError(tk.privacyLevel);
+        if (audience) w.push(audience);
+      }
+      if (w.length) warnings.set(p, w.join(" "));
+    }
 
     const modes = new Map<SocialPlatform, "auto" | "reminder">();
     for (const platform of chosen) {
@@ -882,7 +907,7 @@ export async function composeFor(
       }
     }
 
-    const results: { platform: SocialPlatform; mode: "auto" | "reminder"; publishId: Id<"publishes"> }[] = [];
+    const results: { platform: SocialPlatform; mode: "auto" | "reminder"; publishId: Id<"publishes">; warning?: string }[] = [];
     let groupId = extra.groupId;
     for (const platform of chosen) {
       const mode = modes.get(platform)!;
@@ -904,13 +929,14 @@ export async function composeFor(
         ...(extra.idemKey ? { idemKey: extra.idemKey } : {}),
         ...(extra.itemId ? { itemId: extra.itemId } : {}),
         ...(extra.draftId ? { draftId: extra.draftId } : {}),
+        ...(warnings.get(platform) ? { note: `Warning: ${warnings.get(platform)}` } : {}),
       });
       groupId ??= publishId; // the rows of one call share the first row's id: the post's id in the MCP tools
       const jobId = at === undefined
         ? await ctx.scheduler.runAfter(0, internal.socialNode.runScheduled, { publishId })
         : await ctx.scheduler.runAt(at, internal.socialNode.runScheduled, { publishId });
       await ctx.db.patch(publishId, { jobId, groupId });
-      results.push({ platform, mode, publishId });
+      results.push({ platform, mode, publishId, ...(warnings.get(platform) ? { warning: warnings.get(platform) } : {}) });
     }
     return results;
   }
