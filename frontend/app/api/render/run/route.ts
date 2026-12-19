@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { api } from "@backend/convex/_generated/api";
 import type { Id } from "@backend/convex/_generated/dataModel";
-import { folderFor, uploadAsset, cloudinaryConfig } from "@backend/lib/media/cloudinary";
+import { folderFor } from "@backend/lib/media/cloudinary";
+import { anyStore, uploadWithFallback } from "@backend/lib/media/store";
 import { convexServer, serverSecret } from "@/lib/server/convex";
 import { renderRecipeToMp4 } from "@/lib/server/renderRecipe";
 
@@ -45,17 +46,18 @@ export async function POST(req: Request): Promise<Response> {
   try {
     await convex.mutation(api.mcpVideoRender.workerMark, { secret, renderId: row._id, status: "rendering" });
     const { bytes, recipe, durationSec } = renderRecipeToMp4(JSON.parse(row.recipe));
-    const cfg = cloudinaryConfig();
-    if (!cfg) throw new Error("Cloudinary is not configured on the website.");
-    const publicId = `${folderFor(row.userId)}/render_${row._id}`;
-    const asset = await uploadAsset(cfg, new Blob([Buffer.from(bytes)], { type: "video/mp4" }), { resourceType: "video", publicId });
+    if (!anyStore()) throw new Error("No media store (Cloudinary or ImageKit) is configured on the website.");
+    const base = `${folderFor(row.userId)}/render_${row._id}`;
+    // Cloudinary first; ImageKit when Cloudinary can't take it (needs IMAGEKIT_* on the website too).
+    const asset = await uploadWithFallback(new Blob([Buffer.from(bytes)], { type: "video/mp4" }), { resourceType: "video", base, contentType: "video/mp4" });
     const stored = await convex.action(api.mcpVideoRenderNode.storeRendered, {
       secret,
       userId: row.userId,
       keyId: row.keyId,
       renderId: row._id,
-      publicId: asset.publicId,
+      publicId: asset.provider === "imagekit" ? `${base}.mp4` : asset.publicId,
       url: asset.url,
+      ...(asset.provider === "imagekit" ? { provider: "imagekit" as const } : {}),
       bytes: asset.bytes,
       width: recipe.width,
       height: recipe.height,

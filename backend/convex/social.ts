@@ -42,7 +42,8 @@ import { editableError } from "../lib/social/postStatus";
 import { clip } from "../lib/text";
 import { afterUpload, factsOf, mediaRow, mediaUrl, ownedMedia, releaseLater, reuseInsteadOf, underDailyUploads, type MediaId } from "./media";
 import { checkPost } from "../lib/quality/check";
-import { cloudinaryConfig, cloudinaryExpected } from "../lib/media/cloudinary";
+import { cloudinaryExpected } from "../lib/media/cloudinary";
+import { anyStore } from "../lib/media/store";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
 export const PUBLISHES_PER_HOUR_PER_USER = 30;
@@ -737,8 +738,8 @@ export const generateUploadUrl = mutation({
   handler: async (ctx) => {
     const user = await requireUser(ctx);
     // Production APP_URL without Cloudinary would park binaries in Convex forever — refuse that path.
-    if (cloudinaryExpected() && !cloudinaryConfig()) {
-      fail("NOT_CONFIGURED", "Cloudinary is not configured. Post media cannot be uploaded via Convex storage on this deployment.");
+    if (cloudinaryExpected() && !anyStore()) {
+      fail("NOT_CONFIGURED", "No media store (Cloudinary or ImageKit) is configured. Post media cannot be uploaded via Convex storage on this deployment.");
     }
     await underDailyUploads(ctx, user._id);
     return await ctx.storage.generateUploadUrl();

@@ -5,6 +5,7 @@ import { createHmac } from "node:crypto";
 import { v } from "convex/values";
 import { action, internalAction } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { readBack } from "../lib/media/store";
 import { folderFor } from "../lib/media/cloudinary";
 import { mcpKeyId } from "./mcpWrite";
 
@@ -63,6 +64,7 @@ export const storeRendered = action({
     renderId: v.id("videoRenders"),
     publicId: v.string(),
     url: v.string(),
+    provider: v.optional(v.literal("imagekit")), // the render worker fell back to ImageKit
     bytes: v.number(),
     width: v.number(),
     height: v.number(),
@@ -72,12 +74,19 @@ export const storeRendered = action({
     await ctx.runQuery(api.mcpWrite.assertWriteKey, { secret: a.secret, userId: a.userId, keyId: a.keyId });
     const row = await ctx.runQuery(internal.mcpVideoRender.get, { renderId: a.renderId });
     if (!row || row.userId !== a.userId) throw new Error("Unknown render.");
-    if (!a.publicId.startsWith(`${folderFor(a.userId)}/`)) throw new Error("Bad publicId.");
+    if (!a.publicId.startsWith(`${folderFor(a.userId)}/`) || a.publicId.includes("..")) throw new Error("Bad publicId.");
+    // ImageKit renders send their path; Necro reads the file back and keeps ImageKit's own id for the delete later.
+    let stored = { publicId: a.publicId, url: a.url };
+    if (a.provider === "imagekit") {
+      const asset = await readBack("imagekit", { publicId: a.publicId, resourceType: "video" });
+      if (!asset) throw new Error("The render did not arrive on ImageKit.");
+      stored = { publicId: asset.publicId, url: asset.url };
+    }
     const mediaId = await ctx.runMutation(internal.media.registerCloud, {
       userId: a.userId,
       contentType: "video/mp4",
       size: a.bytes,
-      cloud: { publicId: a.publicId, url: a.url, resourceType: "video" },
+      cloud: { publicId: stored.publicId, url: stored.url, resourceType: "video", ...(a.provider ? { provider: a.provider } : {}) },
       format: "mp4",
       facts: {
         width: a.width,

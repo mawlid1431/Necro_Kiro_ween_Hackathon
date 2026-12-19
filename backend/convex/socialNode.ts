@@ -10,7 +10,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, socialPlatform } from "./schema";
 import { factsOf, mediaBlob } from "./media";
-import { cloudinaryMp4Url } from "../lib/media/cloudinary";
+import { mp4RenditionUrl } from "../lib/media/store";
 import { inspectMp4, type MediaFacts } from "../lib/media/mp4";
 import { checkPost } from "../lib/quality/check";
 import { fail } from "./lib/auth";
@@ -486,7 +486,7 @@ async function readFacts(blob: Blob): Promise<MediaFacts | undefined> {
  * Otherwise ask the Next.js server (which has ffmpeg) to transcode the bytes.
  */
 async function mp4FromWebm(upload: { cloud?: { url: string } } | null, blob: Blob): Promise<Blob> {
-  const fromCloud = upload?.cloud?.url ? cloudinaryMp4Url(upload.cloud.url) : null;
+  const fromCloud = upload?.cloud?.url ? mp4RenditionUrl(upload.cloud.url) : null;
   if (fromCloud) {
     const res = await fetch(fromCloud, { signal: AbortSignal.timeout(8 * 60_000) });
     if (!res.ok) throw new SocialError("PLATFORM", `Could not convert the WebM to MP4 (HTTP ${res.status}).`);

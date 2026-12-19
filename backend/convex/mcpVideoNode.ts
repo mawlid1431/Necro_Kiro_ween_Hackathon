@@ -14,7 +14,8 @@ import { action } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { mcpKeyId } from "./mcpWrite";
 import { factsFromCloud, storeMedia } from "./mediaNode";
-import { browserUpload, cloudinaryConfig, destroyAsset, folderFor, getAsset } from "../lib/media/cloudinary";
+import { folderFor } from "../lib/media/cloudinary";
+import { anyStore, cloudField, discard, providerOfUploadId, readBack, ticketsFor, type Ticket } from "../lib/media/store";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
 import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
 import { directDownloadUrl } from "../lib/media/shareLinks";
@@ -27,7 +28,6 @@ const PAGE = 8;
 /** Content types a file server may send for a video file besides the video types themselves. */
 const GENERIC_TYPES = new Set(["application/octet-stream", "binary/octet-stream", "application/binary"]);
 const TYPE_OF: Record<string, string> = { mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
-const randomName = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
 
 type Result = Record<string, unknown> & { videoId: string };
 
@@ -165,13 +165,13 @@ export const videoUploadTicket = action({
   handler: async (
     ctx,
     a,
-  ): Promise<{ url: string; fields: Record<string, string>; publicId: string; resourceType: "video"; host: string } | null> => {
+  ): Promise<(Ticket & { resourceType: "video"; host: string; fallback?: Ticket & { host: string } }) | null> => {
     await ctx.runMutation(api.mcpVideo.startUrlUpload, a);
-    const cfg = cloudinaryConfig();
-    if (!cfg) return null;
-    const publicId = `${folderFor(a.userId)}/${randomName()}`;
-    const ticket = await browserUpload(cfg, { resourceType: "video", publicId });
-    return { ...ticket, publicId, resourceType: "video", host: "api.cloudinary.com" };
+    const t = await ticketsFor({ userId: a.userId, resourceType: "video" });
+    if (!t) return null;
+    const hostOf = (x: Ticket) => new URL(x.url).hostname;
+    const { fallback, ...main } = t;
+    return { ...main, resourceType: "video", host: hostOf(main), ...(fallback ? { fallback: { ...fallback, host: hostOf(fallback) } } : {}) };
   },
 });
 
@@ -183,16 +183,17 @@ export const registerCloudVideo = action({
   args: { ...keyed, publicId: v.string() },
   handler: async (ctx, a): Promise<Result> => {
     const { keyLabel } = await ctx.runMutation(api.mcpVideo.startUrlUpload, { secret: a.secret, userId: a.userId, keyId: a.keyId });
-    const cfg = cloudinaryConfig();
-    if (!cfg) throw bad("Cloudinary is not configured.", "NOT_CONFIGURED");
+    if (!anyStore()) throw bad("No media store is configured.", "NOT_CONFIGURED");
     const publicId = a.publicId.trim();
-    if (!publicId.startsWith(`${folderFor(a.userId)}/`)) throw bad("That upload is not yours.", "NOT_FOUND");
-    const asset = await getAsset(cfg, { publicId, resourceType: "video" });
-    if (!asset) throw bad("The upload did not arrive on Cloudinary. POST the file to the signed uploadUrl, then call again.", "NOT_FOUND");
+    if (!publicId.startsWith(`${folderFor(a.userId)}/`) || publicId.includes("..")) throw bad("That upload is not yours.", "NOT_FOUND");
+    const provider = providerOfUploadId(publicId);
+    const asset = await readBack(provider, { publicId, resourceType: "video" });
+    if (!asset) throw bad("The upload did not arrive. POST the file to the signed uploadUrl (or its fallback), then call again with that publicId.", "NOT_FOUND");
+    const host = provider === "imagekit" ? "upload.imagekit.io" : "api.cloudinary.com";
     const format = (asset.meta.format ?? "").toLowerCase();
     const contentType = TYPE_OF[format];
     if (!contentType || !(VIDEO_TYPES as readonly string[]).includes(contentType) || asset.bytes > MAX_VIDEO_BYTES) {
-      await destroyAsset(cfg, asset).catch(() => {});
+      await discard(asset);
       throw bad(`Use an MP4, MOV or WebM video up to ${MAX_VIDEO_BYTES / 1_048_576} MB.`);
     }
     const type = contentType as VideoType;
@@ -215,18 +216,18 @@ export const registerCloudVideo = action({
     facts ??= factsFromCloud(asset.meta, format);
     const verdict = videoVerdict(type, facts);
     if (verdict.errors.length) {
-      await destroyAsset(cfg, asset).catch(() => {});
+      await discard(asset);
       throw bad(verdict.errors.join(" "));
     }
     const same = asset.etag ? await ctx.runMutation(internal.media.reuseSameFile, { userId: a.userId, contentHash: asset.etag }) : null;
     if (same) {
-      if (same.cloud?.publicId !== asset.publicId) await destroyAsset(cfg, asset).catch(() => {});
+      if (same.cloud?.publicId !== asset.publicId) await discard(asset);
       return await ctx.runMutation(internal.mcpVideo.registerFetched, {
         userId: a.userId,
         keyId: a.keyId,
         keyLabel,
         mediaId: same._id,
-        host: "api.cloudinary.com",
+        host,
       });
     }
     try {
@@ -234,7 +235,7 @@ export const registerCloudVideo = action({
         userId: a.userId,
         contentType: type,
         size: asset.bytes,
-        cloud: { publicId: asset.publicId, url: asset.url, resourceType: "video" },
+        cloud: cloudField(asset),
         format,
         contentHash: asset.etag,
         facts,
@@ -245,10 +246,10 @@ export const registerCloudVideo = action({
         keyId: a.keyId,
         keyLabel,
         mediaId: row._id,
-        host: "api.cloudinary.com",
+        host,
       });
     } catch (e) {
-      await destroyAsset(cfg, asset).catch(() => {});
+      await discard(asset);
       logFailure("upload_post_video:cloud", a.userId, messageOf(e));
       throw e;
     }

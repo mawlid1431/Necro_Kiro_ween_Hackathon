@@ -668,7 +668,7 @@ export function buildServer(ctx: ToolContext): McpServer {
     {
       title: "How much post media Necro keeps",
       description:
-        "How many images and videos Necro keeps for this user right now and how many MB, plus what is in their Cloudinary folder. " +
+        "How many images and videos Necro keeps for this user right now and how many MB, plus what is in their Cloudinary folder and their ImageKit folder (ImageKit is the fallback store when Cloudinary can't take a file). " +
         "Media is kept only while a post needs it (scheduled, posting, a reminder until 48 h after it was due, a failed post for 7 days, " +
         "a recent draft) and is deleted after posting.",
       inputSchema: {},
@@ -1015,7 +1015,7 @@ export function buildServer(ctx: ToolContext): McpServer {
         "D. Legacy storageId / cloudPublicId only if an earlier ticket already completed. Nothing is posted. Videos post to YouTube, TikTok, Instagram (as a Reel) and LinkedIn. WebM is converted to MP4 for Instagram and LinkedIn.",
       inputSchema: {
         storageId: z.string().min(1).max(64).optional().describe("Legacy: storageId from a Convex uploadUrl"),
-        cloudPublicId: z.string().min(1).max(200).optional().describe("Legacy: public_id from a completed Cloudinary ticket"),
+        cloudPublicId: z.string().min(1).max(200).optional().describe("Legacy: publicId from a completed upload ticket (Cloudinary, or its ImageKit fallback)"),
         videoUrl: z
           .string()
           .url()

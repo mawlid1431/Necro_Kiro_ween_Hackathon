@@ -42,7 +42,12 @@ export const OFFLOAD_RETRY_AFTER_MS = 30 * 60_000;
 /** A Cloudinary delete not confirmed after this long is retried by the cleanup cron (its own retries span ~15 minutes). */
 export const CLEANUP_RETRY_AFTER_MS = 30 * 60_000;
 
-const cloudValidator = v.object({ publicId: v.string(), url: v.string(), resourceType: v.union(v.literal("image"), v.literal("video")) });
+const cloudValidator = v.object({
+  publicId: v.string(),
+  url: v.string(),
+  resourceType: v.union(v.literal("image"), v.literal("video")),
+  provider: v.optional(v.literal("imagekit")), // absent = Cloudinary
+});
 
 export const factsValidator = v.object({
   width: v.number(),
@@ -364,7 +369,14 @@ export async function dropMedia(ctx: MutationCtx, u: Doc<"uploads">, why: string
   if (!live(u)) return;
   const now = Date.now();
   if (u.storageId && (await ctx.db.system.get(u.storageId))) await ctx.storage.delete(u.storageId);
-  if (u.cloud) await ctx.scheduler.runAfter(0, internal.mediaNode.destroy, { mediaId: u._id, publicId: u.cloud.publicId, resourceType: u.cloud.resourceType });
+  if (u.cloud) {
+    await ctx.scheduler.runAfter(0, internal.mediaNode.destroy, {
+      mediaId: u._id,
+      publicId: u.cloud.publicId,
+      resourceType: u.cloud.resourceType,
+      provider: u.cloud.provider,
+    });
+  }
   for (const id of idsOf(u)) {
     for (const p of await ctx.db.query("publishes").withIndex("by_image", (q) => q.eq("imageId", id)).take(200)) {
       await ctx.db.patch(p._id, { imageId: undefined, mediaRemovedAt: now });
@@ -456,7 +468,9 @@ export const pendingCleanup = internalQuery({
       .query("uploads")
       .withIndex("by_status", (q) => q.eq("status", "cleanup").lt("deletedAt", Date.now() - CLEANUP_RETRY_AFTER_MS))
       .take(limit);
-    return rows.filter((u) => u.cloud).map((u) => ({ mediaId: u._id, publicId: u.cloud!.publicId, resourceType: u.cloud!.resourceType }));
+    return rows
+      .filter((u) => u.cloud)
+      .map((u) => ({ mediaId: u._id, publicId: u.cloud!.publicId, resourceType: u.cloud!.resourceType, provider: u.cloud!.provider }));
   },
 });
 

@@ -8,7 +8,15 @@ export const MAX_VIDEO = 100 * 1024 * 1024;
 /** The id of an uploaded image or video (older posts may still hold a Convex storage id). */
 export type MediaId = Id<"uploads"> | Id<"_storage">;
 
-type Ticket = { url: string; fields: Record<string, string> };
+/** A signed upload (Cloudinary, or ImageKit as `fallback` when Cloudinary refuses the file). */
+type Ticket = { url: string; fields: Record<string, string>; publicId?: string; fallback?: { url: string; fields: Record<string, string>; publicId: string } };
+
+function formFor(fields: Record<string, string>, file: File): FormData {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  form.append("file", file);
+  return form;
+}
 
 /** What uploadMedia needs from Convex (the hooks of the component that uploads). */
 export type UploadApi = {
@@ -45,11 +53,18 @@ function post(url: string, body: XMLHttpRequestBodyInit, onProgress: (pct: numbe
 export async function uploadMedia(file: File, api: UploadApi, onProgress: (pct: number) => void, failed = "The upload failed. Try again."): Promise<{ mediaId: Id<"uploads">; contentType: string }> {
   const ticket = await api.ticket({ contentType: file.type, size: file.size });
   if (ticket) {
-    const form = new FormData();
-    for (const [k, v] of Object.entries(ticket.fields)) form.append(k, v);
-    form.append("file", file);
-    await post(ticket.url, form, onProgress, failed);
-    const r = await api.registerCloud({ publicId: ticket.fields.public_id, resourceType: file.type.startsWith("video/") ? "video" : "image" });
+    const resourceType = file.type.startsWith("video/") ? "video" : "image";
+    let publicId = ticket.publicId ?? ticket.fields.public_id;
+    try {
+      await post(ticket.url, formFor(ticket.fields, file), onProgress, failed);
+    } catch (e) {
+      // Cloudinary refused it (down, full, too big): send the same file to the ImageKit fallback instead.
+      if (!ticket.fallback) throw e;
+      onProgress(0);
+      await post(ticket.fallback.url, formFor(ticket.fallback.fields, file), onProgress, failed);
+      publicId = ticket.fallback.publicId;
+    }
+    const r = await api.registerCloud({ publicId, resourceType });
     return { mediaId: r.mediaId, contentType: r.contentType };
   }
   const answer = await post(await api.uploadUrl(), file, onProgress, failed, file.type);

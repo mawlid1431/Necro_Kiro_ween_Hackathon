@@ -23,18 +23,29 @@ export function UploadLink({ params }: { params: Promise<{ code: string }> }) {
     setPct(0);
     try {
       const ticket = await ticketForCode({ code, contentType: file.type || "video/mp4", size: file.size });
-      await new Promise<void>((resolve, reject) => {
-        const form = new FormData();
-        for (const [k, v] of Object.entries(ticket.fields)) form.append(k, v);
-        form.append("file", file);
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", ticket.url);
-        xhr.upload.onprogress = (e) => e.lengthComputable && setPct(Math.round((e.loaded / e.total) * 90));
-        xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed. Try again.")));
-        xhr.onerror = () => reject(new Error("Upload failed. Check your connection."));
-        xhr.send(form);
-      });
-      await registerForCode({ code, publicId: ticket.publicId, resourceType: ticket.resourceType });
+      const send = (url: string, fields: Record<string, string>) =>
+        new Promise<void>((resolve, reject) => {
+          const form = new FormData();
+          for (const [k, v] of Object.entries(fields)) form.append(k, v);
+          form.append("file", file);
+          const xhr = new XMLHttpRequest();
+          xhr.open("POST", url);
+          xhr.upload.onprogress = (e) => e.lengthComputable && setPct(Math.round((e.loaded / e.total) * 90));
+          xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed. Try again.")));
+          xhr.onerror = () => reject(new Error("Upload failed. Check your connection."));
+          xhr.send(form);
+        });
+      let publicId = ticket.publicId;
+      try {
+        await send(ticket.url, ticket.fields);
+      } catch (e) {
+        // Cloudinary refused it: the same file goes to the ImageKit fallback.
+        if (!ticket.fallback) throw e;
+        setPct(0);
+        await send(ticket.fallback.url, ticket.fallback.fields);
+        publicId = ticket.fallback.publicId;
+      }
+      await registerForCode({ code, publicId, resourceType: ticket.resourceType });
       setPct(100);
       setDone(true);
     } catch (e) {

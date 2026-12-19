@@ -637,6 +637,7 @@ export default defineSchema({
       publicId: v.string(),
       url: v.string(), // emptied once deleted
       resourceType: v.union(v.literal("image"), v.literal("video")),
+      provider: v.optional(v.literal("imagekit")), // absent = Cloudinary; ImageKit when Cloudinary couldn't take it
     })),
     destroyTries: v.optional(v.number()),
     offloadTries: v.optional(v.number()),
