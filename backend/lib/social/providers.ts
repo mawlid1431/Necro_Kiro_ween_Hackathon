@@ -599,6 +599,14 @@ export async function publishInstagramVideo(accessToken: string, igUserId: strin
   const size = video.blob.size;
   if (size < 1024) throw new SocialError("INVALID_INPUT", "That video is too small for Instagram. Export an MP4 or MOV of at least a few seconds.");
   const g = IG_GRAPH();
+  // Instagram API with Instagram Login (graph.instagram.com) creates Reels from a public video_url; it answers
+  // "The parameter video_url is required" to a resumable upload. Necro's stored file has such a link.
+  if (video.url?.startsWith("https://")) {
+    const made = await call(`${g}/${igUserId}/media`, form({ media_type: "REELS", video_url: video.url, caption, share_to_feed: "true", access_token: accessToken }));
+    const id = String(made.body.id ?? "");
+    if (!id) throw new SocialError("PLATFORM", "Instagram did not accept the video.");
+    return await finishReel(accessToken, igUserId, id);
+  }
   const container = await call(
     `${g}/${igUserId}/media`,
     form({ media_type: "REELS", upload_type: "resumable", caption, share_to_feed: "true", access_token: accessToken }),
@@ -627,6 +635,11 @@ export async function publishInstagramVideo(accessToken: string, igUserId: strin
     const msg = (typeof err?.message === "string" && err.message) || (typeof upBody.message === "string" && upBody.message) || `Instagram refused the video upload (HTTP ${up.status}).`;
     throw new SocialError(up.status === 401 ? "AUTH_EXPIRED" : "PLATFORM", msg.slice(0, 300));
   }
+  return await finishReel(accessToken, igUserId, creationId);
+}
+
+/** Publishes the Reel container if Instagram is done with it; otherwise hands it to confirmPublish as `pending`. */
+async function finishReel(accessToken: string, igUserId: string, creationId: string): Promise<Published> {
   const done = await completeInstagramContainer(accessToken, igUserId, creationId);
   if (done.state === "done") return done.published;
   if (done.state === "failed") {
@@ -760,7 +773,22 @@ export type TikTokVideoPost = {
  * Direct Post of a video (video.publish): init with the creator's choices, PUT the bytes in chunks, then poll the status.
  * Until the app passes TikTok's audit, TikTok only allows SELF_ONLY posts from private accounts.
  */
+/** TikTok's refusal for an app that hasn't passed its audit (code unaudited_client_can_only_post_to_private_accounts). */
+export const TIKTOK_UNAUDITED =
+  "TikTok hasn't approved Necro's app yet, so it only accepts posts set to \"Only me\" from a private TikTok account. " +
+  "Make your TikTok account private and choose \"Only me\" for this post, then retry, or wait until TikTok approves the app.";
+export const isTikTokUnaudited = (message: string) => /unaudited_client|integration guidelines|content-sharing-guidelines/i.test(message);
+
 export async function publishTikTokVideo(accessToken: string, video: VideoFile, p: TikTokVideoPost): Promise<Published> {
+  try {
+    return await publishTikTokVideoOnce(accessToken, video, p);
+  } catch (e) {
+    if (e instanceof SocialError && isTikTokUnaudited(e.message)) throw new SocialError("INVALID_INPUT", TIKTOK_UNAUDITED);
+    throw e;
+  }
+}
+
+async function publishTikTokVideoOnce(accessToken: string, video: VideoFile, p: TikTokVideoPost): Promise<Published> {
   const headers = { authorization: `Bearer ${accessToken}`, "content-type": "application/json; charset=UTF-8" };
   const size = video.blob.size;
   const { chunkSize, count, ranges } = tiktokChunks(size);
@@ -808,7 +836,8 @@ export async function publishTikTokVideo(accessToken: string, video: VideoFile, 
 
 // ---------- YouTube ----------
 
-export type VideoFile = { blob: Blob; type: string };
+/** A video to post. `url`: a public https link to the same bytes (Instagram Login fetches Reels from it). */
+export type VideoFile = { blob: Blob; type: string; url?: string };
 export type YouTubeVideo = { title: string; description: string; privacy: "public" | "unlisted" | "private"; madeForKids: boolean; short?: boolean; tags?: string[] };
 
 /**

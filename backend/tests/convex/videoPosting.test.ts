@@ -253,13 +253,24 @@ function connectInstagram(t: T, userId: Id<"users">) {
 }
 
 /** Mock Instagram Graph + resumable upload. `phase` is the container status the next status read returns. `mp4` is returned for a Cloudinary MP4 rendition. */
+const igVideoUrls: string[] = [];
 function mockInstagram(phase: { code: string }, mp4?: Uint8Array) {
+  igVideoUrls.length = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       if (mp4 && url.includes("f_mp4")) return new Response(fileBlob(mp4, "video/mp4"));
-      if (url.endsWith("/1789/media")) return Response.json({ id: "igc1", uri: "https://rupload.facebook.com/ig-api-upload/v21.0/igc1" });
+      if (url.endsWith("/1789/media")) {
+        // Instagram Login creates the Reel from video_url (the stored file's public link).
+        const body = init?.body instanceof URLSearchParams ? init.body : new URLSearchParams(String(init?.body ?? ""));
+        if (body.get("video_url")) {
+          igVideoUrls.push(body.get("video_url")!);
+          if (phase.code === "UPLOAD_FAIL") return Response.json({ error: { message: "Media download has failed." } }, { status: 400 });
+          if (phase.code === "HTTP_503") return Response.json({ error: { message: "HTTP 503" } }, { status: 503 });
+        }
+        return Response.json({ id: "igc1", uri: "https://rupload.facebook.com/ig-api-upload/v21.0/igc1" });
+      }
       if (url.startsWith("https://rupload.facebook.com/")) {
         if (phase.code === "UPLOAD_FAIL") return Response.json({ success: false, message: "Upload failed" }, { status: 400 });
         if (phase.code === "HTTP_503") return Response.json({ message: "HTTP 503" }, { status: 503 });
@@ -311,6 +322,8 @@ describe("Instagram video posts and scheduling", () => {
     await t.action(internal.socialNode.confirmPublish, { publishId: reel.publishId });
     const posted = await t.run((ctx) => ctx.db.get(reel.publishId));
     expect(posted).toMatchObject({ status: "posted", url: "https://www.instagram.com/reel/igmedia1/" });
+    expect(igVideoUrls).toHaveLength(1); // sent as video_url, not a resumable upload Instagram Login refuses
+    expect(igVideoUrls[0]).toMatch(/^https:\/\//);
   });
 
   it("a failed Reel can be retried, and the retry publishes once", async () => {

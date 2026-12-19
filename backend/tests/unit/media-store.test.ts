@@ -93,3 +93,13 @@ describe("routing", () => {
     expect(mp4RenditionUrl("https://ik.imagekit.io/x/a.webm?tr=orig-true")).toBe("https://ik.imagekit.io/x/a.webm?tr=f-mp4");
   });
 });
+
+import { isTikTokUnaudited, TIKTOK_UNAUDITED } from "../../lib/social/providers";
+describe("TikTok unaudited refusal", () => {
+  it("recognises TikTok's message and explains it plainly", () => {
+    expect(isTikTokUnaudited("Please review our integration guidelines at https://developers.tiktok.com/doc/content-sharing-guidelines/")).toBe(true);
+    expect(isTikTokUnaudited("unaudited_client_can_only_post_to_private_accounts")).toBe(true);
+    expect(isTikTokUnaudited("access_token_invalid")).toBe(false);
+    expect(TIKTOK_UNAUDITED).toMatch(/Only me/);
+  });
+});

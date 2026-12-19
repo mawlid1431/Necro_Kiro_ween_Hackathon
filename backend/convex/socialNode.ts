@@ -347,10 +347,12 @@ export const runScheduled = internalAction({
         }
         let facts = factsOf(upload);
         let published = blob;
+        let publicUrl: string | undefined = url.startsWith("https://") ? url : undefined; // what Instagram fetches
         try {
           if (needsMp4(row.platform, type)) {
             published = await mp4FromWebm(upload, blob);
             type = "video/mp4";
+            publicUrl = upload?.cloud?.url ? (mp4RenditionUrl(upload.cloud.url) ?? undefined) : undefined;
             facts = await readFacts(published);
             if (!facts) return void (await failRow("Necro could not convert this WebM into a readable MP4, so it was not sent. Export an H.264 MP4 with AAC audio and retry."));
           } else if (row.platform === "instagram" && isVideoType(type) && !facts) {
@@ -370,7 +372,7 @@ export const runScheduled = internalAction({
           automatic: true,
         }).issues.find((i) => i.severity === "critical" && i.area === "media");
         if (critical) return void (await failRow(`Quality check before posting: ${critical.message} ${critical.fix}`));
-        if (isVideoType(type)) video = { blob: published, type };
+        if (isVideoType(type)) video = { blob: published, type, url: publicUrl };
         else image = { bytes: new Uint8Array(await published.arrayBuffer()), type: type || "image/jpeg", url };
       }
       await sendAndRecord(ctx, { publishId, platform: row.platform, post: row.text ?? "", conn, attach: { kind: "manual", image, video, youtube: row.youtube, tiktok: row.tiktok } });
