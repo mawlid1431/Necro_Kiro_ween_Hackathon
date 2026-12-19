@@ -896,6 +896,8 @@ export const analytics = {
   errTiktokAccess: "TikTok didn’t share video stats. Add video.list to your TikTok app, then allow analytics again.",
   errGeneric: "Couldn’t read analytics from this account. Try Refresh live.",
   statusNeedsAccess: "Needs access",
+  statusUnavailable: "Not available yet",
+  analyticsUnavailable: (p: string) => `${p} analytics isn’t available yet. Posting and scheduling still work.`,
   rangeCustom: "Custom",
   rangeFrom: "From",
   rangeTo: "To",

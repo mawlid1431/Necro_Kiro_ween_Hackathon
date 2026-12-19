@@ -79,7 +79,7 @@ function Card({ c }: { c: ConnectionView }) {
       ) : null}
 
       {!c.configured ? <Notice>{copy.notSetUp}</Notice> : null}
-      {c.connected && !expired && !c.canReadAnalytics && (c.platform === "youtube" || c.platform === "tiktok" || c.platform === "linkedin" || c.platform === "instagram") ? (
+      {c.connected && !expired && !c.canReadAnalytics && c.analyticsAvailable !== false && (c.platform === "youtube" || c.platform === "tiktok" || c.platform === "linkedin" || c.platform === "instagram") ? (
         <Notice>{copy.analyticsReconnect}</Notice>
       ) : null}
       {error ? <Notice tone="error">{error}</Notice> : null}

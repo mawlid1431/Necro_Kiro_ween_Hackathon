@@ -7,7 +7,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { seal, unseal } from "../lib/social/crypto";
-import { credsFor, linkedInAnalyticsCreds, refreshTokens, type Tokens } from "../lib/social/providers";
+import { analyticsAvailable, credsFor, linkedInAnalyticsCreds, refreshTokens, type Tokens } from "../lib/social/providers";
 import { engagementRate } from "../lib/analytics/types";
 import { fetchYouTubeAnalytics } from "../lib/analytics/youtube";
 import { fetchLinkedInAnalytics } from "../lib/analytics/linkedin";
@@ -71,6 +71,15 @@ export const syncConnection = internalAction({
     const started = await ctx.runMutation(internal.analytics.beginSync, { connectionId });
     if (!started) return;
     const c = started;
+    // LinkedIn analytics isn't approved on this deployment: don't call LinkedIn just to get a 403 every hour.
+    if (c.platform === "linkedin" && !c.analyticsAccessToken && !analyticsAvailable("linkedin")) {
+      await ctx.runMutation(internal.analytics.finishSync, {
+        connectionId,
+        status: "error",
+        error: "LinkedIn analytics isn't available yet.",
+      });
+      return;
+    }
     try {
       const token = (await linkedInAnalyticsToken(ctx, c)) ?? (await freshToken(ctx, c));
       const window = syncWindowDays();

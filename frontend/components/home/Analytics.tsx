@@ -46,11 +46,18 @@ type AccountAction = "connect" | "reconnect" | "allow_analytics" | null;
 
 type SyncHint = { status?: string; lastError?: string | null; lastSuccessAt?: number | null };
 
+/** Connected, but this platform's analytics can't be unlocked yet (LinkedIn without an approved analytics app). */
+function analyticsUnavailable(c: ConnectionView): boolean {
+  return c.connected && c.status !== "expired" && c.analyticsAvailable === false && !c.canReadAnalytics;
+}
+
 /** Connect = never linked. Reconnect = expired/disconnected. Allow analytics = API said scopes are missing. */
 function accountAction(c: ConnectionView, sync?: SyncHint): AccountAction {
   if (!SYNC_PLATFORMS.has(c.platform)) return null;
   if (!c.connected) return "connect";
   if (c.status === "expired") return "reconnect";
+  // No button that can't work: Allow analytics only when this deployment can actually grant it.
+  if (analyticsUnavailable(c)) return null;
   if (sync?.status === "needs_reconnect") return "allow_analytics";
   // Scope string missing analytics, and we never got a successful sync — prompt to grant access.
   if (!c.canReadAnalytics && !sync?.lastSuccessAt) return "allow_analytics";
@@ -61,6 +68,7 @@ function accountStatus(c: ConnectionView, sync?: SyncHint): { label: string; ton
   if (!c.connected) return { label: copy.statusOffline, tone: "off" };
   if (c.status === "expired") return { label: copy.statusExpired, tone: "warn" };
   if (c.platform === "x") return { label: copy.statusSoon, tone: "soon" };
+  if (analyticsUnavailable(c)) return { label: copy.statusUnavailable, tone: "soon" };
   if (sync?.status === "ok" || sync?.lastSuccessAt) return { label: copy.statusReady, tone: "ok" };
   if (sync?.status === "needs_reconnect" || (!c.canReadAnalytics && !sync?.lastSuccessAt)) {
     return { label: copy.statusNeedAnalytics, tone: "warn" };
@@ -242,9 +250,12 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const selectedName = platform ? names.names[platform as keyof typeof names.names] : undefined;
   const selectedSync = platform ? (sync ?? []).find((s) => s.platform === platform) : undefined;
   // Why a filtered platform has nothing to show (e.g. LinkedIn not approved yet).
+  const selectedConn = platform ? accountRows.find((c) => c.platform === platform) : undefined;
   const selectedEmptyReason =
     platform && !hasTotals
-      ? selectedSync?.lastError
+      ? selectedConn && analyticsUnavailable(selectedConn)
+        ? copy.analyticsUnavailable(selectedName ?? platform)
+        : selectedSync?.lastError
         ? friendlyError(platform, selectedSync.lastError)
         : copy.platformNoData(selectedName ?? platform)
       : null;
@@ -360,9 +371,11 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
           const name = names.names[c.platform];
           // Not-connected accounts show that once, in the status badge — no repeated subtitle.
           const who = c.connected ? (c.username ? `@${c.username}` : c.name) || null : null;
-          const rawErr = syncRow?.lastError ?? undefined;
-          const message =
-            action === "connect"
+          const unavailable = analyticsUnavailable(c);
+          const rawErr = unavailable ? undefined : (syncRow?.lastError ?? undefined);
+          const message = unavailable
+            ? copy.analyticsUnavailable(name)
+            : action === "connect"
               ? copy.connectBody(name)
               : action === "reconnect"
                 ? copy.reconnectBody(name)
@@ -400,7 +413,13 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                   )}
                 >
                   <span className={cn("size-2 rounded-full", live ? "bg-ecto" : action || isError ? "bg-amber-500" : "bg-subtle/50")} aria-hidden />
-                  {live ? copy.statusReady : action === "connect" ? copy.statusOffline : copy.statusNeedsAccess}
+                  {live
+                    ? copy.statusReady
+                    : unavailable
+                      ? copy.statusUnavailable
+                      : action === "connect"
+                        ? copy.statusOffline
+                        : copy.statusNeedsAccess}
                 </span>
               </div>
               {message ? (

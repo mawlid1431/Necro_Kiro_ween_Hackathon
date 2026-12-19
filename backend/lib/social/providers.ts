@@ -68,6 +68,16 @@ function analyticsScopesEnabled(flag: string | undefined): boolean {
   return flag === "1" || flag === "true";
 }
 
+/**
+ * Can Necro read this platform's analytics at all with the keys set on this deployment?
+ * LinkedIn needs either a separate, LinkedIn-approved analytics app (Community Management API) or the
+ * posting app approved for it (LINKEDIN_ANALYTICS_SCOPES=1). Without either, "Allow analytics" can't work.
+ */
+export function analyticsAvailable(p: ConnectPlatform, env: Record<string, string | undefined> = process.env): boolean {
+  if (p === "linkedin") return linkedInAnalyticsCreds(env) !== null || analyticsScopesEnabled(env.LINKEDIN_ANALYTICS_SCOPES);
+  return true;
+}
+
 /** Scopes requested on connect/reconnect. Posting/scheduling stay available without analytics products. */
 function scopesFor(p: ConnectPlatform): string {
   if (p === "linkedin") {

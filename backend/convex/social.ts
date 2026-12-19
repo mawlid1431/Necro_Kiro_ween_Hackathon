@@ -8,7 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, mediaId, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { canReadAnalytics as scopeAllowsAnalytics } from "../lib/analytics/scopes";
-import { credsFor, mergeScopes, youtubeCanUpload } from "../lib/social/providers";
+import { analyticsAvailable, credsFor, mergeScopes, youtubeCanUpload } from "../lib/social/providers";
 import {
   ARTICLE_PLATFORMS,
   cleanYouTubeTags,
@@ -90,6 +90,7 @@ export type ConnectionView = {
   connectedAt?: number;
   needsReconnect?: boolean; // connected, but with too little access to post (a YouTube channel linked read-only)
   canReadAnalytics: boolean; // connected and the stored scope includes organic analytics access
+  analyticsAvailable: boolean; // this deployment has what the platform needs for analytics (LinkedIn: an approved analytics app)
 };
 
 export const byUserPlatform = (ctx: { db: import("./_generated/server").QueryCtx["db"] }, userId: Id<"users">, platform: ConnectPlatform) =>
@@ -119,6 +120,7 @@ export const list = query({
         connectedAt: c?.connectedAt,
         needsReconnect: !!c && platform === "youtube" && !youtubeCanUpload(c.scope),
         canReadAnalytics: !!c && scopeAllowsAnalytics(platform, mergeScopes(c.scope, c.analyticsScope)),
+        analyticsAvailable: analyticsAvailable(platform),
       };
     });
   },
