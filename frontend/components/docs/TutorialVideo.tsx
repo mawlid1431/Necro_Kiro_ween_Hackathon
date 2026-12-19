@@ -58,16 +58,24 @@ export function TutorialVideo() {
   const wrap = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
 
-  // Scroll-linked zoom/fade: small and faint below the fold, full size in view, shrinking and fading as it leaves.
-  const { scrollYProgress } = useScroll({ target: wrap, offset: ["start end", "end start"] });
-  const scale = useTransform(scrollYProgress, [0, 0.35, 0.65, 1], [0.86, 1, 1, 0.88]);
-  const opacity = useTransform(scrollYProgress, [0, 0.3, 0.7, 1], [0.2, 1, 1, 0]);
-  const y = useTransform(scrollYProgress, [0, 0.35, 0.65, 1], [40, 0, 0, -30]);
+  // Leaving: full size until its top reaches the top of the screen, then it shrinks and fades as you scroll past,
+  // and grows back as you scroll up (progress is 0, full size, whenever it is not scrolled past: also on first load).
+  const { scrollYProgress } = useScroll({ target: wrap, offset: ["start start", "end start"] });
+  const scale = useTransform(scrollYProgress, [0, 1], [1, 0.86]);
+  const opacity = useTransform(scrollYProgress, [0, 0.85], [1, 0]);
 
   if (!video) return null;
   return (
-    <motion.div ref={wrap} style={reduce ? undefined : { scale, opacity, y }} className="origin-center will-change-transform">
-      {video.kind === "file" ? <FilePlayer src={video.src} /> : <EmbedPlayer video={video} />}
+    // Arriving: zooms and fades in each time it comes into view from below.
+    <motion.div
+      initial={reduce ? false : { opacity: 0, scale: 0.92, y: 24 }}
+      whileInView={{ opacity: 1, scale: 1, y: 0 }}
+      viewport={{ amount: 0.2 }}
+      transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <motion.div ref={wrap} style={reduce ? undefined : { scale, opacity }} className="origin-top will-change-transform">
+        {video.kind === "file" ? <FilePlayer src={video.src} /> : <EmbedPlayer video={video} />}
+      </motion.div>
     </motion.div>
   );
 }
