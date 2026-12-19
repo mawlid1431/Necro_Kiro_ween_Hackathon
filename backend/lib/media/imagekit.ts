@@ -127,18 +127,37 @@ async function metadata(cfg: ImageKitConfig, fileId: string): Promise<Record<str
  * The stored file, or null when there is none. `ref` is a file id (rows) or a path (browser uploads, before Necro
  * knows the id). Videos get width/height/duration from ImageKit's metadata.
  */
-export async function getAsset(cfg: ImageKitConfig, a: { publicId: string; resourceType: ResourceType }): Promise<CloudAsset | null> {
+/**
+ * Looking a file up by path uses ImageKit's search index, which lags an upload by about a second (measured live):
+ * a path lookup that finds nothing tries again a few times before saying the file isn't there.
+ */
+export const PATH_LOOKUP_TRIES = 6;
+export const PATH_LOOKUP_WAIT_MS = 1000;
+
+async function findByPath(cfg: ImageKitConfig, path: string, tries: number, waitMs: number): Promise<Record<string, unknown> | undefined> {
+  const { folder, fileName } = split(path);
+  const q = new URLSearchParams({ path: folder, searchQuery: `name = "${fileName.replace(/"/g, "")}"`, limit: "2" });
+  for (let i = 1; ; i++) {
+    const res = await fetch(`${API}/files?${q}`, { headers: basic(cfg), signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    const list = (await answer(res, "list")) as unknown;
+    const hit = Array.isArray(list) ? (list as Record<string, unknown>[]).find((f) => f.type !== "folder" && f.filePath === `${folder}/${fileName}`) : undefined;
+    if (hit || i >= tries) return hit;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
+}
+
+export async function getAsset(
+  cfg: ImageKitConfig,
+  a: { publicId: string; resourceType: ResourceType },
+  lookup: { tries: number; waitMs: number } = { tries: PATH_LOOKUP_TRIES, waitMs: PATH_LOOKUP_WAIT_MS },
+): Promise<CloudAsset | null> {
   let body: Record<string, unknown> | undefined;
   if (isImageKitFileId(a.publicId)) {
     const res = await fetch(`${API}/files/${encodeURIComponent(a.publicId)}/details`, { headers: basic(cfg), signal: AbortSignal.timeout(API_TIMEOUT_MS) });
     if (res.status === 404) return null;
     body = await answer(res, "details");
   } else {
-    const { folder, fileName } = split(a.publicId);
-    const q = new URLSearchParams({ path: folder, searchQuery: `name = "${fileName.replace(/"/g, "")}"`, limit: "2" });
-    const res = await fetch(`${API}/files?${q}`, { headers: basic(cfg), signal: AbortSignal.timeout(API_TIMEOUT_MS) });
-    const list = (await answer(res, "list")) as unknown;
-    const hit = Array.isArray(list) ? (list as Record<string, unknown>[]).find((f) => f.type !== "folder" && f.filePath === `${folder}/${fileName}`) : undefined;
+    const hit = await findByPath(cfg, a.publicId, lookup.tries, lookup.waitMs);
     if (!hit) return null;
     body = hit;
   }
@@ -151,7 +170,7 @@ export async function getAsset(cfg: ImageKitConfig, a: { publicId: string; resou
 /** Deletes the file. Already gone counts as deleted (deleting twice is fine). */
 export async function destroyAsset(cfg: ImageKitConfig, a: { publicId: string }): Promise<void> {
   if (!isImageKitFileId(a.publicId)) {
-    const found = await getAsset(cfg, { publicId: a.publicId, resourceType: "image" });
+    const found = await getAsset(cfg, { publicId: a.publicId, resourceType: "image" }, { tries: 1, waitMs: 0 });
     if (!found) return;
     a = found;
   }
