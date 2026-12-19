@@ -240,6 +240,8 @@ export const mine = {
 } as const;
 
 export const summon = {
+  alsoOnSite: "Also on this site:",
+  tryInstead: "Try instead:",
   title: "Summon a feed",
   body: "Paste a website or a feed link. Necro finds the feed: RSS, Atom or JSON Feed.",
   urlLabel: "Website or feed URL",

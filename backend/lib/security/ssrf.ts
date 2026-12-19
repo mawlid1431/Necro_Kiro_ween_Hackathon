@@ -6,6 +6,8 @@ export type FetchErrorCode =
   | "BAD_URL" | "BLOCKED" | "DNS" | "TIMEOUT" | "TOO_LARGE" | "TOO_MANY_REDIRECTS" | "NETWORK" | `HTTP_${number}`;
 
 export class SafeFetchError extends Error {
+  /** keepErrorBody: the start of an HTTP error page (a blocked page can still name the site's feed). */
+  public body?: string;
   constructor(public code: FetchErrorCode, message: string) {
     super(message);
     this.name = "SafeFetchError";
@@ -36,6 +38,7 @@ export interface SafeFetchOptions {
   httpsOnly?: boolean; // refuse http:// on the first request and on every redirect
   userAgent?: string; // default: the Necro feed bot
   accept?: string; // default: feeds first, then HTML
+  keepErrorBody?: boolean; // on an HTTP 4xx/5xx, keep up to 200 KB of the page on the error (SafeFetchError.body)
 }
 
 // ---------- IP rules ----------
@@ -141,6 +144,28 @@ const agent = new Agent({
   bodyTimeout: 10_000,
 });
 
+/** What to tell a person when a site answers with an HTTP error: the reason and what to try, not just the code. */
+export function httpErrorMessage(status: number, url: string | URL): string {
+  let host = "The site";
+  try {
+    host = new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    /* keep the generic name */
+  }
+  if (status === 401 || status === 403)
+    return `${host} blocks automatic readers on this page (error ${status}). Try the site's RSS or Atom feed link instead (often /feed or /rss).`;
+  if (status === 404 || status === 410) return `That page doesn't exist on ${host} (error ${status}). Check the link.`;
+  if (status === 429) return `${host} is limiting requests right now (error 429). Try again in a few minutes.`;
+  if (status >= 500) return `${host} is having problems right now (error ${status}). Try again later.`;
+  return `${host} refused the request (error ${status}).`;
+}
+
+/**
+ * Necro names itself in every request, in the standard crawler form ("Mozilla/5.0 (compatible; Name/version; +url)")
+ * that feed readers and search crawlers use: some sites refuse any agent that doesn't start that way.
+ */
+export const NECRO_USER_AGENT = `Mozilla/5.0 (compatible; Necro/1.0; +${process.env.NECRO_BOT_CONTACT_URL ?? "https://necro.malitos.tech"})`;
+
 const ACCEPT =
   "application/rss+xml, application/atom+xml, application/rdf+xml;q=0.9, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.7, */*;q=0.5";
 
@@ -152,7 +177,7 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const headers: Record<string, string> = {
-      "user-agent": opts.userAgent ?? `Necro/1.0 (+${process.env.NECRO_BOT_CONTACT_URL ?? "https://github.com/mawlid1431/Necro_Kiro_ween_Hackathon"})`,
+      "user-agent": opts.userAgent ?? NECRO_USER_AGENT,
       accept: opts.accept ?? ACCEPT,
     };
     if (hop === 0 && opts.etag) headers["if-none-match"] = opts.etag;
@@ -193,8 +218,15 @@ export async function safeFetch(input: string, opts: SafeFetchOptions = {}): Pro
       return { ...base, notModified: true, body: "" };
     }
     if (res.status < 200 || res.status >= 300) {
-      await res.body?.cancel();
-      throw new SafeFetchError(`HTTP_${res.status}`, `The server answered ${res.status}.`);
+      const err = new SafeFetchError(`HTTP_${res.status}`, httpErrorMessage(res.status, url));
+      if (opts.keepErrorBody) {
+        try {
+          err.body = decodeBody(concat(await readCapped(res.body, 200_000, "")), base.contentType);
+        } catch {
+          await res.body?.cancel().catch(() => undefined); // larger than 200 KB or cut off: no page, same error
+        }
+      } else await res.body?.cancel();
+      throw err;
     }
 
     const declared = Number(res.headers.get("content-length") ?? "0");

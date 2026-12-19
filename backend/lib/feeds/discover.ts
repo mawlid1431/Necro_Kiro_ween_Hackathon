@@ -19,6 +19,20 @@ export function looksLikeFeed(body: string): boolean {
   return /^<(rss|feed|rdf:RDF|RDF)\b/i.test(start);
 }
 
+/** The common feed addresses on a site's root, for when the page itself can't be read (blocked, rate-limited). */
+export async function probeOrigin(pageUrl: string, fetcher: Fetcher): Promise<DiscoveredFeed[]> {
+  const root = new URL(pageUrl);
+  for (const path of COMMON_PATHS.slice(0, MAX_PROBES)) {
+    try {
+      const res = await fetcher(new URL(path, root.origin).toString());
+      if (looksLikeFeed(res.body) || looksLikeJsonFeed(res.body)) return [{ feedUrl: res.url, title: null }];
+    } catch {
+      continue;
+    }
+  }
+  return [];
+}
+
 export async function discoverFeeds(pageUrl: string, fetcher: Fetcher): Promise<DiscoveredFeed[]> {
   const page = await fetcher(pageUrl);
   if (looksLikeFeed(page.body) || looksLikeJsonFeed(page.body)) return [{ feedUrl: page.url, title: null }];
@@ -27,17 +41,7 @@ export async function discoverFeeds(pageUrl: string, fetcher: Fetcher): Promise<
   if (found.length) return found;
 
   // No <link rel="alternate">: probe common feed paths on the site root.
-  const root = new URL(page.url);
-  for (const path of COMMON_PATHS.slice(0, MAX_PROBES)) {
-    const candidate = new URL(path, root.origin).toString();
-    try {
-      const res = await fetcher(candidate);
-      if (looksLikeFeed(res.body) || looksLikeJsonFeed(res.body)) return [{ feedUrl: res.url, title: null }];
-    } catch {
-      continue;
-    }
-  }
-  return [];
+  return await probeOrigin(page.url, fetcher);
 }
 
 export function parseAlternateLinks(html: string, baseUrl: string): DiscoveredFeed[] {

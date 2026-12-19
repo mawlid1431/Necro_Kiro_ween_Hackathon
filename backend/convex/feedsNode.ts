@@ -6,9 +6,9 @@ import { action, internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { checkUrl, safeFetch, SafeFetchError } from "../lib/security/ssrf";
-import { discoverFeeds } from "../lib/feeds/discover";
+import { FeedNotFound, resolveFeed } from "../lib/feeds/resolve";
 import { FeedParseError, type ParsedFeed } from "../lib/feeds/parse";
-import { isFeedBody, parseAnyFeed } from "../lib/feeds/any";
+import { parseAnyFeed } from "../lib/feeds/any";
 import { parseOpml } from "../lib/feeds/opml";
 import { faviconFor, normaliseFeedUrl, withScheme } from "../lib/feeds/url";
 import { bestIcon, looksSmall } from "../lib/feeds/icons";
@@ -38,10 +38,11 @@ async function siteIcon(feedIcon: string | null, siteUrl: string | null): Promis
 }
 
 /** Maps fetch and parse errors to the client error contract. Raw stack traces never reach the client. */
-function toUserError(e: unknown): ConvexError<{ code: string; message: string }> {
+function toUserError(e: unknown): ConvexError<{ code: string; message: string; suggestions?: string[] }> {
   if (e instanceof ConvexError) return e;
   if (e instanceof SafeFetchError) return new ConvexError({ code: clientCodeFor(e.code), message: e.message });
   if (e instanceof FeedParseError) return new ConvexError({ code: "NOT_A_FEED", message: e.message });
+  if (e instanceof FeedNotFound) return new ConvexError({ code: "NOT_A_FEED", message: e.message, suggestions: e.suggestions });
   console.error("[summon] unexpected error:", e instanceof Error ? e.message : e);
   return new ConvexError({ code: "NOT_A_FEED", message: "That address did not return a feed." });
 }
@@ -77,16 +78,8 @@ export async function summonFor(ctx: ActionCtx, userId: Id<"users">, url: string
 
   const started = Date.now();
   try {
-    let res = await safeFetch(input);
-    let alternatives: string[] = [];
-    let pageIcon: string | null = null;
-    if (!isFeedBody(res.body)) {
-      pageIcon = bestIcon(res.body, res.url); // the user pasted a site: its <head> has the real icons
-      const found = await discoverFeeds(res.url, (u) => safeFetch(u));
-      if (!found.length) throw new ConvexError({ code: "NOT_A_FEED", message: "No feed found on that page." });
-      alternatives = found.slice(1, 5).map((f) => f.feedUrl);
-      res = await safeFetch(found[0].feedUrl);
-    }
+    // Known sites → the address → a blocked page's own links → the site's usual feeds → a plain reason (lib/feeds/resolve.ts).
+    const { res, alternatives, pageIcon, via } = await resolveFeed(input, (u, o) => safeFetch(u, o));
 
     const feedUrl = normaliseFeedUrl(res.url);
     const existing = await ctx.runQuery(internal.graves.byFeedUrl, { userId, feedUrl });
@@ -106,7 +99,7 @@ export async function summonFor(ctx: ActionCtx, userId: Id<"users">, url: string
       lastModified: res.lastModified ?? undefined,
     });
     const inserted = await ingestAll(ctx, userId, graveId, feed, fetchedAt, true);
-    console.log(JSON.stringify({ ev: "summon", graveId, ms: Date.now() - started, items: feed.items.length, inserted }));
+    console.log(JSON.stringify({ ev: "summon", graveId, via, ms: Date.now() - started, items: feed.items.length, inserted }));
     return { status: "summoned", graveId, title: feed.title, itemCount: feed.items.length, alternatives };
   } catch (e) {
     throw toUserError(e);
