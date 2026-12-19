@@ -12,6 +12,7 @@ export type LinkedInContent = {
   shares?: number;
   reach?: number;
   clicks?: number;
+  saves?: number;
 };
 
 export type LinkedInAnalyticsResult = { daily: LinkedInDaily[]; content: LinkedInContent[] };
@@ -21,7 +22,7 @@ type MetricPoint = { date?: string; value?: number; count?: number };
 /** Aggregate TOTAL metric responses into one lifetime-style daily point on endDay. */
 export function normalizeLinkedInTotals(
   endDay: string,
-  metrics: Partial<Record<"IMPRESSION" | "REACTION" | "COMMENT" | "RESHARE" | "MEMBERS_REACHED" | "LINK_CLICKS", number>>,
+  metrics: Partial<Record<"IMPRESSION" | "REACTION" | "COMMENT" | "RESHARE" | "MEMBERS_REACHED" | "LINK_CLICKS" | "POST_SAVE" | "FOLLOWER_GAINED_FROM_CONTENT" | "PROFILE_VIEW_FROM_CONTENT", number>>,
 ): LinkedInDaily[] {
   const point: LinkedInDaily = { day: endDay };
   if (metrics.IMPRESSION !== undefined) point.impressions = metrics.IMPRESSION;
@@ -30,6 +31,9 @@ export function normalizeLinkedInTotals(
   if (metrics.RESHARE !== undefined) point.shares = metrics.RESHARE;
   if (metrics.MEMBERS_REACHED !== undefined) point.reach = metrics.MEMBERS_REACHED;
   if (metrics.LINK_CLICKS !== undefined) point.clicks = metrics.LINK_CLICKS;
+  if (metrics.POST_SAVE !== undefined) point.saves = metrics.POST_SAVE;
+  if (metrics.FOLLOWER_GAINED_FROM_CONTENT !== undefined) point.followersDelta = metrics.FOLLOWER_GAINED_FROM_CONTENT;
+  if (metrics.PROFILE_VIEW_FROM_CONTENT !== undefined) point.profileViews = metrics.PROFILE_VIEW_FROM_CONTENT;
   return Object.keys(point).length > 1 ? [point] : [];
 }
 
@@ -50,7 +54,9 @@ export function normalizeLinkedInDailySeries(
               ? "reach"
               : metricType === "LINK_CLICKS"
                 ? "clicks"
-                : null;
+                : metricType === "POST_SAVE"
+                  ? "saves"
+                  : null;
   if (!key) return [];
   const out: LinkedInDaily[] = [];
   for (const p of points) {
@@ -134,8 +140,10 @@ function dayOf(el: Element): string | undefined {
   return `${s.year}-${String(s.month).padStart(2, "0")}-${String(s.day).padStart(2, "0")}`;
 }
 
-const DAILY_TYPES = ["IMPRESSION", "REACTION", "COMMENT", "RESHARE"] as const;
-const TOTAL_TYPES = ["MEMBERS_REACHED", "LINK_CLICKS"] as const;
+// Per LinkedIn docs (LinkedIn-Version 2026-04+): these support DAILY aggregation…
+const DAILY_TYPES = ["IMPRESSION", "REACTION", "COMMENT", "RESHARE", "POST_SAVE"] as const;
+// …and these are TOTAL only (MEMBERS_REACHED + DAILY is rejected).
+const TOTAL_TYPES = ["MEMBERS_REACHED", "LINK_CLICKS", "FOLLOWER_GAINED_FROM_CONTENT", "PROFILE_VIEW_FROM_CONTENT"] as const;
 
 async function fetchMemberSeries(
   accessToken: string,
@@ -213,6 +221,8 @@ async function fetchMemberSeries(
     const endRow = daily.find((d) => d.day === endDay) ?? { day: endDay };
     if (totals.MEMBERS_REACHED !== undefined) endRow.reach = totals.MEMBERS_REACHED;
     if (totals.LINK_CLICKS !== undefined) endRow.clicks = totals.LINK_CLICKS;
+    if (totals.FOLLOWER_GAINED_FROM_CONTENT !== undefined) endRow.followersDelta = totals.FOLLOWER_GAINED_FROM_CONTENT;
+    if (totals.PROFILE_VIEW_FROM_CONTENT !== undefined) endRow.profileViews = totals.PROFILE_VIEW_FROM_CONTENT;
     daily = mergeLinkedInDaily([...daily.filter((d) => d.day !== endDay), endRow]);
   }
 
@@ -223,10 +233,10 @@ async function fetchMemberSeries(
 async function fetchPostTotals(
   accessToken: string,
   urn: string,
-): Promise<Partial<Record<"IMPRESSION" | "REACTION" | "COMMENT" | "RESHARE" | "MEMBERS_REACHED" | "LINK_CLICKS", number>>> {
+): Promise<Partial<Record<"IMPRESSION" | "REACTION" | "COMMENT" | "RESHARE" | "MEMBERS_REACHED" | "LINK_CLICKS" | "POST_SAVE" | "FOLLOWER_GAINED_FROM_CONTENT" | "PROFILE_VIEW_FROM_CONTENT", number>>> {
   const kind = urn.includes("ugcPost") ? "ugc" : "share";
   const entity = `(${kind}:${encodeURIComponent(urn)})`;
-  const out: Partial<Record<"IMPRESSION" | "REACTION" | "COMMENT" | "RESHARE" | "MEMBERS_REACHED" | "LINK_CLICKS", number>> = {};
+  const out: Partial<Record<"IMPRESSION" | "REACTION" | "COMMENT" | "RESHARE" | "MEMBERS_REACHED" | "LINK_CLICKS" | "POST_SAVE" | "FOLLOWER_GAINED_FROM_CONTENT" | "PROFILE_VIEW_FROM_CONTENT", number>> = {};
   for (const queryType of [...DAILY_TYPES, ...TOTAL_TYPES] as const) {
     try {
       const body = (await liGet(
@@ -284,6 +294,7 @@ export async function fetchLinkedInAnalytics(
       shares: metrics.RESHARE,
       reach: metrics.MEMBERS_REACHED,
       clicks: metrics.LINK_CLICKS,
+      saves: metrics.POST_SAVE,
     });
   }
 
