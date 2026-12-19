@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 19, 2026">
+    <LegalPage title="Privacy Policy" updated="December 20, 2026">
       <p>
         Necro (necro.malitos.tech) is an RSS reader that summarises articles with AI and helps you share them. It is made
         by Mowlid Haibe and Arsikin Samaeng. This page explains
@@ -30,8 +30,17 @@ export default function PrivacyPage() {
           <strong>Connected social accounts</strong> (LinkedIn, X, Instagram, TikTok, YouTube), only if you connect them: the account
           id, name and picture, and the access tokens the platform gives us, which are stored encrypted (AES-256-GCM) and
           never sent to your browser. We keep a record of each post you publish or schedule from Necro (status, link, and the
-          choices you made for it, such as a video&apos;s title or audience). An image or video you upload for a post is
-          stored until you delete it or your account.
+          choices you made for it, such as a video&apos;s title or audience).
+        </li>
+        <li>
+          <strong>Images and videos for posts</strong>, including videos your AI assistant makes with Necro: stored only
+          for as long as a post needs them (see &quot;How long we keep it&quot;). Necro reads each video&apos;s technical
+          details (size, length, shape, frame rate, sound and format) to check it meets each platform&apos;s rules before
+          it is posted. It does not analyse who or what is in your videos.
+        </li>
+        <li>
+          <strong>Your public profile</strong> in the Circle, only if you turn it on: your display name, picture, short
+          bio and the posts you published through Necro, visible to other Necro users. Never your drafts, reading or email.
         </li>
         <li>
           <strong>Analytics for your connected accounts</strong>, only for accounts you connect and only from your own
@@ -66,15 +75,21 @@ export default function PrivacyPage() {
 
       <h2>Who processes your data</h2>
       <ul>
-        <li><strong>Clerk</strong> (sign-in), <strong>Convex</strong> (database) and <strong>Vercel</strong> (hosting).</li>
+        <li><strong>Clerk</strong> (sign-in), <strong>Convex</strong> (database) and <strong>Vercel</strong> (hosting, and making the videos your AI assistant asks Necro to create).</li>
+        <li>
+          <strong>Cloudinary</strong>, and <strong>ImageKit</strong> as a backup when Cloudinary is full or unavailable,
+          hold the images and videos for your posts while they wait to be posted. Each file sits in a folder only your
+          account can use, and is deleted from them once it is no longer needed.
+        </li>
         <li>
           <strong>AI providers</strong> (Groq, Google Gemini, OpenRouter) receive article text to produce summaries, answers
           and drafts. Your writing-voice samples are never sent to providers that may train on prompts, and Private mode
           in Settings keeps every AI task away from them.
         </li>
         <li>
-          <strong>LinkedIn, X and Instagram</strong> receive the post you publish (its text and any image, or for LinkedIn
-          an MP4 video), through their official APIs, under their own privacy policies.
+          <strong>LinkedIn, X and Instagram</strong> receive the post you publish (its text and any image or video),
+          through their official APIs, under their own privacy policies. For an Instagram Reel, Instagram fetches the
+          video from its temporary storage link.
         </li>
         <li>
           <strong>Instagram (Meta)</strong>: for a connected professional account, Necro also reads, for your own account
@@ -111,8 +126,7 @@ export default function PrivacyPage() {
           schedule yourself (or approve in your AI assistant), with the title, description and privacy you chose. If you
           allow analytics, Necro also reads, through the YouTube Analytics API (read-only), your channel&apos;s views,
           likes, comments, shares, watch time and subscribers gained or lost, plus the list of your own uploads with their
-          counts. Necro never edits or deletes your existing videos. A video you upload for a post is stored until you delete it or
-          your account. Necro&apos;s use of
+          counts. Necro never edits or deletes your existing videos. Necro&apos;s use of
           information received from Google APIs adheres to the{" "}
           <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
             Google API Services User Data Policy
@@ -142,6 +156,13 @@ export default function PrivacyPage() {
       <h2>How long we keep it</h2>
       <ul>
         <li>Read, unstarred articles older than 90 days are deleted automatically every day.</li>
+        <li>
+          <strong>Images and videos for posts</strong> are deleted from Necro and from its storage (Cloudinary or
+          ImageKit) as soon as the post has gone out to every account it was for, or when you cancel it. Until then they
+          are kept: while a post is scheduled; for 7 days after a post fails, so you can retry it; for 14 days on a draft
+          you have not touched; and for 24 hours if you uploaded one and never used it. Keep your own copy: Necro is not a
+          backup. The copy on each social platform stays under that platform&apos;s rules.
+        </li>
         <li>
           Disconnecting a social account deletes its stored tokens straight away, and its analytics shortly after. You can
           also remove Necro&apos;s access in that platform&apos;s own settings.

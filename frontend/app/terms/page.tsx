@@ -8,11 +8,12 @@ export const metadata: Metadata = {
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of Service" updated="December 19, 2026">
+    <LegalPage title="Terms of Service" updated="December 20, 2026">
       <p>
         These terms apply to Necro at necro.malitos.tech, made by Mowlid Haibe and Arsikin Samaeng. By using
         Necro you agree to them. Our{" "}
-        <a href="/privacy">Privacy Policy</a> explains how we handle your data.
+        <a href="/privacy">Privacy Policy</a> explains how we handle your data, and our{" "}
+        <a href="/code-of-conduct">Code of Conduct</a> explains how to treat other people when you use it.
       </p>
 
       <h2>The service</h2>
@@ -44,8 +45,19 @@ export default function TermsPage() {
         <li>
           Posts to LinkedIn, X, Instagram, TikTok or YouTube are published only when you press Post now, when a post you
           scheduled is due, or when you approve a post your AI assistant prepared. They go out under your own account and
-          must follow that platform&apos;s terms and community rules. Necro refuses to send the same post to the same
-          account twice.
+          must follow that platform&apos;s terms and community rules. Necro refuses to send exactly the same post (same
+          caption and media) to the same account twice. If you send the same video to an account again with a new
+          caption, Necro warns you first and lets you decide, because platforms can treat repeats as spam.
+        </li>
+        <li>
+          Before a post is scheduled, and again before it is sent, Necro checks it against the platform&apos;s rules (for
+          a video: size, length, shape, frame rate, sound and format). A problem the platform would refuse stops the post
+          with the reason and how to fix it; other problems show as warnings. The platform can still refuse a post for its
+          own reasons, and Necro then shows its answer and keeps the post so you can retry it.
+        </li>
+        <li>
+          Necro stores your images and videos only until the post has gone out, then deletes them (see the{" "}
+          <a href="/privacy">Privacy Policy</a>). Keep your own copy.
         </li>
         <li>
           Only post videos, images and music you have the right to share. Disclose paid partnerships and promotion of your
@@ -69,8 +81,9 @@ export default function TermsPage() {
         </li>
         <li>
           Until Necro passes a platform&apos;s app review, that platform may keep posts made through Necro private (for
-          example TikTok shows them to you only, and YouTube keeps uploads private). You can change this in the
-          platform&apos;s own app.
+          example YouTube keeps uploads private). Until then TikTok only accepts posts set to &quot;Only me&quot; from a
+          private TikTok account, and Necro warns you if you choose another audience. You can change a post&apos;s
+          audience later in the platform&apos;s own app.
         </li>
       </ul>
 
@@ -104,10 +117,18 @@ export default function TermsPage() {
           chat first.
         </li>
         <li>Check what your assistant proposes before you approve it. Its provider&apos;s own terms apply to how it works and what it does with your data.</li>
+        <li>
+          A video your assistant makes with Necro is AI-generated: you are responsible for what it shows and says, the
+          same as for anything else you post, and you should turn on the platform&apos;s AI-generated label when it
+          offers one.
+        </li>
         <li>Read-and-write keys and connections expire after 90 days. We may limit or revoke access that harms Necro or other people.</li>
       </ul>
 
       <h2>Acceptable use</h2>
+      <p>
+        Our <a href="/code-of-conduct">Code of Conduct</a> is part of these terms. In short:
+      </p>
       <ul>
         <li>Do not use Necro to break the law, spam, harass, or post content you have no right to share.</li>
         <li>Do not try to break, overload or get around the security or limits of Necro or the services it connects to, including the MCP server&apos;s rate limits.</li>

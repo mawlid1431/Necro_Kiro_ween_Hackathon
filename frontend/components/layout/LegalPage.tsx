@@ -5,7 +5,7 @@ import { Container } from "@/components/layout/Container";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { site } from "@/lib/copy";
 
-/** Shared shell for the public Privacy and Terms pages (no sign-in needed). */
+/** Shared shell for the public Privacy, Terms and Code of Conduct pages (no sign-in needed). */
 export function LegalPage({ title, updated, children }: { title: string; updated: string; children: ReactNode }) {
   return (
     <>
@@ -30,7 +30,7 @@ export function LegalFooter() {
     <footer className="border-t border-line/60 py-6">
       <Container className="flex flex-col items-center justify-between gap-2 text-meta text-subtle sm:flex-row">
         <span>{site.tagline}</span>
-        <span className="flex items-center gap-4">
+        <span className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
           <Link href="/docs" className="hover:text-ink">
             Docs
           </Link>
@@ -39,6 +39,9 @@ export function LegalFooter() {
           </Link>
           <Link href="/terms" className="hover:text-ink">
             Terms
+          </Link>
+          <Link href="/code-of-conduct" className="hover:text-ink">
+            Code of Conduct
           </Link>
           <span>MIT licensed · Built with Kiro</span>
         </span>

@@ -315,3 +315,11 @@
 @media (prefers-reduced-motion: reduce) {
   .necro-draw, .necro-grow, .necro-grow-x { animation: none; }
 }
+
+/* Docs video player: the play/pause flash in the centre. */
+@keyframes vp-flash {
+  0% { opacity: 0; transform: scale(0.8); }
+  12% { opacity: 1; transform: scale(1); }
+  72% { opacity: 1; }
+  100% { opacity: 0; }
+}

@@ -1228,6 +1228,7 @@ export const docs = {
     body: "Summon feeds, read in the Crypt, schedule posts and connect your AI, in one short walkthrough.",
     duration: process.env.NEXT_PUBLIC_TUTORIAL_VIDEO_DURATION || "2:30",
     play: "Play the Necro tutorial video",
+    unmute: "Tap for sound",
     soon: "The video tutorial is coming soon.",
   },
   onThisPage: "On this page",
