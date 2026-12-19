@@ -12,5 +12,7 @@ export default clerkMiddleware();
 // secrets; running Clerk there made it try to verify every MCP Bearer token as a Clerk session.
 // Add a path here only if its server code starts calling auth().
 export const config = {
-  matcher: ["/api/link-preview", "/api/post-image"],
+  // /oauth/authorize stays on, as before, so the consent decision keeps its server-side Clerk context. It is
+  // opened only when someone connects an AI app, so it costs ~nothing.
+  matcher: ["/api/link-preview", "/api/post-image", "/oauth/authorize"],
 };
