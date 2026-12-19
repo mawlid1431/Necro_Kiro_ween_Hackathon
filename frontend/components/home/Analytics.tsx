@@ -263,7 +263,8 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
           const st = accountStatus(c, syncRow);
           const action = accountAction(c, syncRow);
           const name = names.names[c.platform];
-          const who = c.connected && c.status !== "expired" ? (c.username ? `@${c.username}` : c.name) || name : copy.statusOffline;
+          // Not-connected accounts show that once, in the status badge — no repeated subtitle.
+          const who = c.connected ? (c.username ? `@${c.username}` : c.name) || null : null;
           const rawErr = syncRow?.lastError ?? undefined;
           const message =
             action === "connect"
@@ -278,7 +279,9 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
           const isError = !!rawErr && action !== "connect" && action !== "reconnect";
           const live = st.tone === "ok" && !isError;
           const totals = totalsByPlatform.get(c.platform);
-          const views = totals?.views ?? totals?.impressions;
+          // Headline number for the card: views if the platform has them, else reach (Instagram).
+          const views = totals?.views ?? totals?.impressions ?? totals?.reach;
+          const viewsLabel = totals?.views !== undefined || totals?.impressions !== undefined ? copy.metricViews : copy.metricReach;
           const cta =
             action === "connect" ? copy.connect : action === "reconnect" ? copy.reconnect : action === "allow_analytics" ? copy.allowAnalytics : null;
           return (
@@ -293,7 +296,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                 <PlatformIcon platform={c.platform} brand className="size-8 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-ink">{name}</p>
-                  <p className="truncate text-meta text-subtle">{who}</p>
+                  {who ? <p className="truncate text-meta text-subtle">{who}</p> : null}
                 </div>
                 <span
                   className={cn(
@@ -316,7 +319,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                 <p className="text-[0.8125rem] text-subtle">
                   {views !== undefined ? (
                     <>
-                      <span className="font-semibold text-ink tabular-nums">{fmt(views)}</span> {copy.metricViews.toLowerCase()}
+                      <span className="font-semibold text-ink tabular-nums">{fmt(views)}</span> {viewsLabel.toLowerCase()}
                       {totals?.followers !== undefined ? (
                         <>
                           {" · "}

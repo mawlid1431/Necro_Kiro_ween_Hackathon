@@ -51,6 +51,11 @@ export function renderRecipeToMp4(input: unknown): { bytes: Uint8Array; recipe: 
         `scale=${recipe.width}:${recipe.height}:force_original_aspect_ratio=decrease,pad=${recipe.width}:${recipe.height}:(ow-iw)/2:(oh-ih)/2,fps=${recipe.fps},format=yuv420p`,
         "-c:v",
         "libx264",
+        // Still slides: 'veryfast' + 'stillimage' cut encode CPU several times over the default 'medium' (CPU guard).
+        "-preset",
+        "veryfast",
+        "-tune",
+        "stillimage",
         "-pix_fmt",
         "yuv420p",
         "-movflags",

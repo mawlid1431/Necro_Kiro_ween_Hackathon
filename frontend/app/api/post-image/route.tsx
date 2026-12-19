@@ -51,7 +51,8 @@ export async function GET(req: Request): Promise<Response> {
     { width: 1080, height: 1080 },
   );
 
-  const cache = signed ? "public, max-age=3600" : "private, max-age=86400";
+  // s-maxage: Vercel's CDN keeps the signed image, so repeat fetches (Instagram/TikTok retries) don't re-render it.
+  const cache = signed ? "public, max-age=3600, s-maxage=3600" : "private, max-age=86400";
   if (q.get("format") !== "jpg") {
     return new Response(png.body, { headers: { "content-type": "image/png", "cache-control": cache } });
   }

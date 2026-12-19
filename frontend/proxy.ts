@@ -5,10 +5,12 @@ import { clerkMiddleware } from "@clerk/nextjs/server";
 // every Convex function do the real auth checks.
 export default clerkMiddleware();
 
+// CPU guard (Dec 2026): on Vercel the proxy is its own function invocation, so it runs ONLY on routes whose
+// server code calls auth() / currentUser(). Every page (public or signed-in) gets its Clerk session in the
+// browser (ClerkProvider + UserGate) and its data from Convex, so pages need no proxy and stay on the CDN.
+// Machine endpoints (/api/mcp, /api/render, /api/media, /oauth/*, /.well-known) use Bearer tokens or server
+// secrets; running Clerk there made it try to verify every MCP Bearer token as a Clerk session.
+// Add a path here only if its server code starts calling auth().
 export const config = {
-  matcher: [
-    // Skip Next.js internals and static files, unless found in search params.
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
-    "/(api|trpc)(.*)",
-  ],
+  matcher: ["/api/link-preview", "/api/post-image"],
 };

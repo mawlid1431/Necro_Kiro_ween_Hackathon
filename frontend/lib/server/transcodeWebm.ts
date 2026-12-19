@@ -18,7 +18,8 @@ export function transcodeWebmToMp4(bytes: Uint8Array): Uint8Array {
     writeFileSync(input, bytes);
     const r = spawnSync(
       ffmpegPath,
-      ["-y", "-i", input, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", output],
+      // 'veryfast': far less encode CPU than the default 'medium', slightly larger file (CPU guard).
+      ["-y", "-i", input, "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", output],
       { encoding: "utf8" },
     );
     if (r.status !== 0) throw new Error((r.stderr || r.stdout || "ffmpeg failed").slice(0, 400));

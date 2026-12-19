@@ -480,7 +480,8 @@ export const auditRefusal = mutation({
 // ---------- screenshot_page: a real screenshot of a Necro page, taken by Necro's server as the user ----------
 
 /** Screenshots a key or connection may take per hour (each one opens a headless browser). */
-export const SCREENSHOTS_PER_HOUR_PER_KEY = 60;
+// Each screenshot runs a full headless Chromium inside a Vercel function: the costliest call Necro has (CPU guard, Dec 2026).
+export const SCREENSHOTS_PER_HOUR_PER_KEY = 15;
 
 /**
  * Called by the MCP route before it opens the headless browser: any live key or connection (read-only too: a

@@ -1325,7 +1325,7 @@ export const docs = {
   },
   pictures: {
     title: "Screenshots of your Necro",
-    lead: "Ask your assistant to show you any page (\"show me my dashboard charts\", \"screenshot my Settings, connected accounts\") and get_page_image returns a real screenshot of your signed-in page, exactly as you see it, with every chart drawn. list_pages lists every page; get_all_page_images takes them all, three per call. Necro's server signs a private browser in as you with a 60-second, single-use ticket (never your own session), never clicks anything, masks every API key, then ends that session. Works with read-only access too; up to 60 an hour. Options: theme (light or dark), width, and fullPage (on by default). Some pages:",
+    lead: "Ask your assistant to show you any page (\"show me my dashboard charts\", \"screenshot my Settings, connected accounts\") and get_page_image returns a real screenshot of your signed-in page, exactly as you see it, with every chart drawn. list_pages lists every page; get_all_page_images takes them all, three per call. Necro's server signs a private browser in as you with a 60-second, single-use ticket (never your own session), never clicks anything, masks every API key, then ends that session. Works with read-only access too; up to 15 an hour. Options: theme (light or dark), width, and fullPage (on by default). Some pages:",
     items: [
       ["dashboard, analytics, setup", "Home: stats, the Activity and MCP calls charts, up next, read next, accounts, setup steps."],
       ["feeds, feed-doctor, feed, articles, article", "Your feeds, one feed, the reader, one article with its Séance."],
@@ -1527,7 +1527,7 @@ asyncio.run(main())`,
     items: [
       "You approve every post: posts start as drafts, and publishing needs confirm: true after you said yes. Every tool says whether it only reads, changes something, or cannot be undone.",
       "Changing anything needs full access: turn on \"Allow posting\" for a key or connected app in Settings → MCP keys. Every write call and screenshot is logged there (tool, key, time, result).",
-      "The same post can never go out twice to the same account (scheduling or publishing a draft again returns the same post). Each key can create up to 20 posts a day and 10 an hour and make 60 write calls an hour (120 an hour across all your keys), and take 60 screenshots an hour.",
+      "The same post can never go out twice to the same account (scheduling or publishing a draft again returns the same post). Each key can create up to 20 posts a day and 10 an hour and make 60 write calls an hour (120 an hour across all your keys), and take 15 screenshots an hour.",
       "60 requests a minute per key or connection. Summaries and questions count toward your normal daily limits.",
       "Article text is labelled as untrusted web content, so a web page cannot instruct your assistant to post.",
       "Revoke a key or disconnect an app in Settings and it stops working on the next request.",
