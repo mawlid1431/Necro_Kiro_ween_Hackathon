@@ -7,6 +7,7 @@ import { getCurrentUser, requireUser } from "./lib/auth";
 import { internal } from "./_generated/api";
 import { canReadAnalytics } from "../lib/analytics/scopes";
 import {
+  customDays,
   rangeDays,
   sumMetrics,
   utcDay,
@@ -30,6 +31,11 @@ const rangeValidator = v.union(
   v.literal("12m"),
 );
 
+/** Custom from/to wins when both are valid; otherwise the preset range. */
+function windowFor(range: string, from?: string, to?: string) {
+  return (from && to ? customDays(from, to) : null) ?? rangeDays(range as AnalyticsRange);
+}
+
 function dayInRange(day: string, startDay: string, endDay: string): boolean {
   return day >= startDay && day <= endDay;
 }
@@ -52,8 +58,8 @@ function pickMetrics(row: Doc<"analyticsDaily">): MetricTotals {
 }
 
 export const overview = query({
-  args: { range: rangeValidator },
-  handler: async (ctx, { range }): Promise<AnalyticsOverview> => {
+  args: { range: rangeValidator, from: v.optional(v.string()), to: v.optional(v.string()) },
+  handler: async (ctx, { range, from, to }): Promise<AnalyticsOverview> => {
     const user = await getCurrentUser(ctx);
     if (!user) return { empty: true, range, totals: {}, platforms: [] };
 
@@ -65,7 +71,7 @@ export const overview = query({
 
     // Only this user's connection ids — never mix another account's snapshots.
     const ownIds = new Set(connections.map((c) => c._id));
-    const { startDay, endDay } = rangeDays(range as AnalyticsRange);
+    const { startDay, endDay } = windowFor(range, from, to);
     const daily = await ctx.db
       .query("analyticsDaily")
       .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))
@@ -93,15 +99,15 @@ export const overview = query({
 });
 
 export const series = query({
-  args: { range: rangeValidator, platform: v.optional(v.string()) },
-  handler: async (ctx, { range, platform }): Promise<SeriesPoint[]> => {
+  args: { range: rangeValidator, platform: v.optional(v.string()), from: v.optional(v.string()), to: v.optional(v.string()) },
+  handler: async (ctx, { range, platform, from, to }): Promise<SeriesPoint[]> => {
     const user = await getCurrentUser(ctx);
     if (!user) return [];
     const connections = (
       await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", user._id)).collect()
     ).filter((c) => ANALYTICS_PLATFORMS.includes(c.platform) && c.status === "active");
     const ownIds = new Set(connections.map((c) => c._id));
-    const { startDay, endDay, days } = rangeDays(range as AnalyticsRange);
+    const { startDay, endDay, days } = windowFor(range, from, to);
     const daily = await ctx.db
       .query("analyticsDaily")
       .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))

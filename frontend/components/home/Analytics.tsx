@@ -68,13 +68,41 @@ function accountStatus(c: ConnectionView, sync?: SyncHint): { label: string; ton
   return { label: copy.statusSoon, tone: "soon" };
 }
 
+type SortKey = "views" | "likes" | "comments" | "newest";
+const SORTS: { id: SortKey; label: string }[] = [
+  { id: "views", label: copy.metricViews },
+  { id: "likes", label: copy.metricLikes },
+  { id: "comments", label: copy.metricComments },
+  { id: "newest", label: copy.sortNewest },
+];
+
+function sortValue(row: { views?: number; impressions?: number; reach?: number; likes?: number; comments?: number; publishedAt?: number }, key: SortKey): number {
+  if (key === "likes") return row.likes ?? 0;
+  if (key === "comments") return row.comments ?? 0;
+  if (key === "newest") return row.publishedAt ?? 0;
+  return row.views ?? row.impressions ?? row.reach ?? 0;
+}
+
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+/** Quick custom windows: this calendar year, and last year to today. */
+function presetWindow(kind: "ytd" | "lastYear"): { from: string; to: string } {
+  const now = new Date();
+  const to = isoDay(now);
+  if (kind === "ytd") return { from: `${now.getUTCFullYear()}-01-01`, to };
+  return { from: `${now.getUTCFullYear() - 1}-01-01`, to };
+}
+
 export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const [range, setRange] = useState<AnalyticsRange>("30d");
   const [platform, setPlatform] = useState<string | undefined>(undefined);
+  // Custom window (YYYY-MM-DD). When set it overrides the preset range.
+  const [custom, setCustom] = useState<{ from: string; to: string } | null>(null);
+  const [sortBy, setSortBy] = useState<SortKey>("views");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const overview = useQuery(api.analytics.overview, { range });
-  const series = useQuery(api.analytics.series, { range, platform });
+  const win = custom ?? {};
+  const overview = useQuery(api.analytics.overview, { range, ...win });
+  const series = useQuery(api.analytics.series, { range, platform, ...win });
   const content = useQuery(api.analytics.content, { platform, limit: 25 });
   const sync = useQuery(api.analytics.syncStatus, {});
   const connections = useQuery(api.social.list, {});
@@ -182,7 +210,10 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
     );
   }
 
-  const t = overview?.totals ?? {};
+  const platforms = overview?.platforms ?? [];
+  const selected = platform ? platforms.find((p) => p.platform === platform) : undefined;
+  // One filter for the whole page: picking a platform narrows numbers, chart and top content to it.
+  const t = platform ? (selected?.totals ?? {}) : (overview?.totals ?? {});
   const hasTotals = Object.keys(t).length > 0;
   const pts = series ?? [];
   const labels = pts.map((p) => p.day.slice(5));
@@ -194,11 +225,19 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   ];
   // Only chart lines that have real data — empty lines are just noise.
   const chartSeries = allSeries.filter((s) => s.values.some((v) => v !== 0));
-  const platforms = overview?.platforms ?? [];
   const accountRows = (connections ?? []).filter((c) => c.configured || c.connected);
   const filterPlatforms = accountRows.filter((c) => c.connected && c.status !== "expired" && SYNC_PLATFORMS.has(c.platform));
   const TitleTag = embedded ? "h2" : "h1";
-  const hasYoutube = platforms.some((p) => p.platform === "youtube");
+  const hasYoutube = platform ? platform === "youtube" : platforms.some((p) => p.platform === "youtube");
+  const selectedName = platform ? names.names[platform as keyof typeof names.names] : undefined;
+  const selectedSync = platform ? (sync ?? []).find((s) => s.platform === platform) : undefined;
+  // Why a filtered platform has nothing to show (e.g. LinkedIn not approved yet).
+  const selectedEmptyReason =
+    platform && !hasTotals
+      ? selectedSync?.lastError
+        ? friendlyError(platform, selectedSync.lastError)
+        : copy.platformNoData(selectedName ?? platform)
+      : null;
 
   // Four headline numbers, only the ones a platform actually reports.
   const kpis = [
@@ -215,8 +254,8 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
   const byPlatformMax = Math.max(1, ...byPlatform.map((p) => p.value));
 
   const top = [...(content ?? [])]
-    .map((row) => ({ row, v: row.views ?? row.impressions ?? 0 }))
-    .sort((a, b) => b.v - a.v)
+    .map((row) => ({ row, v: row.views ?? row.impressions ?? row.reach ?? 0 }))
+    .sort((a, b) => sortValue(b.row, sortBy) - sortValue(a.row, sortBy))
     .slice(0, 5);
   const topMax = Math.max(1, ...top.map((x) => x.v));
 
@@ -236,16 +275,30 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
               <button
                 key={r.id}
                 type="button"
-                onClick={() => setRange(r.id)}
-                aria-pressed={range === r.id}
+                onClick={() => {
+                  setRange(r.id);
+                  setCustom(null);
+                }}
+                aria-pressed={!custom && range === r.id}
                 className={cn(
                   "rounded-md px-2.5 py-1 text-meta font-semibold transition-colors",
-                  range === r.id ? "bg-ecto/25 text-ecto-ink" : "text-subtle hover:text-ink",
+                  !custom && range === r.id ? "bg-ecto/25 text-ecto-ink" : "text-subtle hover:text-ink",
                 )}
               >
                 {r.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setCustom((c) => c ?? presetWindow("lastYear"))}
+              aria-pressed={!!custom}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-meta font-semibold transition-colors",
+                custom ? "bg-ecto/25 text-ecto-ink" : "text-subtle hover:text-ink",
+              )}
+            >
+              {copy.rangeCustom}
+            </button>
           </div>
           <Button size="sm" variant="secondary" onClick={() => void onRefresh()} disabled={liveBusy || !canSync.length}>
             <RefreshCw aria-hidden className={cn("size-4", liveBusy && "animate-spin")} strokeWidth={1.75} />
@@ -253,6 +306,38 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
           </Button>
         </div>
       </div>
+
+      {custom ? (
+        <div className="-mt-2 flex flex-wrap items-center justify-end gap-2 text-meta">
+          <label className="flex items-center gap-1.5 text-subtle">
+            {copy.rangeFrom}
+            <input
+              type="date"
+              value={custom.from}
+              max={custom.to}
+              onChange={(e) => e.target.value && setCustom({ ...custom, from: e.target.value })}
+              className="rounded-md border border-line bg-surface px-2 py-1 text-ink"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-subtle">
+            {copy.rangeTo}
+            <input
+              type="date"
+              value={custom.to}
+              min={custom.from}
+              max={isoDay(new Date())}
+              onChange={(e) => e.target.value && setCustom({ ...custom, to: e.target.value })}
+              className="rounded-md border border-line bg-surface px-2 py-1 text-ink"
+            />
+          </label>
+          <button type="button" onClick={() => setCustom(presetWindow("ytd"))} className="rounded-md bg-surface-muted px-2.5 py-1 font-semibold text-subtle hover:text-ink">
+            {copy.rangeThisYear}
+          </button>
+          <button type="button" onClick={() => setCustom(presetWindow("lastYear"))} className="rounded-md bg-surface-muted px-2.5 py-1 font-semibold text-subtle hover:text-ink">
+            {copy.rangeLastYearToNow}
+          </button>
+        </div>
+      ) : null}
 
       {error ? <p className="break-words text-meta text-danger [overflow-wrap:anywhere]">{error}</p> : null}
 
@@ -343,7 +428,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         })}
       </ul>
 
-      {!hasTotals ? <p className="text-meta text-subtle">{copy.noSnapshotsYet}</p> : null}
+      {!hasTotals && !platform ? <p className="text-meta text-subtle">{copy.noSnapshotsYet}</p> : null}
 
       {/* Headline numbers with a sparkline each */}
       {kpis.length ? (
@@ -363,7 +448,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
 
       {/* Main trend */}
       <ChartCard
-        title={copy.growthTitle}
+        title={selectedName ? `${copy.growthTitle} · ${selectedName}` : copy.growthTitle}
         description={copy.growthDesc}
         action={
           filterPlatforms.length > 1 ? (
@@ -371,6 +456,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
               <button
                 type="button"
                 onClick={() => setPlatform(undefined)}
+                aria-pressed={!platform}
                 className={cn("rounded-md px-2.5 py-1 text-[0.75rem] font-semibold", !platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle")}
               >
                 {copy.allPlatforms}
@@ -380,14 +466,15 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                   key={c.platform}
                   type="button"
                   onClick={() => setPlatform(c.platform)}
-                  aria-label={names.names[c.platform]}
+                  aria-pressed={platform === c.platform}
                   title={names.names[c.platform]}
                   className={cn(
-                    "inline-flex items-center rounded-md px-2 py-1",
-                    platform === c.platform ? "bg-ecto/25" : "bg-surface-muted opacity-70 hover:opacity-100",
+                    "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.75rem] font-semibold",
+                    platform === c.platform ? "bg-ecto/25 text-ecto-ink" : "bg-surface-muted text-subtle opacity-80 hover:opacity-100",
                   )}
                 >
                   <PlatformIcon platform={c.platform} brand className="size-4" />
+                  <span className="hidden sm:inline">{names.names[c.platform]}</span>
                 </button>
               ))}
             </div>
@@ -397,17 +484,18 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         {chartSeries.length ? (
           <LineChart labels={labels} series={chartSeries} height={260} ariaLabel={copy.growthTitle} format={(n) => n.toLocaleString()} />
         ) : (
-          <p className="py-16 text-center text-meta text-subtle">{copy.noSnapshotsYet}</p>
+          <p className="mx-auto max-w-md py-16 text-center text-meta text-subtle">{selectedEmptyReason ?? copy.noSnapshotsYet}</p>
         )}
       </ChartCard>
 
       {/* Two simple visuals side by side: where views come from, and what performed best */}
       <div className="grid gap-5 lg:grid-cols-2">
-        {byPlatform.length ? (
+        {byPlatform.length && !platform ? (
           <ChartCard title={copy.byPlatformTitle} description={copy.byPlatformDesc}>
             <ul className="flex flex-col gap-3">
               {byPlatform.map((p) => (
-                <li key={p.platform} className="flex items-center gap-3">
+                <li key={p.platform}>
+                  <button type="button" onClick={() => setPlatform(p.platform)} className="flex w-full items-center gap-3 rounded-md text-left hover:opacity-80">
                   <PlatformIcon platform={p.platform} brand className="size-5 shrink-0" />
                   <div className="min-w-0 flex-1">
                     <div className="mb-1 flex justify-between gap-2 text-meta">
@@ -418,15 +506,37 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                       <div className="necro-grow-x h-full rounded-full bg-ecto" style={{ width: `${(p.value / byPlatformMax) * 100}%` }} />
                     </div>
                   </div>
+                  </button>
                 </li>
               ))}
             </ul>
           </ChartCard>
         ) : null}
 
-        <ChartCard title={copy.contentTitle} className={byPlatform.length ? undefined : "lg:col-span-2"}>
+        <ChartCard
+          title={selectedName ? `${copy.contentTitle} · ${selectedName}` : copy.contentTitle}
+          className={byPlatform.length && !platform ? undefined : "lg:col-span-2"}
+          action={
+            top.length > 1 ? (
+              <label className="flex shrink-0 items-center gap-1.5 text-[0.75rem] text-subtle">
+                {copy.sortBy}
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortKey)}
+                  className="rounded-md border border-line bg-surface px-2 py-1 font-semibold text-ink"
+                >
+                  {SORTS.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : undefined
+          }
+        >
           {!top.length ? (
-            <p className="text-meta text-subtle">{copy.contentEmpty}</p>
+            <p className="text-meta text-subtle">{platform ? (selectedEmptyReason ?? copy.contentEmpty) : copy.contentEmpty}</p>
           ) : (
             <ol className="flex flex-col gap-3">
               {top.map(({ row, v }, i) => {

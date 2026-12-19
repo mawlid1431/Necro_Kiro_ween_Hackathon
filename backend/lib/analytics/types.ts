@@ -101,6 +101,29 @@ export function rangeDays(range: AnalyticsRange, now = Date.now()): { startDay: 
   return { startDay: days[0]!, endDay, days };
 }
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** Longest custom window (about two years) so one query never scans unbounded history. */
+export const MAX_CUSTOM_DAYS = 731;
+
+/**
+ * Inclusive UTC days for a custom from..to window (YYYY-MM-DD). Swaps reversed bounds, clamps `to`
+ * at today and keeps at most MAX_CUSTOM_DAYS ending at `to`. Returns null for malformed input.
+ */
+export function customDays(from: string, to: string, now = Date.now()): { startDay: string; endDay: string; days: string[] } | null {
+  if (!DAY_RE.test(from) || !DAY_RE.test(to)) return null;
+  let [a, b] = from <= to ? [from, to] : [to, from];
+  const today = utcDay(new Date(now));
+  if (b > today) b = today;
+  if (a > b) a = b;
+  const start = Date.parse(`${a}T00:00:00Z`);
+  const end = Date.parse(`${b}T00:00:00Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  const n = Math.min(MAX_CUSTOM_DAYS, Math.round((end - start) / 86_400_000) + 1);
+  const days: string[] = [];
+  for (let i = n - 1; i >= 0; i--) days.push(utcDay(new Date(end - i * 86_400_000)));
+  return { startDay: days[0]!, endDay: b, days };
+}
+
 export function utcDay(d: Date): string {
   return d.toISOString().slice(0, 10);
 }

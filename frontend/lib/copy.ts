@@ -896,6 +896,14 @@ export const analytics = {
   errTiktokAccess: "TikTok didn’t share video stats. Add video.list to your TikTok app, then allow analytics again.",
   errGeneric: "Couldn’t read analytics from this account. Try Refresh live.",
   statusNeedsAccess: "Needs access",
+  rangeCustom: "Custom",
+  rangeFrom: "From",
+  rangeTo: "To",
+  rangeThisYear: "This year",
+  rangeLastYearToNow: "Last year → today",
+  sortBy: "Sort",
+  sortNewest: "Newest",
+  platformNoData: (p: string) => `No ${p} analytics in this range yet.`,
 } as const;
 
 export const tabs = {
