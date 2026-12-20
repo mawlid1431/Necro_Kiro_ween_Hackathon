@@ -115,6 +115,10 @@ export const syncConnection = internalAction({
           ...metrics,
         });
       }
+      if ("seed" in result && result.seed) {
+        const { day: seedDay, ...seedCounters } = result.seed;
+        await ctx.runMutation(internal.analytics.seedCounters, { connectionId: c._id, day: seedDay, ...seedCounters });
+      }
       for (const item of result.content) {
         const row = item as {
           platformContentId: string;

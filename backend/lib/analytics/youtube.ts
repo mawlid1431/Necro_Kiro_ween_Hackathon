@@ -13,7 +13,13 @@ export type YoutubeContent = {
   shares?: number;
 };
 
-export type YoutubeAnalyticsResult = { daily: YoutubeDaily[]; content: YoutubeContent[] };
+export type YoutubeCounters = { lifetimeViews?: number; lifetimeLikes?: number };
+export type YoutubeAnalyticsResult = {
+  daily: (YoutubeDaily & YoutubeCounters)[];
+  content: YoutubeContent[];
+  /** Running counters at the end of YouTube Analytics' last reported day (to compare the first live day with). */
+  seed?: { day: string } & YoutubeCounters;
+};
 
 type ReportBody = { columnHeaders?: { name: string }[]; rows?: (string | number)[][] };
 
@@ -106,16 +112,33 @@ async function youtubeJson<T>(accessToken: string, url: URL): Promise<{ ok: true
   return { ok: true, body: (text ? JSON.parse(text) : {}) as T };
 }
 
-async function fetchChannelSubscribers(accessToken: string, endDay: string): Promise<YoutubeDaily | null> {
+const count = (raw?: string) => {
+  const n = raw !== undefined ? Number(raw) : NaN;
+  return Number.isFinite(n) ? n : undefined;
+};
+
+/** The channel's live counters: subscribers, all-time views and how many videos it has. */
+async function fetchChannelStats(accessToken: string): Promise<{ subscribers?: number; views?: number; videos?: number } | null> {
   const statsUrl = new URL("https://www.googleapis.com/youtube/v3/channels");
   statsUrl.searchParams.set("part", "statistics");
   statsUrl.searchParams.set("mine", "true");
-  const stats = await youtubeJson<{ items?: { statistics?: { subscriberCount?: string } }[] }>(accessToken, statsUrl);
+  const stats = await youtubeJson<{ items?: { statistics?: { subscriberCount?: string; viewCount?: string; videoCount?: string } }[] }>(accessToken, statsUrl);
   if (!stats.ok) return null;
-  const subRaw = stats.body.items?.[0]?.statistics?.subscriberCount;
-  const subs = subRaw !== undefined ? Number(subRaw) : undefined;
-  if (typeof subs !== "number" || !Number.isFinite(subs)) return null;
-  return { day: endDay, followers: subs };
+  const st = stats.body.items?.[0]?.statistics;
+  return st ? { subscribers: count(st.subscriberCount), views: count(st.viewCount), videos: count(st.videoCount) } : null;
+}
+
+/** YouTube Analytics' all-time views and likes up to `endDay` (one row, no dimensions). */
+async function fetchCumulative(accessToken: string, endDay: string): Promise<{ views?: number; likes?: number } | null> {
+  const url = new URL("https://youtubeanalytics.googleapis.com/v2/reports");
+  url.searchParams.set("ids", "channel==MINE");
+  url.searchParams.set("startDate", "2005-02-14");
+  url.searchParams.set("endDate", endDay);
+  url.searchParams.set("metrics", "views,likes");
+  const r = await youtubeJson<ReportBody>(accessToken, url);
+  const row = r.ok ? r.body.rows?.[0] : undefined;
+  if (!r.ok || !row) return null;
+  return { views: num(row, colIndex(r.body.columnHeaders, "views")), likes: num(row, colIndex(r.body.columnHeaders, "likes")) };
 }
 
 async function fetchVideoContent(accessToken: string): Promise<YoutubeContent[]> {
@@ -192,7 +215,22 @@ export async function fetchYouTubeAnalytics(
   }
 
   const content = await fetchVideoContent(accessToken);
-  const subs = await fetchChannelSubscribers(accessToken, opts.endDay);
+  const channel = await fetchChannelStats(accessToken);
+  // Likes as a running counter only when every video is in the list (the channel's video count says so).
+  const allVideos = channel?.videos !== undefined && content.length >= channel.videos;
+  const likesNow = allVideos && content.every((c) => c.likes !== undefined) ? content.reduce((n, c) => n + (c.likes ?? 0), 0) : undefined;
+  const live: YoutubeCounters = {
+    ...(channel?.views !== undefined ? { lifetimeViews: channel.views } : {}),
+    ...(likesNow !== undefined ? { lifetimeLikes: likesNow } : {}),
+  };
+  const lastReported = daily.filter((d) => d.views !== undefined).map((d) => d.day).sort().pop();
+  let seed: YoutubeAnalyticsResult["seed"];
+  if (report.ok && lastReported && lastReported < opts.endDay && live.lifetimeViews !== undefined) {
+    const cum = await fetchCumulative(accessToken, lastReported);
+    if (cum?.views !== undefined) {
+      seed = { day: lastReported, lifetimeViews: cum.views, ...(live.lifetimeLikes !== undefined && cum.likes !== undefined ? { lifetimeLikes: cum.likes } : {}) };
+    }
+  }
 
   if (!daily.length && content.length) {
     const totals = content.reduce(
@@ -207,10 +245,15 @@ export async function fetchYouTubeAnalytics(
     if (Object.keys(totals).length) daily.push({ day: opts.endDay, ...totals });
   }
 
-  if (subs) {
+  if (channel && (channel.subscribers !== undefined || Object.keys(live).length)) {
+    const today: YoutubeDaily & YoutubeCounters = {
+      day: opts.endDay,
+      ...(channel.subscribers !== undefined ? { followers: channel.subscribers } : {}),
+      ...live,
+    };
     const end = daily.find((d) => d.day === opts.endDay);
-    if (end) end.followers = subs.followers;
-    else daily.push(subs);
+    if (end) Object.assign(end, today);
+    else daily.push(today);
   }
 
   if (!daily.length && !content.length) {
@@ -219,5 +262,5 @@ export async function fetchYouTubeAnalytics(
     );
   }
 
-  return { daily, content };
+  return { daily, content, ...(seed ? { seed } : {}) };
 }

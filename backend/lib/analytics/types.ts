@@ -27,6 +27,8 @@ export type PlatformAnalytics = {
   lifetime?: boolean;
   /** The newest day this account reported views, likes or reach (YouTube reports 2–3 days late). */
   latestDataDay?: string;
+  /** YouTube days shown from the live counters because YouTube Analytics hasn't reported them yet. */
+  liveDays?: string[];
 };
 
 export type AnalyticsOverview = {
@@ -168,6 +170,46 @@ export function sumMetrics(rows: MetricTotals[]): MetricTotals {
 const LEVEL_KEYS = new Set<keyof MetricTotals>(["followers"]);
 /** TikTok's API gives lifetime totals per video, so each saved day holds the running total, not that day's activity. */
 export const LIFETIME_PLATFORMS = new Set(["tiktok"]);
+
+export type Counters = { lifetimeViews?: number; lifetimeLikes?: number };
+
+/**
+ * YouTube: days YouTube Analytics hasn't reported yet get views/likes from the live running counters, as
+ * counter(day) − the previous counter (an earlier day's, or `before`). Reported days keep the official numbers.
+ * Returns the rows plus which days were filled live.
+ */
+export function fillFromCounters<T extends MetricTotals & Counters & { day: string }>(
+  rows: T[],
+  before?: Counters,
+): { rows: (MetricTotals & { day: string })[]; liveDays: string[] } {
+  const sorted = [...rows].sort((a, b) => a.day.localeCompare(b.day));
+  let prev: Counters = { ...before };
+  const liveDays: string[] = [];
+  const out = sorted.map((r) => {
+    const { lifetimeViews, lifetimeLikes, ...m } = r;
+    const filled: MetricTotals & { day: string } = { ...m };
+    let live = false;
+    if (filled.views === undefined && lifetimeViews !== undefined && prev.lifetimeViews !== undefined) {
+      filled.views = Math.max(0, lifetimeViews - prev.lifetimeViews);
+      live = true;
+    }
+    if (filled.likes === undefined && lifetimeLikes !== undefined && prev.lifetimeLikes !== undefined) {
+      filled.likes = Math.max(0, lifetimeLikes - prev.lifetimeLikes);
+      live = true;
+    }
+    if (live) liveDays.push(r.day);
+    // A day without its own counter moves the running total on by what YouTube reported for it, so a later live day
+    // never counts that day's views again.
+    const step = (own: number | undefined, last: number | undefined, reported: number | undefined) =>
+      own ?? (last !== undefined && reported !== undefined ? last + reported : last);
+    prev = {
+      lifetimeViews: step(lifetimeViews, prev.lifetimeViews, live ? undefined : m.views),
+      lifetimeLikes: step(lifetimeLikes, prev.lifetimeLikes, live ? undefined : m.likes),
+    };
+    return filled;
+  });
+  return { rows: out, liveDays };
+}
 
 /** The latest value of each metric across day rows (rows in any order). */
 function latestOf(rows: (MetricTotals & { day: string })[]): MetricTotals {

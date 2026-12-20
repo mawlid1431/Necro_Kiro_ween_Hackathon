@@ -1,7 +1,7 @@
 // Dashboard organic analytics: owned snapshots only. Never returns tokens.
 
 import { v } from "convex/values";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getCurrentUser, requireUser } from "./lib/auth";
 import { internal } from "./_generated/api";
@@ -12,6 +12,8 @@ import {
   sumMetrics,
   windowTotals,
   snapshotsToDaily,
+  fillFromCounters,
+  type Counters,
   LIFETIME_PLATFORMS,
   utcDay,
   type AnalyticsOverview,
@@ -60,6 +62,28 @@ function pickMetrics(row: Doc<"analyticsDaily">): MetricTotals {
   };
 }
 
+const counters = (r: Doc<"analyticsDaily">): Counters => ({
+  ...(r.lifetimeViews !== undefined ? { lifetimeViews: r.lifetimeViews } : {}),
+  ...(r.lifetimeLikes !== undefined ? { lifetimeLikes: r.lifetimeLikes } : {}),
+});
+
+/** The newest running counters saved before `startDay`, to compare the window's first day with. */
+async function countersBefore(ctx: QueryCtx, connectionId: Id<"connections">, startDay: string): Promise<Counters | undefined> {
+  const earlier = await ctx.db
+    .query("analyticsDaily")
+    .withIndex("by_connection_day", (q) => q.eq("connectionId", connectionId).lt("day", startDay))
+    .order("desc")
+    .take(40);
+  const hit = earlier.find((r) => r.lifetimeViews !== undefined || r.lifetimeLikes !== undefined);
+  return hit ? counters(hit) : undefined;
+}
+
+/** YouTube rows with the days Analytics hasn't reported yet filled from the live counters. */
+async function youtubeRows(ctx: QueryCtx, connectionId: Id<"connections">, own: Doc<"analyticsDaily">[], startDay: string) {
+  const before = await countersBefore(ctx, connectionId, startDay);
+  return fillFromCounters(own.map((r) => ({ day: r.day, ...pickMetrics(r), ...counters(r) })), before);
+}
+
 export const overview = query({
   args: { range: rangeValidator, from: v.optional(v.string()), to: v.optional(v.string()) },
   handler: async (ctx, { range, from, to }): Promise<AnalyticsOverview> => {
@@ -88,8 +112,10 @@ export const overview = query({
       if (!latestDataDay.has(r.connectionId) && ((m.views ?? 0) > 0 || (m.likes ?? 0) > 0 || (m.reach ?? 0) > 0)) latestDataDay.set(r.connectionId, r.day);
     }
 
-    const platforms = connections.map((c) => {
-      const rows = inRange.filter((r) => r.connectionId === c._id).map((r) => ({ day: r.day, ...pickMetrics(r) }));
+    const platforms = await Promise.all(connections.map(async (c) => {
+      const own = inRange.filter((r) => r.connectionId === c._id);
+      const yt = c.platform === "youtube" ? await youtubeRows(ctx, c._id, own, startDay) : null;
+      const rows = yt ? yt.rows : own.map((r) => ({ day: r.day, ...pickMetrics(r) }));
       const lifetime = LIFETIME_PLATFORMS.has(c.platform);
       return {
         platform: c.platform,
@@ -100,8 +126,9 @@ export const overview = query({
         totals: windowTotals(rows, lifetime),
         ...(lifetime ? { lifetime: true } : {}),
         ...(latestDataDay.has(c._id) ? { latestDataDay: latestDataDay.get(c._id) } : {}),
+        ...(yt?.liveDays.length ? { liveDays: yt.liveDays } : {}),
       };
-    });
+    }));
 
     return {
       empty: false,
@@ -133,7 +160,12 @@ export const series = query({
     const perDay: (MetricTotals & { day: string })[] = [];
     for (const c of connections) {
       if (platform && c.platform !== platform) continue;
-      const own = filtered.filter((r) => r.connectionId === c._id).map((r) => ({ day: r.day, ...pickMetrics(r) }));
+      const ownDocs = filtered.filter((r) => r.connectionId === c._id);
+      if (c.platform === "youtube") {
+        perDay.push(...(await youtubeRows(ctx, c._id, ownDocs, startDay)).rows);
+        continue;
+      }
+      const own = ownDocs.map((r) => ({ day: r.day, ...pickMetrics(r) }));
       if (!LIFETIME_PLATFORMS.has(c.platform)) {
         perDay.push(...own);
         continue;
@@ -341,6 +373,8 @@ const dailyMetrics = {
   followersDelta: v.optional(v.number()),
   profileViews: v.optional(v.number()),
   watchTimeSec: v.optional(v.number()),
+  lifetimeViews: v.optional(v.number()),
+  lifetimeLikes: v.optional(v.number()),
 };
 
 export const upsertDaily = internalMutation({
@@ -360,6 +394,26 @@ export const upsertDaily = internalMutation({
     const body = { userId, connectionId, platform, day, ...metrics, updatedAt: Date.now() };
     if (existing) await ctx.db.patch(existing._id, body);
     else await ctx.db.insert("analyticsDaily", body);
+  },
+});
+
+/**
+ * First live sync only: the running counters at the end of YouTube Analytics' last reported day, so the days since
+ * can be shown at once. Skipped once any counters were saved on or before that day.
+ */
+export const seedCounters = internalMutation({
+  args: { connectionId: v.id("connections"), day: v.string(), lifetimeViews: v.optional(v.number()), lifetimeLikes: v.optional(v.number()) },
+  handler: async (ctx, a) => {
+    const upTo = await ctx.db
+      .query("analyticsDaily")
+      .withIndex("by_connection_day", (q) => q.eq("connectionId", a.connectionId).lte("day", a.day))
+      .order("desc")
+      .take(40);
+    if (upTo.some((r) => r.lifetimeViews !== undefined || r.lifetimeLikes !== undefined)) return false;
+    const row = upTo.find((r) => r.day === a.day);
+    if (!row) return false;
+    await ctx.db.patch(row._id, { lifetimeViews: a.lifetimeViews, lifetimeLikes: a.lifetimeLikes });
+    return true;
   },
 });
 

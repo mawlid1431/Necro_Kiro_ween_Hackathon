@@ -571,6 +571,10 @@ export default defineSchema({
     followersDelta: v.optional(v.number()),
     profileViews: v.optional(v.number()),
     watchTimeSec: v.optional(v.number()),
+    // YouTube's live running counters (channel views, likes on its videos) at the day's last sync. The day's views
+    // and likes come from YouTube Analytics 2–3 days late; until then they are counter(day) − counter(day before).
+    lifetimeViews: v.optional(v.number()),
+    lifetimeLikes: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_user_day", ["userId", "day"])
