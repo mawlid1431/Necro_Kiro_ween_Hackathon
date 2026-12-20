@@ -565,6 +565,40 @@ export async function cancelFor(ctx: MutationCtx, userId: Id<"users">, publishId
   }
 }
 
+/**
+ * Deletes posts from Necro: scheduled ones are cancelled first, failed, cancelled and posted ones are removed from the
+ * calendar. A posted one stays on the social network (Necro can't delete it there) and leaves the Circle. A post that is
+ * going out right now is skipped. Up to 100 at once; returns what was removed and what was skipped.
+ */
+export const removePosts = mutation({
+  args: { publishIds: v.array(v.id("publishes")) },
+  handler: async (ctx, { publishIds }) => {
+    const user = await requireUser(ctx);
+    if (publishIds.length > 100) fail("LIMIT", "Delete up to 100 posts at a time.");
+    let removed = 0;
+    let unshared = 0;
+    const skipped: string[] = [];
+    for (const id of new Set(publishIds)) {
+      const p = await ctx.db.get(id);
+      if (!p || p.userId !== user._id) continue; // already gone, or not yours
+      if (p.status === "posting") {
+        skipped.push(id);
+        continue;
+      }
+      if (p.jobId) await ctx.scheduler.cancel(p.jobId);
+      for (const sp of await ctx.db.query("sharedPosts").withIndex("by_publish", (q) => q.eq("publishId", id)).collect()) {
+        await ctx.db.delete(sp._id);
+        unshared++;
+      }
+      await ctx.db.delete(id);
+      await releaseLater(ctx, p.imageId);
+      removed++;
+    }
+    if (unshared) await ctx.db.patch(user._id, { sharedCount: Math.max(0, (user.sharedCount ?? 0) - unshared) });
+    return { removed, skipped: skipped.length };
+  },
+});
+
 export const reschedule = mutation({
   args: { publishId: v.id("publishes"), at: v.number() },
   handler: async (ctx, { publishId, at }) => {

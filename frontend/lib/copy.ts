@@ -522,6 +522,20 @@ export const witching = {
   notifyBody: (title: string, platform: string) => `${title} — on ${platform}`,
   confirmCancel: "Cancel this scheduled post?",
   confirmCancelBody: "It will not be posted or reminded. You can schedule it again from Resurrect.",
+  more: (n: number) => `+${n} more`,
+  openDay: "See all posts on this day",
+  deletePost: "Delete",
+  selectAll: "Select all",
+  selectFailed: "Select failed",
+  clearSelection: "Clear",
+  selectPost: (title: string) => `Select ${title}`,
+  deleteSelected: (n: number) => `Delete ${n} selected`,
+  confirmDelete: (n: number) => (n === 1 ? "Delete this post?" : `Delete ${n} posts?`),
+  confirmDeleteBody:
+    "They are removed from Necro for good, and scheduled ones will not go out. Posts that are already live stay on the social network: delete those there.",
+  confirmDeleteYes: "Yes, delete",
+  deleted: (n: number, skipped: number) =>
+    `Deleted ${n} post${n === 1 ? "" : "s"}.${skipped ? ` ${skipped} going out right now ${skipped === 1 ? "was" : "were"} kept: try again in a minute.` : ""}`,
 } as const;
 
 export const youtubeFields = {

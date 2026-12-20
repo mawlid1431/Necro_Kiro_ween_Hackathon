@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
-import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, RefreshCw, Share2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, RefreshCw, Share2, Trash2 } from "lucide-react";
 import { api } from "@backend/convex/_generated/api";
 import type { TimelineEntry } from "@backend/convex/social";
 import { PlatformIcon } from "@/components/brand/PlatformIcon";
 import { Composer } from "./Composer";
 import { EditPost } from "./EditPost";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/ui/confirm";
 import { Notice } from "@/components/ui/field";
 import { composer, connectors as names, editPost, witching as copy } from "@/lib/copy";
@@ -48,8 +49,11 @@ const STATUS_STYLE: Record<string, string> = {
   canceled: "bg-surface-muted text-subtle line-through",
 };
 
-function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
+type Pick = { checked: boolean; onToggle: () => void };
+
+function Entry({ e, now, tz, pick }: { e: TimelineEntry; now: number; tz: string; pick?: Pick }) {
   const cancel = useMutation(api.social.cancelScheduled);
+  const remove = useMutation(api.social.removePosts);
   const reschedule = useMutation(api.social.reschedule);
   const markShared = useMutation(api.social.markShared);
   const retry = useMutation(api.social.retryFailed);
@@ -89,6 +93,16 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
   return (
     <li className={cn("rounded-lg border bg-surface p-3", e.status === "due" ? "border-amber-400" : "border-line")}>
       <div className="flex items-start gap-3">
+        {pick ? (
+          <input
+            type="checkbox"
+            checked={pick.checked}
+            onChange={pick.onToggle}
+            disabled={e.status === "posting"}
+            aria-label={copy.selectPost(e.itemTitle)}
+            className="mt-1.5 size-4 shrink-0 accent-ecto"
+          />
+        ) : null}
         <PlatformIcon platform={e.platform} brand className="mt-0.5 size-6 shrink-0" />
         {e.imageUrl && e.mediaType === "video" ? (
           <video src={e.imageUrl} muted preload="metadata" className="size-14 shrink-0 rounded-md border border-line bg-black object-cover" aria-hidden />
@@ -156,6 +170,20 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
                 <RefreshCw aria-hidden strokeWidth={1.75} /> {copy.retry}
               </Button>
             ) : null}
+            {e.status !== "posting" ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-danger"
+                onClick={async () => {
+                  if (await confirm({ title: copy.confirmDelete(1), body: copy.confirmDeleteBody, tone: "danger", confirmLabel: copy.confirmDeleteYes })) {
+                    await run(() => remove({ publishIds: [e._id] }));
+                  }
+                }}
+              >
+                <Trash2 aria-hidden strokeWidth={1.75} /> {copy.deletePost}
+              </Button>
+            ) : null}
             {e.status === "posted" && e.url ? (
               <a href={e.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-meta font-semibold text-ecto-ink hover:underline">
                 {copy.viewPost} <ExternalLink aria-hidden className="size-3.5" />
@@ -199,6 +227,72 @@ function Entry({ e, now, tz }: { e: TimelineEntry; now: number; tz: string }) {
   );
 }
 
+/** Every post on one day, with checkboxes to delete several at once (failed ones included). */
+function DayPosts({ items, now, tz }: { items: TimelineEntry[]; now: number; tz: string }) {
+  const remove = useMutation(api.social.removePosts);
+  const { confirm } = useConfirm();
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const live = new Set(items.map((e) => e._id as string));
+  const chosen = [...picked].filter((id) => live.has(id)); // a post deleted elsewhere drops out
+  const deletable = items.filter((e) => e.status !== "posting");
+  const failed = deletable.filter((e) => e.status === "failed");
+  const toggle = (id: string) =>
+    setPicked((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+
+  async function deleteChosen() {
+    if (!chosen.length || !(await confirm({ title: copy.confirmDelete(chosen.length), body: copy.confirmDeleteBody, tone: "danger", confirmLabel: copy.confirmDeleteYes }))) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await remove({ publishIds: chosen as TimelineEntry["_id"][] });
+      setPicked(new Set());
+      setMsg({ ok: true, text: copy.deleted(r.removed, r.skipped) });
+    } catch (err) {
+      setMsg({ ok: false, text: errorMessage(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!items.length) return <p className="text-meta text-subtle">{copy.dayEmpty}</p>;
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={() => setPicked(new Set(deletable.map((e) => e._id)))}>
+          {copy.selectAll}
+        </Button>
+        {failed.length ? (
+          <Button size="sm" variant="secondary" onClick={() => setPicked(new Set(failed.map((e) => e._id)))}>
+            {copy.selectFailed} ({failed.length})
+          </Button>
+        ) : null}
+        {chosen.length ? (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setPicked(new Set())}>
+              {copy.clearSelection}
+            </Button>
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => void deleteChosen()} className="ml-auto">
+              <Trash2 aria-hidden strokeWidth={1.75} /> {copy.deleteSelected(chosen.length)}
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {msg ? <Notice tone={msg.ok ? "ok" : "error"}>{msg.text}</Notice> : null}
+      <ul className="flex flex-col gap-2">
+        {items.map((e) => (
+          <Entry key={e._id} e={e} now={now} tz={tz} pick={{ checked: picked.has(e._id), onToggle: () => toggle(e._id) }} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Witching Hour: the month calendar of scheduled and published posts, plus a live timeline. */
 export function WitchingHour() {
   const now = useNow();
@@ -212,6 +306,7 @@ export function WitchingHour() {
   // Home and the checklist link to /calendar?compose=1 to open the composer straight away.
   const params = useSearchParams();
   const [composing, setComposing] = useState(() => params.get("compose") === "1");
+  const [dayOpen, setDayOpen] = useState(false);
   const cells = useMemo(() => monthGridIn(view.y, view.m, tz), [view, tz]);
   // Stable query ranges (not "now", which ticks), so the live subscription is not re-created every 30 s.
   const monthRange = useMemo(() => ({ from: cells[0], to: cells[41] + DAY + 3_600_000 }), [cells]); // the last day may be 25 h (DST)
@@ -277,7 +372,10 @@ export function WitchingHour() {
                 <button
                   key={day}
                   type="button"
-                  onClick={() => setSelected(day)}
+                  onClick={() => {
+                    setSelected(day);
+                    if (items.length) setDayOpen(true);
+                  }}
                   aria-pressed={isSel}
                   aria-label={`${formatIn(day, tz, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}: ${items.length}`}
                   className={cn(
@@ -309,7 +407,7 @@ export function WitchingHour() {
                       ))}
                     </span>
                   ) : null}
-                  {items.length > 3 ? <span className="hidden text-[0.6875rem] text-subtle sm:block">+{items.length - 3}</span> : null}
+                  {items.length > 3 ? <span className="hidden text-[0.6875rem] font-semibold text-copy sm:block">{copy.more(items.length - 3)}</span> : null}
                 </button>
               );
             })}
@@ -318,16 +416,19 @@ export function WitchingHour() {
 
         <div>
           <h3 className="mb-2 text-meta font-bold tracking-[0.08em] text-subtle uppercase">{formatIn(selected, tz, { weekday: "long", day: "numeric", month: "long" })}</h3>
-          {month === undefined ? null : dayItems.length ? (
-            <ul className="flex flex-col gap-2">
-              {dayItems.map((e) => (
-                <Entry key={e._id} e={e} now={now} tz={tz} />
-              ))}
-            </ul>
-          ) : (
-            <p className="text-meta text-subtle">{copy.dayEmpty}</p>
-          )}
+          {month === undefined ? null : <DayPosts key={selected} items={dayItems} now={now} tz={tz} />}
         </div>
+        <Dialog
+          open={dayOpen && dayItems.length > 0}
+          onOpenChange={setDayOpen}
+          title={formatIn(selected, tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+          description={copy.openDay}
+          className="max-w-2xl"
+        >
+          <div className="max-h-[70vh] overflow-y-auto pr-1">
+            <DayPosts key={selected} items={dayItems} now={now} tz={tz} />
+          </div>
+        </Dialog>
       </section>
 
       <aside className="flex min-w-0 flex-col gap-6">

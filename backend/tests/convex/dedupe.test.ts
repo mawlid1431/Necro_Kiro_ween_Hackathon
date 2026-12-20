@@ -151,3 +151,20 @@ describe("reliability", () => {
     void aliceId;
   });
 });
+
+describe("deleting posts from the calendar (one or many)", () => {
+  it("removes scheduled, failed and cancelled posts at once, skips one going out, and never touches another user's", async () => {
+    const { t, alice, bob, aliceId, bobId, itemId, x } = await setup();
+    const { publishId: scheduled } = await alice.mutation(api.social.schedule, { draftId: x, platform: "x", text: "One", at: Date.now() + HOUR });
+    const failed = await t.run((ctx) => ctx.db.insert("publishes", { userId: aliceId, itemId, platform: "linkedin", text: "Two", status: "failed", error: "nope", at: Date.now(), kind: "manual", createdAt: Date.now() } as never));
+    const posting = await t.run((ctx) => ctx.db.insert("publishes", { userId: aliceId, itemId, platform: "instagram", text: "Three", status: "posting", at: Date.now(), kind: "manual", createdAt: Date.now() } as never));
+    const bobs = await t.run((ctx) => ctx.db.insert("publishes", { userId: bobId, itemId, platform: "x", text: "Bob", status: "failed", at: Date.now(), kind: "manual", createdAt: Date.now() } as never));
+
+    const r = await alice.mutation(api.social.removePosts, { publishIds: [scheduled, failed, posting, bobs] });
+    expect(r).toEqual({ removed: 2, skipped: 1 });
+    const left = await t.run((ctx) => ctx.db.query("publishes").collect());
+    expect(left.map((p) => p._id).sort()).toEqual([posting, bobs].sort());
+    expect(await bob.mutation(api.social.removePosts, { publishIds: [bobs] })).toEqual({ removed: 1, skipped: 0 });
+    await expect(alice.mutation(api.social.removePosts, { publishIds: Array(101).fill(posting) })).rejects.toThrow(/up to 100/);
+  });
+});
