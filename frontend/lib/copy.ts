@@ -898,6 +898,7 @@ export const analytics = {
   metricShares: "Shares",
   metricClicks: "Clicks",
   metricFollowers: "Followers",
+  metricAudience: "Followers + subscribers",
   metricSubscribers: "Subscribers",
   metricGrowth: "Audience growth",
   metricWatch: "Watch time (min)",

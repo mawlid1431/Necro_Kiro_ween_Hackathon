@@ -171,7 +171,7 @@ const LEVEL_KEYS = new Set<keyof MetricTotals>(["followers"]);
 /** TikTok's API gives lifetime totals per video, so each saved day holds the running total, not that day's activity. */
 export const LIFETIME_PLATFORMS = new Set(["tiktok"]);
 
-export type Counters = { lifetimeViews?: number; lifetimeLikes?: number };
+export type Counters = { lifetimeViews?: number; lifetimeLikes?: number; firstLifetimeViews?: number; firstLifetimeLikes?: number };
 
 /**
  * YouTube: days YouTube Analytics hasn't reported yet get views/likes from the live running counters, as
@@ -186,15 +186,19 @@ export function fillFromCounters<T extends MetricTotals & Counters & { day: stri
   let prev: Counters = { ...before };
   const liveDays: string[] = [];
   const out = sorted.map((r) => {
-    const { lifetimeViews, lifetimeLikes, ...m } = r;
+    const { lifetimeViews, lifetimeLikes, firstLifetimeViews, firstLifetimeLikes, ...m } = r;
     const filled: MetricTotals & { day: string } = { ...m };
     let live = false;
-    if (filled.views === undefined && lifetimeViews !== undefined && prev.lifetimeViews !== undefined) {
-      filled.views = Math.max(0, lifetimeViews - prev.lifetimeViews);
+    // Compared with the day before's last counter, or else with this day's own first one ("so far today").
+    const base = (p: number | undefined, first: number | undefined) => p ?? first;
+    const bv = base(prev.lifetimeViews, firstLifetimeViews);
+    const bl = base(prev.lifetimeLikes, firstLifetimeLikes);
+    if (filled.views === undefined && lifetimeViews !== undefined && bv !== undefined) {
+      filled.views = Math.max(0, lifetimeViews - bv);
       live = true;
     }
-    if (filled.likes === undefined && lifetimeLikes !== undefined && prev.lifetimeLikes !== undefined) {
-      filled.likes = Math.max(0, lifetimeLikes - prev.lifetimeLikes);
+    if (filled.likes === undefined && lifetimeLikes !== undefined && bl !== undefined) {
+      filled.likes = Math.max(0, lifetimeLikes - bl);
       live = true;
     }
     if (live) liveDays.push(r.day);

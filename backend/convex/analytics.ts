@@ -65,6 +65,8 @@ function pickMetrics(row: Doc<"analyticsDaily">): MetricTotals {
 const counters = (r: Doc<"analyticsDaily">): Counters => ({
   ...(r.lifetimeViews !== undefined ? { lifetimeViews: r.lifetimeViews } : {}),
   ...(r.lifetimeLikes !== undefined ? { lifetimeLikes: r.lifetimeLikes } : {}),
+  ...(r.firstLifetimeViews !== undefined ? { firstLifetimeViews: r.firstLifetimeViews } : {}),
+  ...(r.firstLifetimeLikes !== undefined ? { firstLifetimeLikes: r.firstLifetimeLikes } : {}),
 });
 
 /** The newest running counters saved before `startDay`, to compare the window's first day with. */
@@ -391,29 +393,29 @@ export const upsertDaily = internalMutation({
       .withIndex("by_connection_day", (q) => q.eq("connectionId", a.connectionId).eq("day", a.day))
       .unique();
     const { userId, connectionId, platform, day, ...metrics } = a;
-    const body = { userId, connectionId, platform, day, ...metrics, updatedAt: Date.now() };
+    // Keep the day's first running counters, so the day's own activity shows before tomorrow.
+    const first = {
+      ...(a.lifetimeViews !== undefined ? { firstLifetimeViews: existing?.firstLifetimeViews ?? a.lifetimeViews } : {}),
+      ...(a.lifetimeLikes !== undefined ? { firstLifetimeLikes: existing?.firstLifetimeLikes ?? a.lifetimeLikes } : {}),
+    };
+    const body = { userId, connectionId, platform, day, ...metrics, ...first, updatedAt: Date.now() };
     if (existing) await ctx.db.patch(existing._id, body);
     else await ctx.db.insert("analyticsDaily", body);
   },
 });
 
-/**
- * First live sync only: the running counters at the end of YouTube Analytics' last reported day, so the days since
- * can be shown at once. Skipped once any counters were saved on or before that day.
- */
-export const seedCounters = internalMutation({
-  args: { connectionId: v.id("connections"), day: v.string(), lifetimeViews: v.optional(v.number()), lifetimeLikes: v.optional(v.number()) },
-  handler: async (ctx, a) => {
-    const upTo = await ctx.db
-      .query("analyticsDaily")
-      .withIndex("by_connection_day", (q) => q.eq("connectionId", a.connectionId).lte("day", a.day))
-      .order("desc")
-      .take(40);
-    if (upTo.some((r) => r.lifetimeViews !== undefined || r.lifetimeLikes !== undefined)) return false;
-    const row = upTo.find((r) => r.day === a.day);
-    if (!row) return false;
-    await ctx.db.patch(row._id, { lifetimeViews: a.lifetimeViews, lifetimeLikes: a.lifetimeLikes });
-    return true;
+/** Clears saved YouTube running counters for one account (used once to drop counters from an older formula). */
+export const clearCounters = internalMutation({
+  args: { connectionId: v.id("connections") },
+  handler: async (ctx, { connectionId }) => {
+    const rows = await ctx.db.query("analyticsDaily").withIndex("by_connection_day", (q) => q.eq("connectionId", connectionId)).collect();
+    let n = 0;
+    for (const r of rows) {
+      if (r.lifetimeViews === undefined && r.lifetimeLikes === undefined) continue;
+      await ctx.db.patch(r._id, { lifetimeViews: undefined, lifetimeLikes: undefined, firstLifetimeViews: undefined, firstLifetimeLikes: undefined });
+      n++;
+    }
+    return n;
   },
 });
 

@@ -575,6 +575,8 @@ export default defineSchema({
     // and likes come from YouTube Analytics 2–3 days late; until then they are counter(day) − counter(day before).
     lifetimeViews: v.optional(v.number()),
     lifetimeLikes: v.optional(v.number()),
+    firstLifetimeViews: v.optional(v.number()), // the counters at the day's first sync: "today so far" before a day-before counter exists
+    firstLifetimeLikes: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_user_day", ["userId", "day"])

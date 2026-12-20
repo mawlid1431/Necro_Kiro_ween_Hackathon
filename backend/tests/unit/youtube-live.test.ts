@@ -35,9 +35,17 @@ describe("YouTube live days from running counters", () => {
     ]);
   });
 
-  it("shows nothing (not a lifetime spike) when there is no earlier counter to compare with", () => {
+  it("shows nothing (not a lifetime spike) when there is no earlier or first-of-day counter", () => {
     const { rows, liveDays } = fillFromCounters([{ day: "2026-12-20", followers: 169, lifetimeViews: 10_045 }]);
     expect(rows[0].views).toBeUndefined();
     expect(liveDays).toEqual([]);
+  });
+});
+
+describe("YouTube today so far", () => {
+  it("with no counter from the day before, today counts from its own first sync", () => {
+    const { rows, liveDays } = fillFromCounters([{ day: "2026-12-20", followers: 169, firstLifetimeViews: 400, lifetimeViews: 412, firstLifetimeLikes: 8, lifetimeLikes: 9 }]);
+    expect([rows[0].views, rows[0].likes]).toEqual([12, 1]);
+    expect(liveDays).toEqual(["2026-12-20"]);
   });
 });

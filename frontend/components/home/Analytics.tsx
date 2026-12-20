@@ -278,7 +278,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
     { key: "views", label: copy.metricViews, value: t.views ?? t.impressions, spark: allSeries[0] },
     { key: "reach", label: copy.metricReach, value: t.reach, spark: allSeries[1] },
     { key: "likes", label: copy.metricLikes, value: t.likes, spark: allSeries[2] },
-    { key: "followers", label: hasYoutube ? copy.metricSubscribers : copy.metricFollowers, value: t.followers, spark: allSeries[3] },
+    { key: "followers", label: platform === "youtube" ? copy.metricSubscribers : !platform && hasYoutube && platforms.length > 1 ? copy.metricAudience : copy.metricFollowers, value: t.followers, spark: allSeries[3] },
   ].filter((k) => k.value !== undefined);
 
   const byPlatform = platforms
