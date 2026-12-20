@@ -26,6 +26,22 @@ export const isVideoType = (t?: string | null) => !!t && (VIDEO_TYPES as readonl
 
 export type YouTubePrivacy = "public" | "unlisted" | "private";
 export type YouTubeOptions = { title: string; privacy: YouTubePrivacy; madeForKids: boolean; short?: boolean; tags?: string[] };
+/** On a draft, who can watch it may still be unasked. */
+export type YouTubeDraft = Omit<YouTubeOptions, "privacy"> & { privacy?: YouTubePrivacy };
+
+/**
+ * Before a video goes to the user's real accounts, they must have said who can see it. Necro never picks for them.
+ * Returns the question to ask, or null when every chosen video platform has an audience.
+ */
+export function audienceQuestion(platforms: readonly string[], isVideo: boolean, youtube: YouTubeDraft | undefined, tiktok: { privacyLevel?: string } | undefined): string | null {
+  const ask: string[] = [];
+  if (platforms.includes("youtube") && !youtube?.privacy) ask.push("YouTube: public, unlisted or private? (youtubePrivacy)");
+  if (platforms.includes("tiktok") && isVideo && !tiktok?.privacyLevel)
+    ask.push("TikTok: who can see it? Offer only the options get_tiktok_creator_info returns, e.g. everyone, friends or only me (tiktokPrivacy, with the other TikTok choices and consent)");
+  return ask.length
+    ? `Ask the user before posting: should this video be public or private? ${ask.join(" ")}. Then update_post with their answer and try again. Never choose for them.`
+    : null;
+}
 
 // ---------- TikTok video details (TikTok's Content Sharing Guidelines) ----------
 
@@ -141,7 +157,7 @@ export function cleanYouTubeTags(raw: string[] | string): string[] {
 }
 
 /** Why these YouTube details cannot be used, or null. YouTube refuses titles over 100 characters or with < >. */
-export function youtubeOptionsError(o: YouTubeOptions | undefined): string | null {
+export function youtubeOptionsError(o: YouTubeDraft | undefined): string | null {
   if (!o) return "YouTube needs a video title.";
   const t = o.title.trim();
   if (!t) return "YouTube needs a video title.";

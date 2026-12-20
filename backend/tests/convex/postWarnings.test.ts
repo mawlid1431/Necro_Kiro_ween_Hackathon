@@ -24,3 +24,14 @@ describe("post warnings (not blocks)", () => {
     expect(tiktokAudited({ TIKTOK_APP_AUDITED: "true" })).toBe(true);
   });
 });
+
+import { audienceQuestion } from "../../lib/social/post";
+describe("public or private is the user's call", () => {
+  it("asks for each video platform with no audience, and nothing else", () => {
+    expect(audienceQuestion(["youtube"], true, { title: "t", madeForKids: false }, undefined)).toMatch(/YouTube: public, unlisted or private/);
+    expect(audienceQuestion(["tiktok"], true, undefined, undefined)).toMatch(/TikTok: who can see it/);
+    expect(audienceQuestion(["tiktok"], false, undefined, undefined)).toBeNull(); // an image is only a reminder
+    expect(audienceQuestion(["youtube", "tiktok"], true, { title: "t", privacy: "private", madeForKids: false }, { privacyLevel: "SELF_ONLY" })).toBeNull();
+    expect(audienceQuestion(["linkedin"], true, undefined, undefined)).toBeNull();
+  });
+});

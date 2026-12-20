@@ -18,9 +18,10 @@ import { layToRestFor, moveFor, renameFor } from "./graves";
 import { createOmenFor, removeOmenFor } from "./omens";
 import { saveVoiceFor } from "./voice";
 import { setDisplayNameFor, setInterestsFor, setPreferencesFor } from "./users";
-import { socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
+import { socialPlatform, tiktokVideoOptions, youtubeDraftOptions } from "./schema";
 import { DAILY_AI_LIMITS, mcpWriteLimits } from "../lib/limits";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
+import { audienceQuestion, type YouTubeDraft } from "../lib/social/post";
 import { finalPost, instagramCanAuto, isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsError, videoPlatformError, youtubeOptionsError, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
@@ -62,6 +63,29 @@ function idOf<T extends "items" | "graves" | "omens">(ctx: QueryCtx | MutationCt
 // ================================================================ read: profile, settings, access
 
 /** get_profile: who the user is, their limits and usage today, setup, and what THIS key may do. Never tokens. */
+
+/** YouTube details changed without a title (e.g. only who can watch it). */
+const youtubePatch = v.object({
+  privacy: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
+  madeForKids: v.optional(v.boolean()),
+  short: v.optional(v.boolean()),
+  tags: v.optional(v.array(v.string())),
+});
+
+/** New YouTube details over the old ones; a choice already made (like privacy) stays unless changed. */
+function mergeYouTube(
+  had: YouTubeDraft | undefined,
+  full: YouTubeDraft | undefined,
+  patch: { privacy?: YouTubeDraft["privacy"]; madeForKids?: boolean; short?: boolean; tags?: string[] } | undefined,
+): YouTubeDraft | undefined {
+  const base = full ? { ...full, privacy: full.privacy ?? had?.privacy } : had;
+  if (!patch) return base;
+  if (!base) fail("INVALID_INPUT", "Give youtubeTitle too: this post has no YouTube details yet.");
+  const out: YouTubeDraft = { ...base! };
+  for (const [k, val] of Object.entries(patch)) if (val !== undefined) (out as Record<string, unknown>)[k] = val;
+  return out;
+}
+
 export const profile = query({
   args: keyed,
   handler: async (ctx, { secret, userId, keyId }) => {
@@ -538,9 +562,12 @@ async function draftView(ctx: QueryCtx | MutationCtx, d: Doc<"postDrafts">) {
     sourceItem: item ? { id: item._id, title: item.title, link: item.link ?? null, source: UNTRUSTED } : null,
     perPlatform,
     updatedAt: zonedFor(d.updatedAt, safeZone(user.timezone)),
+    // Set when the user hasn't said public or private for a video yet: ask them that first.
+    askUser: audienceQuestion(d.platforms, isVideoType(up?.contentType), d.youtube, d.tiktok),
     next:
       "Nothing is published yet. Show the user this exact text and image (get_page_image page 'post-preview' shows how it will look), " +
-      "wait for their OK, then call schedule_post (a time) or publish_post (now, confirm: true).",
+      "and if askUser is set, ask them that question (public or private) and update_post with their answer. " +
+      "Wait for their OK, then call schedule_post (a time) or publish_post (now, confirm: true).",
   };
 }
 
@@ -567,7 +594,7 @@ async function checkDraft(
   text: string,
   platforms: SocialPlatform[],
   imageId?: MediaId,
-  youtube?: YouTubeOptions,
+  youtube?: YouTubeDraft,
   tiktok?: TikTokVideoOptions,
 ) {
   if (!platforms.length) fail("INVALID_INPUT", "Pick at least one platform: linkedin, x, instagram, tiktok or youtube.");
@@ -600,7 +627,7 @@ export const draftPost = mutation({
     platforms: v.array(socialPlatform),
     imageId: v.optional(v.string()),
     sourceItemId: v.optional(v.string()),
-    youtube: v.optional(youtubeOptions),
+    youtube: v.optional(youtubeDraftOptions),
     tiktok: v.optional(tiktokVideoOptions),
   },
   handler: (ctx, a) =>
@@ -633,9 +660,14 @@ async function queueDraft(ctx: MutationCtx, k: K, keyLabel: string, id: Id<"post
   const found = await draftOrQueued(ctx, k.userId, id);
   if ("postId" in found) return await postView(ctx, await groupRows(ctx, k.userId, found.postId));
   const d = found.draft;
+  // Public or private is the user's call for every video: ask them, never assume.
+  const isVideo = isVideoType(d.imageId ? (await mediaRow(ctx, d.imageId))?.contentType : undefined);
+  const ask = audienceQuestion(d.platforms, isVideo, d.youtube, d.tiktok);
+  if (ask) fail("INVALID_INPUT", ask);
+  const youtube = d.youtube?.privacy ? { ...d.youtube, privacy: d.youtube.privacy } : undefined;
   await countPosts(ctx, k.keyId, d.platforms.length);
   const user = await userOf(ctx, k.userId);
-  const res = await composeFor(ctx, user, { caption: d.text, platforms: d.platforms, storageId: d.imageId, at, youtube: d.youtube, tiktok: d.tiktok }, `mcp:${keyLabel}`, { itemId: d.itemId, idemKey: `draft:${d._id}` });
+  const res = await composeFor(ctx, user, { caption: d.text, platforms: d.platforms, storageId: d.imageId, at, youtube, tiktok: d.tiktok }, `mcp:${keyLabel}`, { itemId: d.itemId, idemKey: `draft:${d._id}` });
   await ctx.db.delete(d._id);
   return await postView(ctx, await groupRows(ctx, k.userId, res[0].publishId));
 }
@@ -681,10 +713,10 @@ export const publishPost = mutation({
 
 /** update_post for a draft (any field) or a queued post (only while scheduled). */
 export const updatePost = mutation({
-  args: { ...keyed, postId: v.string(), text: v.optional(v.string()), imageId: v.optional(v.string()), platforms: v.optional(v.array(socialPlatform)), atIso: v.optional(v.string()), confirm: v.optional(v.boolean()), youtube: v.optional(youtubeOptions), tiktok: v.optional(tiktokVideoOptions) },
+  args: { ...keyed, postId: v.string(), text: v.optional(v.string()), imageId: v.optional(v.string()), platforms: v.optional(v.array(socialPlatform)), atIso: v.optional(v.string()), confirm: v.optional(v.boolean()), youtube: v.optional(youtubeDraftOptions), youtubePatch: v.optional(youtubePatch), tiktok: v.optional(tiktokVideoOptions) },
   handler: async (ctx, a) => {
     const key = await writeKey(ctx, a.secret, a.userId, a.keyId);
-    if (a.text === undefined && a.imageId === undefined && a.platforms === undefined && a.atIso === undefined && a.youtube === undefined && a.tiktok === undefined) fail("INVALID_INPUT", "Nothing to change: give text, imageId/videoId, platforms, YouTube or TikTok details, or scheduleAt.");
+    if (a.text === undefined && a.imageId === undefined && a.platforms === undefined && a.atIso === undefined && a.youtube === undefined && a.youtubePatch === undefined && a.tiktok === undefined) fail("INVALID_INPUT", "Nothing to change: give text, imageId/videoId, platforms, YouTube or TikTok details, or scheduleAt.");
     const draftId = draftIdOf(ctx, a.postId);
     const found = draftId ? await draftOrQueued(ctx, a.userId, draftId) : { postId: a.postId };
     let view;
@@ -694,7 +726,7 @@ export const updatePost = mutation({
       const platforms = a.platforms ? [...new Set(a.platforms)] : d.platforms;
       const imageId = a.imageId !== undefined ? await ownedImage(ctx, a.userId, a.imageId) : d.imageId;
       const text = a.text?.trim() ?? d.text;
-      const youtube = platforms.includes("youtube") ? (a.youtube ?? d.youtube) : undefined;
+      const youtube = platforms.includes("youtube") ? mergeYouTube(d.youtube, a.youtube, a.youtubePatch) : undefined;
       // TikTok consent covers this caption and video: a new caption or video needs the choices again.
       const tiktok = platforms.includes("tiktok") ? (a.tiktok ?? (a.text === undefined && a.imageId === undefined ? d.tiktok : undefined)) : undefined;
       await checkDraft(ctx, a.userId, text, platforms, imageId, youtube, tiktok);
@@ -704,7 +736,12 @@ export const updatePost = mutation({
       // A queued post is on its way to the user's real accounts: changing its text, image, accounts or time needs their yes.
       await groupRows(ctx, a.userId, found.postId);
       needConfirm(a.confirm, a.atIso && a.text === undefined && a.imageId === undefined && a.platforms === undefined && a.youtube === undefined && a.tiktok === undefined ? `move this scheduled post to ${a.atIso.slice(0, 40)}` : "change this scheduled post (show them the new version first)");
-      view = await updateQueuedFor(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix }, { ...a, postId: found.postId });
+      const rows = await groupRows(ctx, a.userId, found.postId);
+      const had = rows.find((r) => r.youtube)?.youtube;
+      const merged = a.youtube || a.youtubePatch ? mergeYouTube(had, a.youtube, a.youtubePatch) : undefined;
+      if (merged && !merged.privacy) fail("INVALID_INPUT", "Ask the user whether this YouTube video should be public, unlisted or private, then pass youtubePrivacy.");
+      const youtube = merged ? { ...merged, privacy: merged.privacy! } : undefined;
+      view = await updateQueuedFor(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix }, { postId: found.postId, text: a.text, imageId: a.imageId, platforms: a.platforms, atIso: a.atIso, youtube, tiktok: a.tiktok });
     }
     await audit(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix, tool: a.atIso && !a.text && !a.platforms && !a.imageId ? "reschedule_post" : "update_post", postId: view.postId, status: "ok" });
     return view;
@@ -819,7 +856,7 @@ export const startGenerate = mutation({
 });
 
 export const saveGenerated = mutation({
-  args: { ...keyed, itemId: v.id("items"), platform: socialPlatform, text: v.string(), keyLabel: v.string(), youtube: v.optional(youtubeOptions) },
+  args: { ...keyed, itemId: v.id("items"), platform: socialPlatform, text: v.string(), keyLabel: v.string(), youtube: v.optional(youtubeDraftOptions) },
   handler: async (ctx, a) => {
     await liveKey(ctx, a.secret, a.userId, a.keyId, true);
     await requireOwned(ctx, a.userId, a.itemId); // only ever the caller's own article
@@ -880,13 +917,13 @@ export const generatePostFromItem = action({
           ...key,
           platform: "youtube",
           text,
-          youtube: { title: y.title, privacy: "public", madeForKids: false, ...(y.tags.length ? { tags: y.tags } : {}) },
+          youtube: { title: y.title, madeForKids: false, ...(y.tags.length ? { tags: y.tags } : {}) },
         })),
         thumbnailIdea: y.thumbnailIdea ?? null,
         writtenBy: d.ghost ? "template (no AI model answered)" : d.model,
         needsVideo:
           "This is the video's title, description and tags, NOT a video. Ask the user for their video file: upload_post_video, then " +
-          "update_post with imageId = the videoId. Confirm privacy and madeForKids with the user. Until then it cannot be scheduled.",
+          "update_post with imageId = the videoId. Ask the user whether it should be public, unlisted or private (youtubePrivacy) and if it's made for kids. Until then it cannot be scheduled.",
       });
     }
     if (out.length === 1) return out[0];
@@ -904,7 +941,7 @@ export const previewForPage = query({
     if (!user) return null;
     const draftId = draftIdOf(ctx, postId);
     let text: string, platforms: SocialPlatform[], imageId: MediaId | undefined, itemId: Id<"items"> | undefined, status: string;
-    let youtube: YouTubeOptions | undefined;
+    let youtube: YouTubeDraft | undefined;
     let tiktok: TikTokVideoOptions | undefined;
     const d = draftId ? await ctx.db.get(draftId) : null;
     const queued = draftId && !d ? await ctx.db.query("publishes").withIndex("by_user_idem", (q) => q.eq("userId", user._id).eq("idemKey", `draft:${draftId}`)).first() : null;

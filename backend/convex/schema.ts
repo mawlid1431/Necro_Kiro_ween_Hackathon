@@ -29,6 +29,14 @@ export const youtubeOptions = v.object({
   short: v.optional(v.boolean()), // post as a YouTube Short (vertical or square video, up to 3 minutes)
   tags: v.optional(v.array(v.string())), // snippet.tags: up to 500 characters in total
 });
+// A draft's YouTube details: who can watch it stays unset until the user says (Necro never guesses an audience).
+export const youtubeDraftOptions = v.object({
+  title: v.string(),
+  privacy: v.optional(v.union(v.literal("public"), v.literal("unlisted"), v.literal("private"))),
+  madeForKids: v.boolean(),
+  short: v.optional(v.boolean()),
+  tags: v.optional(v.array(v.string())),
+});
 // TikTok video choices, made by the creator for each post (TikTok's Content Sharing Guidelines). Saved with the post.
 export const tiktokVideoOptions = v.object({
   privacyLevel: v.union(v.literal("PUBLIC_TO_EVERYONE"), v.literal("MUTUAL_FOLLOW_FRIENDS"), v.literal("FOLLOWER_OF_CREATOR"), v.literal("SELF_ONLY")),
@@ -411,7 +419,7 @@ export default defineSchema({
     text: v.string(),
     platforms: v.array(socialPlatform),
     imageId: v.optional(mediaId), // an image, or a video for YouTube
-    youtube: v.optional(youtubeOptions),
+    youtube: v.optional(youtubeDraftOptions),
     tiktok: v.optional(tiktokVideoOptions),
     itemId: v.optional(v.id("items")),
     createdAt: v.number(),

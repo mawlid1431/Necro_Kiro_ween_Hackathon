@@ -279,13 +279,21 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
       platforms: ["youtube", "tiktok"],
       imageId: done.data.videoId,
       youtubeTitle: "Necro via Cloudinary",
-      youtubePrivacy: "unlisted",
       youtubeShort: true,
-      ...tiktokChoices,
     });
     expect(draft.isError, JSON.stringify(draft.data)).toBe(false);
+    // The user didn't say public or private: the draft carries the question, and scheduling is refused until they answer.
+    expect(draft.data.askUser).toMatch(/public or private\?.*YouTube.*TikTok/);
     vi.useFakeTimers({ toFake: ["Date"] });
     const at = new Date(Math.ceil((Date.now() + 2 * 3_600_000) / 60_000) * 60_000).toISOString();
+    const refused = await call("schedule_post", { postId: draft.data.postId, scheduleAt: at, confirm: true });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.data)).toMatch(/public or private/);
+    expect(await t.run((ctx) => ctx.db.query("publishes").collect())).toEqual([]);
+    // They answered ("unlisted on YouTube, only me on TikTok"): only those fields change, the title stays.
+    const answered = await call("update_post", { postId: draft.data.postId, youtubePrivacy: "unlisted", ...tiktokChoices });
+    expect(answered.isError, JSON.stringify(answered.data)).toBe(false);
+    expect(answered.data).toMatchObject({ askUser: null, youtube: { title: "Necro via Cloudinary", privacy: "unlisted", short: true }, tiktok: { privacyLevel: "SELF_ONLY" } });
     const scheduled = await call("schedule_post", { postId: draft.data.postId, scheduleAt: at, confirm: true });
     expect(scheduled.isError, JSON.stringify(scheduled.data)).toBe(false);
     vi.setSystemTime(Date.now() + 25 * 3_600_000);

@@ -1,7 +1,7 @@
 // Rule-based quality checks for a post before it goes out: writing, platform fit, media and technical readiness.
 // Every finding names what is wrong and how to fix it. A "critical" finding blocks automatic publishing.
 // Shared by the app (Resurrect, composer, calendar) and MCP, so both get the same verdict.
-import { finalPost, instagramVideoProblems, POST_LIMITS, postLength, youtubeOptionsError, type SocialPlatform, type YouTubeOptions } from "../social/post";
+import { finalPost, instagramVideoProblems, POST_LIMITS, postLength, youtubeOptionsError, type SocialPlatform, type YouTubeDraft } from "../social/post";
 import { aspectLabel, resolutionClass, type MediaFacts } from "../media/mp4";
 
 export type Severity = "critical" | "warning" | "info";
@@ -15,7 +15,7 @@ export type QualityInput = {
   link?: string;
   /** The article the post is about: numbers and long quotes are compared against it. */
   sourceText?: string;
-  youtube?: YouTubeOptions;
+  youtube?: YouTubeDraft;
   media?: { kind: "image" | "video"; contentType?: string; size?: number; facts?: MediaFacts };
   /** True when the post is about to go out automatically (MCP automation, a scheduled auto post). */
   automatic?: boolean;
