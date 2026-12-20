@@ -781,8 +781,13 @@ export const TIKTOK_UNAUDITED =
 export const tiktokAudited = (env: Record<string, string | undefined> = process.env) => /^(1|true|yes)$/i.test(env.TIKTOK_APP_AUDITED ?? "");
 /** Refuses, before scheduling, an audience TikTok will reject while the app is unaudited. */
 export function tiktokAudienceError(privacyLevel: string, env: Record<string, string | undefined> = process.env): string | null {
-  return privacyLevel !== "SELF_ONLY" && !tiktokAudited(env) ? TIKTOK_UNAUDITED : null;
+  if (tiktokAudited(env)) return null;
+  return privacyLevel !== "SELF_ONLY" ? TIKTOK_UNAUDITED : TIKTOK_PRIVATE_ACCOUNT;
 }
+/** "Only me" still fails from a public account until TikTok approves the app. */
+export const TIKTOK_PRIVATE_ACCOUNT =
+  "TikTok hasn't approved Necro's app yet, so this \"Only me\" post only goes through if your TikTok account is private. " +
+  "Set your account to private in TikTok before it posts, or post it from the TikTok app yourself.";
 export const isTikTokUnaudited = (message: string) => /unaudited_client|integration guidelines|content-sharing-guidelines/i.test(message);
 
 export async function publishTikTokVideo(accessToken: string, video: VideoFile, p: TikTokVideoPost): Promise<Published> {

@@ -18,7 +18,8 @@ describe("post warnings (not blocks)", () => {
   });
   it("warns about a TikTok audience until the app is approved", () => {
     expect(tiktokAudienceError("PUBLIC_TO_EVERYONE", {})).toMatch(/Only me/);
-    expect(tiktokAudienceError("SELF_ONLY", {})).toBeNull();
+    expect(tiktokAudienceError("SELF_ONLY", {})).toMatch(/account is private/);
+    expect(tiktokAudienceError("SELF_ONLY", { TIKTOK_APP_AUDITED: "1" })).toBeNull();
     expect(tiktokAudienceError("PUBLIC_TO_EVERYONE", { TIKTOK_APP_AUDITED: "1" })).toBeNull();
     expect(tiktokAudited({ TIKTOK_APP_AUDITED: "true" })).toBe(true);
   });
