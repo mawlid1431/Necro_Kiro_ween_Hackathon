@@ -260,6 +260,19 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         : copy.platformNoData(selectedName ?? platform)
       : null;
 
+  // A follower count but no activity in the window: say why (YouTube reports views 2–3 days late) instead of "no snapshots".
+  const windowStart = pts[0]?.day;
+  const lateRow = (platform ? [selected] : platforms)
+    .filter((p): p is NonNullable<typeof p> => !!p?.latestDataDay && (!windowStart || p.latestDataDay < windowStart))
+    .sort((a, b) => (b.latestDataDay ?? "").localeCompare(a.latestDataDay ?? ""))[0];
+  const dayLabel = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const quietReason =
+    !selectedEmptyReason && hasTotals
+      ? lateRow
+        ? copy.reportsLate(names.names[lateRow.platform as keyof typeof names.names] ?? lateRow.platform, dayLabel(lateRow.latestDataDay!))
+        : copy.noActivity(selectedName ?? copy.yourAccounts)
+      : null;
+
   // Four headline numbers, only the ones a platform actually reports.
   const kpis = [
     { key: "views", label: copy.metricViews, value: t.views ?? t.impressions, spark: allSeries[0] },
@@ -514,7 +527,21 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         {chartSeries.length ? (
           <LineChart labels={labels} series={chartSeries} height={260} scaleToggle ariaLabel={copy.growthTitle} format={(n) => n.toLocaleString()} />
         ) : (
-          <p className="mx-auto max-w-md py-16 text-center text-meta text-subtle">{selectedEmptyReason ?? copy.noSnapshotsYet}</p>
+          <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-16 text-center">
+            <p className="text-meta text-subtle">{selectedEmptyReason ?? quietReason ?? copy.noSnapshotsYet}</p>
+            {quietReason && (custom || range !== "7d") ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setRange("7d");
+                  setCustom(null);
+                }}
+              >
+                {copy.showLatest}
+              </Button>
+            ) : null}
+          </div>
         )}
       </ChartCard>
 

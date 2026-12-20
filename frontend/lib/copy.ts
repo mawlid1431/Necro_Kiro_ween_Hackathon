@@ -879,6 +879,11 @@ export const analytics = {
   accountSynced: (ago: string) => `Synced ${ago}`,
   reportingWindow: (start: string, end: string) => `Reporting ${start} → ${end}`,
   unavailable: "Not available",
+  reportsLate: (name: string, day: string) =>
+    `${name} hasn't sent views or likes for this period yet: it reports them 2–3 days late. Its latest numbers are from ${day}.`,
+  showLatest: "Show the last 7 days",
+  yourAccounts: "your accounts",
+  noActivity: (name: string) => `No views or likes on ${name} in this period. The follower count above is current.`,
   noSnapshotsYet: "No analytics snapshots yet. Connect or allow analytics if prompted, then use Refresh live. Missing metrics stay Not available — never invented.",
   rangeToday: "Today",
   range7d: "7 days",

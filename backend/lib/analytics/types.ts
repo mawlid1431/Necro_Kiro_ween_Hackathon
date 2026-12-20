@@ -24,6 +24,9 @@ export type PlatformAnalytics = {
   name?: string;
   canReadAnalytics: boolean;
   totals: MetricTotals;
+  lifetime?: boolean;
+  /** The newest day this account reported views, likes or reach (YouTube reports 2–3 days late). */
+  latestDataDay?: string;
 };
 
 export type AnalyticsOverview = {

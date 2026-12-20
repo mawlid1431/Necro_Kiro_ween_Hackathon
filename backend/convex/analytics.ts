@@ -80,6 +80,13 @@ export const overview = query({
       .withIndex("by_user_day", (q) => q.eq("userId", user._id).gte("day", startDay))
       .collect();
     const inRange = daily.filter((r) => dayInRange(r.day, startDay, endDay) && ownIds.has(r.connectionId));
+    // Newest day each account reported activity (not just a follower count), looking back over recent rows.
+    const recent = await ctx.db.query("analyticsDaily").withIndex("by_user_day", (q) => q.eq("userId", user._id)).order("desc").take(400);
+    const latestDataDay = new Map<string, string>();
+    for (const r of recent) {
+      const m = pickMetrics(r);
+      if (!latestDataDay.has(r.connectionId) && ((m.views ?? 0) > 0 || (m.likes ?? 0) > 0 || (m.reach ?? 0) > 0)) latestDataDay.set(r.connectionId, r.day);
+    }
 
     const platforms = connections.map((c) => {
       const rows = inRange.filter((r) => r.connectionId === c._id).map((r) => ({ day: r.day, ...pickMetrics(r) }));
@@ -92,6 +99,7 @@ export const overview = query({
         // Views and likes add up over the days; followers are today's count; TikTok's are its lifetime totals.
         totals: windowTotals(rows, lifetime),
         ...(lifetime ? { lifetime: true } : {}),
+        ...(latestDataDay.has(c._id) ? { latestDataDay: latestDataDay.get(c._id) } : {}),
       };
     });
 
