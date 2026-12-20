@@ -18,7 +18,8 @@ import { folderFor } from "../lib/media/cloudinary";
 import { anyStore, cloudField, discard, providerOfUploadId, readBack, ticketsFor, type Ticket } from "../lib/media/store";
 import { safeFetch, SafeFetchError } from "../lib/security/ssrf";
 import { inspectMp4, type ByteReader, type MediaFacts } from "../lib/media/mp4";
-import { directDownloadUrl } from "../lib/media/shareLinks";
+import { directDownloadUrl, MAKE_PUBLIC, shareHostOf } from "../lib/media/shareLinks";
+import { decodeFileArg, FILE_ARG_MAX_BYTES } from "../lib/media/fileArg";
 import { sameFamily, sniffVideo, VIDEO_URL_MAX_REDIRECTS, VIDEO_URL_TIMEOUT_MS, videoTypeOf, videoVerdict, type VideoType } from "../lib/media/videoUpload";
 import { MAX_VIDEO_BYTES, VIDEO_TYPES } from "../lib/social/post";
 
@@ -139,15 +140,25 @@ export const storeVideoFromUrl = action({
         if (e.code === "BLOCKED" || e.code === "BAD_URL") throw bad(`${e.message} Necro only downloads from public https addresses.`, "BLOCKED");
         if (e.code === "TOO_LARGE") throw bad("The video at videoUrl is over 100 MB.");
         if (e.code === "TIMEOUT") throw bad(`The download took longer than ${VIDEO_URL_TIMEOUT_MS / 1000} seconds. Use a faster host, or send the file with start_video_upload.`);
+        const service = shareHostOf(a.videoUrl);
+        if (service && /^HTTP_(401|403|404)$/.test(e.code)) throw bad(`${service} wouldn't hand over that file: it isn't shared publicly, or the link is wrong. ${MAKE_PUBLIC[service]}`);
         throw bad(`The video could not be downloaded: ${e.message}`);
       }
       const declared = videoTypeOf(contentType);
+      const service = shareHostOf(a.videoUrl);
+      if (service && contentType.startsWith("text/html")) {
+        // Drive and Dropbox answer a private (or deleted) file with a sign-in or info page instead of the file.
+        throw bad(`${service} showed a web page instead of the video, so the file isn't shared publicly (or it was deleted). ${MAKE_PUBLIC[service]}`);
+      }
       if (!declared && !GENERIC_TYPES.has(contentType)) {
         throw bad(`videoUrl answered with Content-Type ${contentType || "(none)"}, not a video. Give a direct link to the MP4, MOV or WebM file, not a web page.`);
       }
       const { type, facts } = await vet(blob, declared);
       const { row } = await storeMedia(ctx, { userId: a.userId, file: new Blob([blob], { type }), contentType: type, facts, inspected: true });
-      return await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, mediaId: row._id, host: url.hostname });
+      const out = await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, mediaId: row._id, host: url.hostname });
+      return service
+        ? { ...out, cleanup: `Necro has its own copy now and doesn't need the ${service} link any more. You can stop sharing that file, or delete it, if the user wants.` }
+        : out;
     } catch (e) {
       logFailure("upload_post_video:url", a.userId, messageOf(e));
       throw e;
@@ -251,6 +262,31 @@ export const registerCloudVideo = action({
     } catch (e) {
       await discard(asset);
       logFailure("upload_post_video:cloud", a.userId, messageOf(e));
+      throw e;
+    }
+  },
+});
+
+
+/**
+ * upload_post_video with fileBase64: the whole video in ONE call. Made for assistants whose app fills a tool argument
+ * from a local file ("file reference": sha256:<hex>:<absolute path> is replaced by the file's content), so the bytes
+ * never pass through the model. The sha256 (from the reference, or given on its own) is checked here.
+ */
+export const storeVideoFromBase64 = action({
+  args: { ...keyed, fileBase64: v.string(), sha256: v.optional(v.string()), fileName: v.optional(v.string()) },
+  handler: async (ctx, a): Promise<Result> => {
+    const { keyLabel } = await ctx.runMutation(api.mcpVideo.startUrlUpload, { secret: a.secret, userId: a.userId, keyId: a.keyId });
+    try {
+      const file = decodeFileArg(a.fileBase64, a.sha256);
+      if ("error" in file) throw bad(file.error);
+      const blob = new Blob([file.bytes]);
+      const { type, facts } = await vet(blob, null);
+      const { row, provider } = await storeMedia(ctx, { userId: a.userId, file: new Blob([file.bytes], { type }), contentType: type, facts, inspected: true, contentHash: file.sha256 });
+      const out = await ctx.runMutation(internal.mcpVideo.registerFetched, { userId: a.userId, keyId: a.keyId, keyLabel, mediaId: row._id, host: "mcp-file" });
+      return { ...out, sha256: file.sha256, storedOn: provider ?? "cloudinary", maxBytesPerCall: FILE_ARG_MAX_BYTES };
+    } catch (e) {
+      logFailure("upload_post_video:file", a.userId, messageOf(e));
       throw e;
     }
   },

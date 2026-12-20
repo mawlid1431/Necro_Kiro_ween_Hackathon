@@ -531,7 +531,9 @@ export const tiktokCreatorForKey = action({
       return { connected: false, privacyOptions: [], commentDisabled: false, duetDisabled: false, stitchDisabled: false };
     }
     try {
-      return { connected: true, ...(await tiktokCreatorInfo(await freshToken(ctx, conn))) };
+      const info = await tiktokCreatorInfo(await freshToken(ctx, conn));
+      await ctx.runMutation(internal.social.noteTikTokAccount, { connectionId: conn._id, accountPublic: info.privacyOptions.includes("PUBLIC_TO_EVERYONE") });
+      return { connected: true, ...info };
     } catch (e) {
       if (e instanceof SocialError) fail("FORBIDDEN", `TikTok said: ${e.message}`);
       throw e;

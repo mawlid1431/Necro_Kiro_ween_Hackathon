@@ -67,7 +67,7 @@ function connect(t: T, userId: Id<"users">, platform: "tiktok" | "linkedin") {
     process.env.LINKEDIN_CLIENT_SECRET = "test-secret";
   }
   return t.run((ctx) =>
-    ctx.db.insert("connections", { userId, platform, accountId: platform === "tiktok" ? "open1" : "person1", name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now() }),
+    ctx.db.insert("connections", { userId, platform, accountId: platform === "tiktok" ? "open1" : "person1", name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now(), ...(platform === "tiktok" ? { tiktokAccountPublic: false } : {}) }),
   );
 }
 

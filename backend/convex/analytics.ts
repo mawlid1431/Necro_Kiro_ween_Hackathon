@@ -10,6 +10,9 @@ import {
   customDays,
   rangeDays,
   sumMetrics,
+  windowTotals,
+  snapshotsToDaily,
+  LIFETIME_PLATFORMS,
   utcDay,
   type AnalyticsOverview,
   type AnalyticsRange,
@@ -79,13 +82,16 @@ export const overview = query({
     const inRange = daily.filter((r) => dayInRange(r.day, startDay, endDay) && ownIds.has(r.connectionId));
 
     const platforms = connections.map((c) => {
-      const rows = inRange.filter((r) => r.connectionId === c._id).map(pickMetrics);
+      const rows = inRange.filter((r) => r.connectionId === c._id).map((r) => ({ day: r.day, ...pickMetrics(r) }));
+      const lifetime = LIFETIME_PLATFORMS.has(c.platform);
       return {
         platform: c.platform,
         connectionId: c._id,
         name: c.name,
         canReadAnalytics: canReadAnalytics(c.platform, [c.scope, c.analyticsScope].filter(Boolean).join(" ")),
-        totals: sumMetrics(rows),
+        // Views and likes add up over the days; followers are today's count; TikTok's are its lifetime totals.
+        totals: windowTotals(rows, lifetime),
+        ...(lifetime ? { lifetime: true } : {}),
       };
     });
 
@@ -115,8 +121,25 @@ export const series = query({
     const filtered = daily.filter(
       (r) => dayInRange(r.day, startDay, endDay) && ownIds.has(r.connectionId) && (!platform || r.platform === platform),
     );
+    // TikTok rows hold running totals: chart what each day added, compared with the snapshot before it.
+    const perDay: (MetricTotals & { day: string })[] = [];
+    for (const c of connections) {
+      if (platform && c.platform !== platform) continue;
+      const own = filtered.filter((r) => r.connectionId === c._id).map((r) => ({ day: r.day, ...pickMetrics(r) }));
+      if (!LIFETIME_PLATFORMS.has(c.platform)) {
+        perDay.push(...own);
+        continue;
+      }
+      const earlier = await ctx.db
+        .query("analyticsDaily")
+        .withIndex("by_user_day", (q) => q.eq("userId", user._id).lt("day", startDay))
+        .order("desc")
+        .take(60);
+      const before = earlier.find((r) => r.connectionId === c._id);
+      perDay.push(...snapshotsToDaily(own, before ? pickMetrics(before) : undefined));
+    }
     return days.map((day) => {
-      const rows = filtered.filter((r) => r.day === day).map(pickMetrics);
+      const rows = perDay.filter((r) => r.day === day).map(({ day: _d, ...m }) => m);
       return { day, ...sumMetrics(rows) };
     });
   },

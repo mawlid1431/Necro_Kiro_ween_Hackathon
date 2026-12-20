@@ -160,3 +160,57 @@ export function sumMetrics(rows: MetricTotals[]): MetricTotals {
   }
   return out;
 }
+
+/** A count of how many there are now (not how many happened that day): adding two days of it double-counts. */
+const LEVEL_KEYS = new Set<keyof MetricTotals>(["followers"]);
+/** TikTok's API gives lifetime totals per video, so each saved day holds the running total, not that day's activity. */
+export const LIFETIME_PLATFORMS = new Set(["tiktok"]);
+
+/** The latest value of each metric across day rows (rows in any order). */
+function latestOf(rows: (MetricTotals & { day: string })[]): MetricTotals {
+  const out: MetricTotals = {};
+  for (const r of [...rows].sort((a, b) => a.day.localeCompare(b.day))) {
+    for (const key of KEYS) {
+      const v = r[key];
+      if (typeof v === "number" && Number.isFinite(v)) out[key] = v;
+    }
+  }
+  return out;
+}
+
+/**
+ * One account's numbers for a window. Daily activity (views, likes…) adds up; follower counts are the latest value.
+ * Lifetime platforms (TikTok) are their latest snapshot as a whole: the account's totals today.
+ */
+export function windowTotals(rows: (MetricTotals & { day: string })[], lifetime: boolean): MetricTotals {
+  if (lifetime) return latestOf(rows);
+  const sum = sumMetrics(rows.map((r) => {
+    const flows: MetricTotals = { ...r };
+    for (const k of LEVEL_KEYS) delete flows[k];
+    delete (flows as { day?: string }).day;
+    return flows;
+  }));
+  const latest = latestOf(rows);
+  for (const k of LEVEL_KEYS) if (latest[k] !== undefined) sum[k] = latest[k];
+  return sum;
+}
+
+/**
+ * Lifetime snapshots → what was added each day (today's total minus the previous snapshot's). A day without an
+ * earlier snapshot to compare with adds nothing, so the chart never shows a whole lifetime as one day's spike.
+ */
+export function snapshotsToDaily<T extends MetricTotals & { day: string }>(rows: T[], before?: MetricTotals): (MetricTotals & { day: string })[] {
+  const sorted = [...rows].sort((a, b) => a.day.localeCompare(b.day));
+  let prev: MetricTotals | undefined = before;
+  return sorted.map((r) => {
+    const out: MetricTotals & { day: string } = { day: r.day };
+    for (const key of KEYS) {
+      if (LEVEL_KEYS.has(key)) continue;
+      const v = r[key];
+      const p = prev?.[key];
+      if (typeof v === "number" && typeof p === "number") out[key] = Math.max(0, v - p);
+    }
+    prev = r;
+    return out;
+  });
+}

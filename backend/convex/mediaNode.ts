@@ -45,12 +45,12 @@ export function factsFromCloud(meta: CloudMeta, format?: string): MediaFacts | u
 export async function storeMedia(
   ctx: ActionCtx,
   a: { userId: Id<"users">; file: Blob; contentType: string; facts?: MediaFacts; inspected?: boolean; contentHash?: string },
-): Promise<{ row: Doc<"uploads">; url: string | null }> {
+): Promise<{ row: Doc<"uploads">; url: string | null; provider?: string }> {
   if (a.contentHash) {
     const same = await ctx.runMutation(internal.media.reuseSameFile, { userId: a.userId, contentHash: a.contentHash });
     if (same) {
       console.log(JSON.stringify({ ev: "media-store", mediaId: same._id, reused: true }));
-      return { row: same, url: await ctx.runQuery(internal.media.urlOf, { id: same._id }) };
+      return { row: same, url: await ctx.runQuery(internal.media.urlOf, { id: same._id }), provider: same.cloud ? (same.cloud.provider ?? "cloudinary") : "convex" };
     }
   }
   if (!anyStore()) {
@@ -70,7 +70,7 @@ export async function storeMedia(
       facts: a.facts,
       inspected: a.inspected,
     });
-    return { row, url: await ctx.storage.getUrl(storageId) };
+    return { row, url: await ctx.storage.getUrl(storageId), provider: "convex" };
   }
   const resourceType = isVideoType(a.contentType) ? "video" : "image";
   const asset = await uploadWithFallback(a.file, { resourceType, base: `${folderFor(a.userId)}/${randomName()}`, contentType: a.contentType });
@@ -87,7 +87,7 @@ export async function storeMedia(
       inspected: resourceType === "video" ? true : a.inspected,
     });
     console.log(JSON.stringify({ ev: "media-store", mediaId: row._id, bytes: asset.bytes, resourceType, provider: asset.provider }));
-    return { row, url: asset.url };
+    return { row, url: asset.url, provider: asset.provider ?? "cloudinary" };
   } catch (e) {
     await discard(asset);
     throw e;

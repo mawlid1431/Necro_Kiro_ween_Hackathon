@@ -522,6 +522,9 @@ export default defineSchema({
     status: v.union(v.literal("active"), v.literal("expired")),
     connectedAt: v.number(),
     refreshedAt: v.optional(v.number()),
+    // TikTok only: whether the account was public when TikTok last told us (its audience options include "everyone").
+    tiktokAccountPublic: v.optional(v.boolean()),
+    tiktokCheckedAt: v.optional(v.number()),
   })
     .index("by_user_platform", ["userId", "platform"])
     .index("by_platform", ["platform"]),

@@ -8,7 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { connectPlatform, mediaId, socialPlatform, tiktokVideoOptions, youtubeOptions } from "./schema";
 import { fail, getCurrentUser, requireOwned, requireUser } from "./lib/auth";
 import { canReadAnalytics as scopeAllowsAnalytics } from "../lib/analytics/scopes";
-import { analyticsAvailable, credsFor, mergeScopes, tiktokAudienceError, youtubeCanUpload } from "../lib/social/providers";
+import { analyticsAvailable, credsFor, mergeScopes, tiktokAudienceError, youtubeAudited, youtubeCanUpload, YOUTUBE_PRIVATE_UNTIL_AUDIT } from "../lib/social/providers";
 import {
   ARTICLE_PLATFORMS,
   cleanYouTubeTags,
@@ -275,6 +275,14 @@ export const saveConnection = internalMutation({
 export const getConnection = internalQuery({
   args: { userId: v.id("users"), platform: connectPlatform },
   handler: (ctx, { userId, platform }) => byUserPlatform(ctx, userId, platform),
+});
+
+/** What TikTok said about the account: a private account isn't offered "everyone" as an audience. */
+export const noteTikTokAccount = internalMutation({
+  args: { connectionId: v.id("connections"), accountPublic: v.boolean() },
+  handler: async (ctx, { connectionId, accountPublic }) => {
+    if (await ctx.db.get(connectionId)) await ctx.db.patch(connectionId, { tiktokAccountPublic: accountPublic, tiktokCheckedAt: Date.now() });
+  },
 });
 
 export const updateTokens = internalMutation({
@@ -885,6 +893,7 @@ export async function composeFor(
         const audience = tiktokAudienceError(tk.privacyLevel);
         if (audience) w.push(audience);
       }
+      if (p === "youtube" && yt && yt.privacy !== "private" && !youtubeAudited()) w.push(YOUTUBE_PRIVATE_UNTIL_AUDIT);
       if (w.length) warnings.set(p, w.join(" "));
     }
 

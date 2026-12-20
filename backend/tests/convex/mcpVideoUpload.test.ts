@@ -178,7 +178,7 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
       process.env.SOCIAL_TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
       Object.assign(process.env, { TIKTOK_CLIENT_KEY: "k", TIKTOK_CLIENT_SECRET: "s", YOUTUBE_CLIENT_ID: "id", YOUTUBE_CLIENT_SECRET: "s" });
       for (const platform of ["youtube", "tiktok"] as const) {
-        await t.run((ctx) => ctx.db.insert("connections", { userId, platform, accountId: `${platform}1`, name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now() }));
+        await t.run((ctx) => ctx.db.insert("connections", { userId, platform, accountId: `${platform}1`, name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now(), ...(platform === "tiktok" ? { tiktokAccountPublic: false } : {}) }));
       }
       const draft = await call("draft_post", {
         text: "Sixty seconds on how Necro turns feeds into posts. Made with Claude, uploaded through MCP only.",
@@ -257,7 +257,7 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     );
     const { t, userId, call } = await connect();
     for (const platform of ["youtube", "tiktok"] as const) {
-      await t.run((ctx) => ctx.db.insert("connections", { userId, platform, accountId: `${platform}1`, name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now() }));
+      await t.run((ctx) => ctx.db.insert("connections", { userId, platform, accountId: `${platform}1`, name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now(), ...(platform === "tiktok" ? { tiktokAccountPublic: false } : {}) }));
     }
     const stored = () =>
       t.run(async (ctx) => ({
@@ -552,7 +552,7 @@ describe("upload_post_video with videoUrl", () => {
     net.handler = serve(TINY);
     expect((await call("upload_post_video", { videoUrl: "https://example.com/tiny.mp4" })).data.message).toMatch(/at least 360 px/);
     expect((await call("upload_post_video", { videoUrl: "https://example.com/a.mp4", storageId: "abc" })).data.message).toBe(
-      "Give only one of storageId, cloudPublicId, or videoUrl.",
+      "Give only one of fileBase64, videoUrl, storageId or cloudPublicId.",
     );
   });
 
@@ -606,7 +606,7 @@ describe("legacy storageId / cloudPublicId still register", () => {
     const instructions = client.getInstructions()!;
     expect(instructions).toMatch(/create_video_from_script/);
     expect(instructions).toMatch(/request_upload_link/);
-    expect(instructions).toMatch(/sandbox CANNOT curl/i);
+    expect(instructions).toMatch(/sandbox CANNOT reach/i);
     expect(instructions).not.toMatch(/curl binary chunks/);
     const tools = (await client.listTools()).tools;
     for (const n of ["create_video_from_script", "get_render_status", "request_upload_link", "get_upload_status"]) {
@@ -614,7 +614,10 @@ describe("legacy storageId / cloudPublicId still register", () => {
     }
     const video = tools.find((x) => x.name === "upload_post_video")!.description!;
     expect(video).toMatch(/request_upload_link/);
-    expect(video.indexOf("A. videoUrl")).toBeLessThan(video.indexOf("B. Call with no args"));
+    // Order agents should try: the file in one call, then a Drive/Dropbox link, then the user's upload link.
+    expect(video.indexOf("A. fileBase64")).toBeLessThan(video.indexOf("B. videoUrl"));
+    expect(video.indexOf("B. videoUrl")).toBeLessThan(video.indexOf("C. Call with no args"));
+    expect(video).toMatch(/Google Drive.*Anyone with the link/);
     expect(video).not.toMatch(/\/api\/mcp\/media/);
     const chunk = tools.find((x) => x.name === "upload_video_chunk")!;
     expect(Object.keys((chunk.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(["uploadId", "index", "dataBase64", "chunkSha256"]));
@@ -677,5 +680,100 @@ describe("video checks (pure)", () => {
     expect(wide.checks!.instagram.problems).toEqual(["Instagram takes 23 to 60 fps; this video is 15 fps."]);
     expect(videoVerdict("video/mp4", { ...f, width: 640, height: 300, durationSec: 0.5 }).errors).toHaveLength(2);
     expect(videoVerdict("video/webm", undefined)).toMatchObject({ errors: [], checks: null, note: expect.stringMatching(/WebM/) });
+  });
+});
+
+// ---------- one-call posting: a whole file in one argument, Drive links, schedule_video, TikTok refused up front ----------
+describe("one-call video posting from a sandbox with no network to Necro", () => {
+  const b64 = (u: Uint8Array) => Buffer.from(u).toString("base64");
+  const sha = (u: Uint8Array) => createHash("sha256").update(u).digest("hex");
+  const connectAccounts = async (t: Awaited<ReturnType<typeof connect>>["t"], userId: Id<"users">, platforms: ("youtube" | "instagram" | "tiktok")[], extra: Record<string, unknown> = {}) => {
+    process.env.SOCIAL_TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
+    for (const platform of platforms) {
+      await t.run((ctx) => ctx.db.insert("connections", { userId, platform, accountId: `${platform}1`, name: "Test", accessToken: seal(`${platform}-token`), status: "active", connectedAt: Date.now(), ...(platform === "tiktok" ? extra : {}) }));
+    }
+  };
+
+  it("fileBase64: the whole video in one call, SHA-256 checked, and a file reference the app didn't fill is explained", async () => {
+    const { call } = await connect();
+    const ok = await call("upload_post_video", { fileBase64: b64(VERTICAL_720), sha256: sha(VERTICAL_720) });
+    expect(ok.isError, JSON.stringify(ok.data)).toBe(false);
+    expect(ok.data).toMatchObject({ videoId: expect.any(String), sha256: sha(VERTICAL_720), media: { width: 720, height: 1280 } });
+    // A reference whose content the app filled in after its own "sha256:<hex>:" prefix: the hash in it is checked too.
+    expect((await call("upload_post_video", { fileBase64: `sha256:${sha(VERTICAL_720)}:${b64(VERTICAL_720)}` })).data.videoId).toBe(ok.data.videoId);
+    expect((await call("upload_post_video", { fileBase64: b64(VERTICAL_720), sha256: "0".repeat(64) })).data.message).toMatch(/arrived damaged/);
+    expect((await call("upload_post_video", { fileBase64: `sha256:${"a".repeat(64)}:/home/agent/out/video.mp4` })).data.message).toMatch(/didn't attach the file.*Google Drive/);
+    expect(net.calls).toEqual([]); // no download, no other host
+  });
+
+  it("Google Drive share links download from Drive's direct host; a private file gets a plain 'share it' message", async () => {
+    const { call } = await connect();
+    net.handler = (url) =>
+      url.startsWith("https://drive.usercontent.google.com/download?id=PUBLIC")
+        ? new Response(VERTICAL_720 as BodyInit, { headers: { "content-type": "application/octet-stream" } })
+        : new Response("<html>Sign in</html>", { headers: { "content-type": "text/html; charset=utf-8" } });
+    const r = await call("upload_post_video", { videoUrl: "https://drive.google.com/file/d/PUBLIC/view?usp=sharing" });
+    expect(r.isError, JSON.stringify(r.data)).toBe(false);
+    expect(net.calls[0]).toBe("https://drive.usercontent.google.com/download?id=PUBLIC&export=download&confirm=t");
+    expect(r.data.cleanup).toMatch(/doesn't need the Google Drive link/);
+    const denied = await call("upload_post_video", { videoUrl: "https://drive.google.com/file/d/PRIVATE/view" });
+    expect(denied.data.message).toMatch(/Google Drive showed a web page.*Anyone with the link/);
+  });
+
+  it("schedule_video: plan without confirm, a question when public/private is missing, then ONE call uploads, drafts, checks and schedules in the user's own time zone", async () => {
+    const { t, userId, call } = await connect();
+    await t.run(async (ctx) => ctx.db.patch(userId, { timezone: "Asia/Kuala_Lumpur" }));
+    Object.assign(process.env, { TIKTOK_CLIENT_KEY: "k", TIKTOK_CLIENT_SECRET: "s", YOUTUBE_CLIENT_ID: "id", YOUTUBE_CLIENT_SECRET: "s" });
+    await connectAccounts(t, userId, ["youtube", "instagram", "tiktok"]); // TikTok: Necro doesn't know yet if the account is private
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no network in this test"); }));
+    const setup = await call("get_posting_setup");
+    expect(setup.data).toMatchObject({ necro: "connected", timeZone: "Asia/Kuala_Lumpur", approval: { tiktok: expect.stringMatching(/not approved/) } });
+    expect(setup.data.accounts.filter((a: { connected: boolean }) => a.connected).map((a: { platform: string }) => a.platform).sort()).toEqual(["instagram", "tiktok", "youtube"]);
+
+    const base = {
+      fileBase64: b64(VERTICAL_720),
+      platforms: ["youtube", "instagram", "tiktok"],
+      text: "How Necro turns saved articles into posts, in four seconds. #necro #rss",
+      youtubeTitle: "Necro in four seconds",
+      youtubeShort: true,
+      scheduleAt: "2027-01-05T21:00",
+    };
+    expect((await call("schedule_video", base)).data).toMatchObject({ needsAnswer: expect.stringMatching(/public or private\? YouTube.*TikTok/), nothingDone: true });
+    const choices = { youtubePrivacy: "public", tiktokPrivacy: "SELF_ONLY", tiktokAiGenerated: true, tiktokConsent: true };
+    const plan = await call("schedule_video", { ...base, ...choices });
+    expect(plan.data).toMatchObject({ plan: [{ platforms: ["youtube", "instagram"] }], timeZone: "Asia/Kuala_Lumpur", skipped: [{ platform: "tiktok", reason: expect.stringMatching(/TikTok hasn't approved Necro/) }] });
+    expect(await t.run((ctx) => ctx.db.query("uploads").collect())).toEqual([]); // nothing uploaded without the yes
+
+    const done = await call("schedule_video", { ...base, ...choices, confirm: true });
+    expect(done.isError, JSON.stringify(done.data)).toBe(false);
+    expect(done.data).toMatchObject({ videoId: expect.any(String), timeZone: "Asia/Kuala_Lumpur", posts: [{ platforms: ["youtube", "instagram"], status: "scheduled" }] });
+    expect(done.data.posts[0].at).toMatch(/5 Jan.*21:00/);
+    expect(done.data.posts[0].warnings.join(" ")).toMatch(/youtube: YouTube hasn't approved Necro's uploads yet/);
+    const rows = await t.run((ctx) => ctx.db.query("publishes").collect());
+    expect(rows.map((r) => [r.platform, r.status, new Date(r.at!).toISOString()]).sort()).toEqual([
+      ["instagram", "scheduled", "2027-01-05T13:00:00.000Z"], // 21:00 in Kuala Lumpur (UTC+8)
+      ["youtube", "scheduled", "2027-01-05T13:00:00.000Z"],
+    ]);
+    expect(rows.find((r) => r.platform === "youtube")?.youtube).toMatchObject({ privacy: "public", short: true });
+  });
+
+  it("TikTok is refused before anything is created while Necro is unapproved: wrong audience, public account, or a video that already failed for it", async () => {
+    const { t, userId, call } = await connect();
+    Object.assign(process.env, { TIKTOK_CLIENT_KEY: "k", TIKTOK_CLIENT_SECRET: "s" });
+    await connectAccounts(t, userId, ["tiktok"], { tiktokAccountPublic: true });
+    const v = (await call("upload_post_video", { fileBase64: b64(VERTICAL_720) })).data.videoId;
+    const tk = { tiktokAllowComments: false, tiktokAllowDuet: false, tiktokAllowStitch: false, tiktokConsent: true };
+    const at = new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 16) + "Z";
+    for (const [privacy, why] of [["PUBLIC_TO_EVERYONE", /only accepts "Only me"/], ["SELF_ONLY", /account is public/]] as const) {
+      const d = await call("draft_post", { text: "A short clip about RSS.", platforms: ["tiktok"], imageId: v, tiktokPrivacy: privacy, ...tk });
+      const r = await call("schedule_post", { postId: d.data.postId, scheduleAt: at, confirm: true });
+      expect(r.data).toMatchObject({ error: "FORBIDDEN", message: expect.stringMatching(why) });
+    }
+    expect(await t.run((ctx) => ctx.db.query("publishes").collect())).toEqual([]); // no failed posts left behind
+    // Once TikTok approves Necro (TIKTOK_APP_AUDITED=1) the same post is accepted.
+    process.env.TIKTOK_APP_AUDITED = "1";
+    const d = await call("draft_post", { text: "A short clip about RSS, again.", platforms: ["tiktok"], imageId: v, tiktokPrivacy: "PUBLIC_TO_EVERYONE", ...tk });
+    expect((await call("schedule_post", { postId: d.data.postId, scheduleAt: at, confirm: true })).isError).toBe(false);
+    delete process.env.TIKTOK_APP_AUDITED;
   });
 });

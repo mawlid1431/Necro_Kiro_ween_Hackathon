@@ -22,12 +22,13 @@ import { socialPlatform, tiktokVideoOptions, youtubeDraftOptions } from "./schem
 import { DAILY_AI_LIMITS, mcpWriteLimits } from "../lib/limits";
 import { credsFor, youtubeCanUpload } from "../lib/social/providers";
 import { audienceQuestion, type YouTubeDraft } from "../lib/social/post";
+import { isTikTokUnaudited, tiktokAudited, tiktokPostBlock } from "../lib/social/providers";
 import { finalPost, instagramCanAuto, isVideoType, POST_LIMITS, postLength, SOCIAL_PLATFORMS, tiktokOptionsError, videoPlatformError, youtubeOptionsError, type SocialPlatform, type TikTokVideoOptions, type YouTubeOptions } from "../lib/social/post";
 import { grantLabel } from "../lib/mcpOAuth";
 import { lastDays, localDay, safeZone, zonedFor } from "../lib/social/time";
 import type { DraftView } from "./drafts";
 import { clip } from "../lib/text";
-import { mediaRow, mediaUrl, type MediaId } from "./media";
+import { mediaRow, mediaUrl, ownedMedia, type MediaId } from "./media";
 
 const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
 type KeyId = Id<"apiKeys"> | Id<"mcpGrants">;
@@ -653,6 +654,36 @@ export const draftPost = mutation({
 });
 
 /**
+ * An assistant's TikTok video is refused before anything is created while TikTok hasn't approved Necro, unless it can
+ * really go out (Only me, from an account TikTok reported private). Same video already failed for that reason: refused.
+ */
+async function refuseTikTokIfBlocked(ctx: MutationCtx, userId: Id<"users">, privacyLevel: string | undefined, imageId: MediaId | undefined) {
+  const block = await tiktokBlockFor(ctx, userId, privacyLevel, imageId);
+  if (block) fail("FORBIDDEN", block);
+}
+
+async function tiktokBlockFor(ctx: QueryCtx | MutationCtx, userId: Id<"users">, privacyLevel: string | undefined, imageId: MediaId | undefined): Promise<string | null> {
+  if (tiktokAudited()) return null;
+  const conn = await ctx.db.query("connections").withIndex("by_user_platform", (q) => q.eq("userId", userId).eq("platform", "tiktok")).first();
+  const failed = imageId
+    ? (await ctx.db.query("publishes").withIndex("by_user_status", (q) => q.eq("userId", userId).eq("status", "failed")).order("desc").take(100)).some(
+        (r) => r.platform === "tiktok" && r.imageId === imageId && isTikTokUnaudited(r.error ?? ""),
+      )
+    : false;
+  return tiktokPostBlock({ audited: false, privacyLevel, accountPublic: conn?.tiktokAccountPublic, failedForAuditBefore: failed });
+}
+
+/** schedule_video asks first, so a TikTok post that can't go out is left out instead of failing (call get_tiktok_creator_info before). */
+export const tiktokReady = query({
+  args: { ...keyed, privacyLevel: v.optional(v.string()), imageId: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    await liveKey(ctx, a.secret, a.userId, a.keyId, true);
+    const media = a.imageId ? await ownedMedia(ctx, a.userId, a.imageId) : null;
+    return { block: await tiktokBlockFor(ctx, a.userId, a.privacyLevel, media?._id) };
+  },
+});
+
+/**
  * Queue a draft through the app's composer (social.composeFor), now (at undefined) or at a time, then delete the
  * draft: from here the post lives only in publishes. A retried call (same draft id) returns the same post.
  */
@@ -664,6 +695,7 @@ async function queueDraft(ctx: MutationCtx, k: K, keyLabel: string, id: Id<"post
   const isVideo = isVideoType(d.imageId ? (await mediaRow(ctx, d.imageId))?.contentType : undefined);
   const ask = audienceQuestion(d.platforms, isVideo, d.youtube, d.tiktok);
   if (ask) fail("INVALID_INPUT", ask);
+  if (d.platforms.includes("tiktok") && isVideo) await refuseTikTokIfBlocked(ctx, k.userId, d.tiktok?.privacyLevel, d.imageId);
   const youtube = d.youtube?.privacy ? { ...d.youtube, privacy: d.youtube.privacy } : undefined;
   await countPosts(ctx, k.keyId, d.platforms.length);
   const user = await userOf(ctx, k.userId);
@@ -683,7 +715,7 @@ export const schedulePost = mutation({
     needConfirm(a.confirm, `schedule this post for ${a.atIso.slice(0, 40)} on the user's real accounts (show them the final text, image and time first)`);
     let view;
     if (draftId) {
-      view = await queueDraft(ctx, a, key.prefix, draftId, scheduleMs(a.atIso)!);
+      view = await queueDraft(ctx, a, key.prefix, draftId, scheduleMs(a.atIso, (await userOf(ctx, a.userId)).timezone)!);
     } else {
       // Already queued: move it (the same edit as update_post with only a time).
       view = await updateQueuedFor(ctx, { userId: a.userId, keyId: a.keyId, keyLabel: key.prefix }, { postId: a.postId, atIso: a.atIso });
@@ -779,6 +811,8 @@ export const retryPost = mutation({
     const failed = rows.filter((r) => r.status === "failed");
     if (!failed.length) fail("INVALID_INPUT", "Only failed posts can be retried. This post has no failed account.");
     if (failed.some((r) => r.kind !== "manual")) fail("INVALID_INPUT", "This post came from an article draft: retry it from Witching Hour in Necro.");
+    const tk = failed.find((r) => r.platform === "tiktok");
+    if (tk?.tiktok) await refuseTikTokIfBlocked(ctx, a.userId, tk.tiktok.privacyLevel, tk.imageId);
     await countPosts(ctx, a.keyId, failed.length);
     const res = await composeFor(ctx, await userOf(ctx, a.userId), { caption: failed[0].text ?? "", platforms: failed.map((r) => r.platform), storageId: failed[0].imageId, youtube: failed.find((r) => r.youtube)?.youtube, tiktok: failed.find((r) => r.tiktok)?.tiktok }, `mcp:${key.prefix}`, { itemId: failed[0].itemId });
     const view = await postView(ctx, await groupRows(ctx, a.userId, res[0].publishId));

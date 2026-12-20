@@ -275,8 +275,15 @@ The agent sandbox's outbound allowlist is **not** the MCP connector. Sandboxes t
 `api.cloudinary.com` and `*.convex.cloud`, so any "curl this upload URL" flow fails for normal users. Prefer tools that
 never need the sandbox to fetch those hosts:
 
+**Fastest:** `get_posting_setup` (accounts, the user's own time zone, platform approvals), then one `schedule_video`
+call that uploads, drafts, quality-checks and schedules (or posts now). Without `confirm: true` it only returns the
+plan. Platforms that aren't connected, and TikTok while unapproved, are skipped with the reason, never left as failed
+posts. Times without a zone are read in the user's time zone (profile setting). See [PLATFORM_AUDITS.md](PLATFORM_AUDITS.md).
+
 | Route (best first) | Calls | Notes |
 |---|---|---|
+| File in one call | `upload_post_video { fileBase64 }` or `schedule_video { fileBase64 }` | Up to 2.9 MB (the MCP request limit is 4 MiB). Apps with file references pass `sha256:<hex>:<absolute path>`; the SHA-256 is checked (`lib/media/fileArg.ts`) |
+| Drive / Dropbox link | `upload_post_video { videoUrl }` or `schedule_video { videoUrl }` | The agent uploads to the user's Drive with its Drive connector and shares "Anyone with the link". Up to 100 MB. Drive links go to `drive.usercontent.google.com` with `confirm=t`; a private file gets a plain "share it" message |
 | Recipe render | `create_video_from_script { recipe }` → poll `get_render_status` | Agent sends JSON only; Necro renders (Resvg + ffmpeg on `/api/render/run`) and stores on Cloudinary |
 | User upload link | `request_upload_link` → user opens `/u/[code]` → poll `get_upload_status` | User's browser uploads; agent never curls Necro |
 | Public link | `upload_post_video { videoUrl }` | Necro downloads (SSRF-safe). Google Drive / Dropbox share links are rewritten to direct download (`lib/media/shareLinks.ts`) |

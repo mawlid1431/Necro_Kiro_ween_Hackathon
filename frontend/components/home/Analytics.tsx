@@ -441,6 +441,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
                           {(c.platform === "youtube" ? copy.metricSubscribers : copy.metricFollowers).toLowerCase()}
                         </>
                       ) : null}
+                      {c.platform === "tiktok" ? <span title={copy.tiktokLifetimeHint}> · {copy.allTime}</span> : null}
                     </>
                   ) : syncRow?.lastSuccessAt ? (
                     copy.accountSynced(timeAgo(syncRow.lastSuccessAt))

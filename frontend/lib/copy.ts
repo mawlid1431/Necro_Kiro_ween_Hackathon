@@ -885,6 +885,8 @@ export const analytics = {
   metricProfile: "Profile visits",
   growthTitle: "Reach & views",
   growthDesc: "Organic reach and views from your connected accounts only",
+  allTime: "all time",
+  tiktokLifetimeHint: "TikTok only shares lifetime totals, so these are your account's numbers to date, not just this period.",
   platformsTitle: "By platform",
   contentTitle: "Top content",
   contentEmpty: "No content metrics yet. Stay on this tab while Necro fetches, or connect / allow analytics if a platform asks.",

@@ -31,14 +31,40 @@ const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?([zZ]|
  * Parses a schedule time. A time without a zone is refused: "09:00" means a different moment on every server,
  * and the post must go out at the minute the user asked for.
  */
-export function parseScheduleAt(iso: string): { ok: true; ms: number } | { ok: false; message: string } {
+export function parseScheduleAt(iso: string, userZone?: string): { ok: true; ms: number } | { ok: false; message: string } {
   const s = iso.trim();
+  // A wall-clock time with no zone ("2026-12-21T21:00") is the user's own local time, in the zone set in their Necro profile.
+  const local = LOCAL.exec(s);
+  if (local && userZone) {
+    const ms = localToMs(s, safeZone(userZone));
+    return ms === null ? { ok: false, message: "That date does not exist. Check the day and month." } : { ok: true, ms };
+  }
   if (!ISO_WITH_ZONE.test(s)) {
     return { ok: false, message: "Give the time as ISO 8601 with a time zone, e.g. 2026-11-26T09:00:00+08:00 for 9:00 AM Singapore time." };
   }
   const ms = Date.parse(s);
   if (!Number.isFinite(ms)) return { ok: false, message: "That date does not exist. Check the day and month." };
   return { ok: true, ms };
+}
+
+const LOCAL = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/** The UTC instant of a wall-clock time in `timeZone` (DST-safe: corrected by the zone's real offset at that moment). */
+export function localToMs(local: string, timeZone: string): number | null {
+  const m = LOCAL.exec(local.trim());
+  if (!m) return null;
+  const [y, mo, d, h, mi, se] = m.slice(1).map((x) => Number(x ?? 0));
+  const guess = Date.UTC(y, mo - 1, d, h, mi, se);
+  const check = new Date(guess);
+  if (check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d || h > 23 || mi > 59) return null;
+  const offsetAt = (ms: number) => {
+    const p = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ms));
+    const g = (t: string) => Number(p.find((x) => x.type === t)?.value);
+    return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour"), g("minute"), g("second")) - ms;
+  };
+  let ms = guess - offsetAt(guess);
+  ms = guess - offsetAt(ms); // second pass lands right across a DST change
+  return ms;
 }
 
 /** A valid IANA zone, or Singapore (the default) when missing or unknown. */

@@ -28,7 +28,8 @@ import { isVideoType, MAX_VIDEO_BYTES, POST_LIMITS, postLength, SOCIAL_PLATFORMS
 import { grantLabel } from "../lib/mcpOAuth";
 import { mcpWriteLimits } from "../lib/limits";
 import { editableError, overallStatus } from "../lib/social/postStatus";
-import { parseScheduleAt, zoned } from "../lib/social/time";
+import { parseScheduleAt, safeZone, zoned, zonedFor } from "../lib/social/time";
+import { platformApproval, tiktokAudited } from "../lib/social/providers";
 import { clip } from "../lib/text";
 import { afterUpload, live, mediaRow, mediaUrl, ownedMedia } from "./media";
 
@@ -92,9 +93,10 @@ export function checkText(text: string, platforms: SocialPlatform[]) {
   }
 }
 
-export function scheduleMs(iso: string | undefined): number | undefined {
+/** A schedule time; one without a zone ("2026-12-21T21:00") is read in the user's own time zone. */
+export function scheduleMs(iso: string | undefined, userZone?: string): number | undefined {
   if (iso === undefined) return undefined;
-  const r = parseScheduleAt(iso);
+  const r = parseScheduleAt(iso, userZone);
   if (!r.ok) fail("INVALID_INPUT", r.message);
   if (r.ms <= Date.now()) fail("INVALID_INPUT", "That time is in the past. Pick a time at least a minute from now.");
   return r.ms;
@@ -194,6 +196,50 @@ export const connections = query({
   },
 });
 
+/**
+ * Everything an assistant checks before posting, in one call: is Necro reachable with this key, which accounts are
+ * connected and how each would deliver, the user's own time zone and local time now (for "tonight at 9"), each
+ * platform's app approval, and the ways to hand Necro a video.
+ */
+export const postingSetup = query({
+  args: keyed,
+  handler: async (ctx, { secret, userId, keyId }) => {
+    await liveKey(ctx, secret, userId, keyId, false);
+    const user = await ctx.db.get(userId);
+    const zone = safeZone(user?.timezone);
+    const accounts = [];
+    for (const platform of SOCIAL_PLATFORMS) {
+      const c = await byUserPlatform(ctx, userId, platform);
+      const active = !!c && c.status === "active";
+      accounts.push({
+        platform,
+        connected: active,
+        account: active ? (c.name ?? c.username ?? null) : null,
+        expired: c?.status === "expired",
+        delivery: modeFor(platform, c),
+        ...(platform === "tiktok" && active && !tiktokAudited()
+          ? { tiktokAccount: c.tiktokAccountPublic === undefined ? "unknown: call get_tiktok_creator_info" : c.tiktokAccountPublic ? "public" : "private" }
+          : {}),
+      });
+    }
+    const now = Date.now();
+    return {
+      necro: "connected",
+      timeZone: zone,
+      timeZoneSetByUser: !!user?.timezone,
+      nowLocal: zonedFor(now, zone).local,
+      accounts,
+      approval: platformApproval(),
+      howToSchedule:
+        `Times without a zone (e.g. 2026-12-21T21:00) are read in the user's own time zone, ${zone}. ` +
+        "Only connected accounts can post on their own; for the rest Necro sends the user a reminder. Never post to an account the user didn't ask for.",
+      videoUpload:
+        "1) fileBase64 (one call, under 3 MB (2.9 MB max), ideally filled by your app from a file reference). 2) videoUrl: a Google Drive or Dropbox " +
+        "link shared as 'Anyone with the link' (up to 100 MB). 3) request_upload_link: the user picks the file. 4) start_video_upload chunks, last.",
+    };
+  },
+});
+
 /** Recent and upcoming posts (last 30 days and next 90), newest first. One row per account; postId groups them. */
 export const posts = query({
   args: { ...keyed, limit: v.optional(v.number()) },
@@ -259,7 +305,7 @@ export const compose = mutation({
     const chosen = [...new Set(platforms)];
     if (!chosen.length) fail("INVALID_INPUT", "Pick at least one platform: linkedin, x, instagram or tiktok.");
     checkText(text, chosen);
-    const at = scheduleMs(atIso);
+    const at = scheduleMs(atIso, (await ctx.db.get(userId))?.timezone);
     const image = await ownedImage(ctx, userId, storageId ?? imageId);
     const itemId = await ownedItem(ctx, userId, sourceItemId);
     await countPosts(ctx, keyId, chosen.length);
@@ -289,7 +335,7 @@ export async function updateQueuedFor(
   const chosen = a.platforms ? [...new Set(a.platforms)] : live.map((r) => r.platform);
   if (!chosen.length) fail("INVALID_INPUT", "Keep at least one platform, or cancel the post instead.");
   if (a.text !== undefined || a.platforms !== undefined) checkText(a.text ?? live[0]?.text ?? "", chosen);
-  const at = scheduleMs(a.atIso);
+  const at = scheduleMs(a.atIso, (await ctx.db.get(k.userId))?.timezone);
   const storageId = await ownedImage(ctx, k.userId, a.imageId);
   const added = chosen.filter((p) => !live.some((r) => r.platform === p)).length;
   if (added) await countPosts(ctx, k.keyId, added);

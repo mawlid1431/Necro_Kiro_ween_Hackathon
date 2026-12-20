@@ -788,6 +788,34 @@ export function tiktokAudienceError(privacyLevel: string, env: Record<string, st
 export const TIKTOK_PRIVATE_ACCOUNT =
   "TikTok hasn't approved Necro's app yet, so this \"Only me\" post only goes through if your TikTok account is private. " +
   "Set your account to private in TikTok before it posts, or post it from the TikTok app yourself.";
+/** Google approved Necro's YouTube uploads (set YOUTUBE_APP_AUDITED=1 then). Before that YouTube keeps API uploads private. */
+export const youtubeAudited = (env: Record<string, string | undefined> = process.env) => /^(1|true|yes)$/i.test(env.YOUTUBE_APP_AUDITED ?? "");
+export const YOUTUBE_PRIVATE_UNTIL_AUDIT =
+  "YouTube hasn't approved Necro's uploads yet, so this video will upload as private, whatever you chose. Make it public in YouTube Studio after it posts.";
+/** Each platform's app approval, for assistants and the app: flip the env flags when the audits pass. */
+export const platformApproval = (env: Record<string, string | undefined> = process.env) => ({
+  tiktok: tiktokAudited(env)
+    ? "approved: posts go out with the audience the user picks"
+    : "not approved yet: only 'Only me' posts from a PRIVATE TikTok account go through. Otherwise post from the TikTok app.",
+  youtube: youtubeAudited(env) ? "approved: videos go out with the privacy the user picks" : "not approved yet: videos upload as private; the user makes them public in YouTube Studio",
+});
+
+export const TIKTOK_NOT_APPROVED =
+  "TikTok hasn't approved Necro yet, so this TikTok post would fail. Post it from the TikTok app, or make the TikTok account private and choose \"Only me\".";
+
+/**
+ * MCP posts are refused up front (no failed post left behind) while TikTok hasn't approved Necro, unless they can
+ * really go out: "Only me" from an account TikTok reported as private. accountPublic undefined = not checked yet.
+ */
+export function tiktokPostBlock(o: { audited: boolean; privacyLevel?: string; accountPublic?: boolean; failedForAuditBefore?: boolean }): string | null {
+  if (o.audited) return null;
+  if (o.failedForAuditBefore) return `This video already failed on TikTok because TikTok hasn't approved Necro, and sending it again would fail the same way. ${TIKTOK_NOT_APPROVED}`;
+  if (o.privacyLevel && o.privacyLevel !== "SELF_ONLY") return `${TIKTOK_NOT_APPROVED} (Until then TikTok only accepts "Only me".)`;
+  if (o.accountPublic === undefined) return `${TIKTOK_NOT_APPROVED} Call get_tiktok_creator_info first so Necro can see whether the account is private.`;
+  if (o.accountPublic) return `${TIKTOK_NOT_APPROVED} (The TikTok account is public right now.)`;
+  return null;
+}
+
 export const isTikTokUnaudited = (message: string) => /unaudited_client|integration guidelines|content-sharing-guidelines/i.test(message);
 
 export async function publishTikTokVideo(accessToken: string, video: VideoFile, p: TikTokVideoPost): Promise<Published> {
