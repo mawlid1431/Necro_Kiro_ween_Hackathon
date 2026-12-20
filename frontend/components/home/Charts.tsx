@@ -100,7 +100,7 @@ function useWidth<T extends HTMLElement>() {
 
 function Legend({ series, hidden, onToggle }: { series: Series[]; hidden: Set<string>; onToggle: (k: string) => void }) {
   return (
-    <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-1.5">
+    <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
       {series.map((s) => (
         <li key={s.key}>
           <button
@@ -120,13 +120,25 @@ function Legend({ series, hidden, onToggle }: { series: Series[]; hidden: Set<st
 
 type Common = { labels: string[]; series: Series[]; height?: number; format?: (n: number) => string; legend?: boolean; ariaLabel: string };
 
+/** "each": every line gets the chart's full height, so a small metric isn't squashed flat under a big one. */
+type Scale = "shared" | "each";
+
+/** Lines that differ by more than 5x read better on their own scales. */
+function autoScale(series: Series[]): Scale {
+  const peaks = series.map((s) => Math.max(0, ...s.values)).filter((v) => v > 0);
+  return peaks.length > 1 && Math.max(...peaks) / Math.min(...peaks) > 5 ? "each" : "shared";
+}
+
 /** Smooth multi-line chart with area fill. */
-export function LineChart({ labels, series, height = 240, format = String, legend = true, ariaLabel }: Common) {
+export function LineChart({ labels, series, height = 240, format = String, legend = true, ariaLabel, scaleToggle = false }: Common & { scaleToggle?: boolean }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const gid = useId().replace(/:/g, "");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [hover, setHover] = useState<number | null>(null);
+  const [scalePick, setScalePick] = useState<Scale | null>(null);
   const shown = series.filter((s) => !hidden.has(s.key));
+  const scale: Scale = shown.length < 2 ? "shared" : (scalePick ?? (scaleToggle ? autoScale(shown) : "shared"));
+  const each = scale === "each";
 
   const pad = { l: 36, r: 10, t: 10, b: 26 };
   const iw = Math.max(0, width - pad.l - pad.r);
@@ -134,11 +146,14 @@ export function LineChart({ labels, series, height = 240, format = String, legen
   const max = niceMax(Math.max(0, ...shown.flatMap((s) => s.values)));
   const x = (i: number) => pad.l + (labels.length <= 1 ? iw / 2 : (i / (labels.length - 1)) * iw);
   const y = (v: number) => pad.t + ih - (v / max) * ih;
+  // Each line's own top, with a little headroom so peaks don't touch the edge.
+  const peak = new Map(shown.map((s) => [s.key, Math.max(1, ...s.values) * 1.1]));
+  const yOf = (s: Series, v: number) => (each ? pad.t + ih - (v / peak.get(s.key)!) * ih : y(v));
   const ticks = [0, 1, 2, 3, 4].map((i) => (max / 4) * i);
   const step = Math.max(1, Math.ceil(labels.length / Math.max(1, Math.floor(iw / 56))));
 
   const paths = shown.map((s) => {
-    const pts = s.values.map((v, i) => [x(i), y(v)] as [number, number]);
+    const pts = s.values.map((v, i) => [x(i), yOf(s, v)] as [number, number]);
     const line = smoothPath(pts);
     const area = pts.length ? `${line} L${pts.at(-1)![0]},${pad.t + ih} L${pts[0][0]},${pad.t + ih} Z` : "";
     return { s, line, area };
@@ -153,7 +168,25 @@ export function LineChart({ labels, series, height = 240, format = String, legen
 
   return (
     <div className="min-w-0">
-      {legend ? <Legend series={series} hidden={hidden} onToggle={(k) => setHidden((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; })} /> : null}
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        {legend ? <Legend series={series} hidden={hidden} onToggle={(k) => setHidden((h) => { const n = new Set(h); if (n.has(k)) n.delete(k); else n.add(k); return n; })} /> : <span />}
+        {scaleToggle && shown.length > 1 ? (
+          <div role="group" aria-label="Scale" className="flex shrink-0 rounded-md bg-surface-muted p-0.5 text-[0.75rem] font-semibold">
+            {(["each", "shared"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={scale === m}
+                onClick={() => setScalePick(m)}
+                title={m === "each" ? "Every line uses the full height, so small numbers still show their shape" : "All lines on one scale, to compare sizes"}
+                className={cn("rounded px-2 py-0.5", scale === m ? "bg-surface text-ink shadow-sm" : "text-subtle hover:text-ink")}
+              >
+                {m === "each" ? "Trends" : "Totals"}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
       <div ref={ref} className="relative" style={{ height }}>
         {width > 0 ? (
           <svg width={width} height={height} role="img" aria-label={ariaLabel} onPointerMove={onMove} onPointerLeave={() => setHover(null)} className="block touch-pan-y">
@@ -168,9 +201,11 @@ export function LineChart({ labels, series, height = 240, format = String, legen
             {ticks.map((t) => (
               <g key={t}>
                 <line x1={pad.l} x2={width - pad.r} y1={y(t)} y2={y(t)} stroke="var(--chart-grid)" strokeDasharray={t === 0 ? undefined : "3 5"} />
-                <text x={pad.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize="0.75rem" fill="var(--chart-label)" className="tabular-nums">
-                  {format(Math.round(t))}
-                </text>
+                {each ? null : (
+                  <text x={pad.l - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize="0.75rem" fill="var(--chart-label)" className="tabular-nums">
+                    {format(Math.round(t))}
+                  </text>
+                )}
               </g>
             ))}
             {labels.map((l, i) =>
@@ -180,8 +215,8 @@ export function LineChart({ labels, series, height = 240, format = String, legen
                 </text>
               ) : null,
             )}
-            {paths.length === 1 && paths.map(({ s, area }) => (
-              <path key={`a-${s.key}`} d={area} fill={`url(#${gid}-${s.key})`} className="animate-in fade-in duration-700 motion-reduce:animate-none" />
+            {paths.map(({ s, area }) => (
+              <path key={`a-${s.key}`} d={area} fill={`url(#${gid}-${s.key})`} opacity={paths.length === 1 ? 1 : 0.45} className="animate-in fade-in duration-700 motion-reduce:animate-none" />
             ))}
             {paths.map(({ s, line }) => (
               <path
@@ -196,13 +231,19 @@ export function LineChart({ labels, series, height = 240, format = String, legen
                 className="necro-draw"
               />
             ))}
+            {/* Latest value on each line, so every line is easy to find */}
+            {hover === null && labels.length > 1
+              ? shown.map((s) => (
+                  <circle key={`e-${s.key}`} cx={x(labels.length - 1)} cy={yOf(s, s.values.at(-1) ?? 0)} r={3.5} fill={s.color} stroke="var(--color-surface)" strokeWidth={2} />
+                ))
+              : null}
             {hover !== null ? (
               <g pointerEvents="none">
                 <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + ih} stroke="var(--chart-cursor)" />
                 {shown.map((s) => (
                   <g key={s.key}>
-                    <circle cx={x(hover)} cy={y(s.values[hover] ?? 0)} r={9} fill={s.color} opacity={0.18} />
-                    <circle cx={x(hover)} cy={y(s.values[hover] ?? 0)} r={4} fill={s.color} stroke="var(--color-surface)" strokeWidth={2} />
+                    <circle cx={x(hover)} cy={yOf(s, s.values[hover] ?? 0)} r={9} fill={s.color} opacity={0.18} />
+                    <circle cx={x(hover)} cy={yOf(s, s.values[hover] ?? 0)} r={4} fill={s.color} stroke="var(--color-surface)" strokeWidth={2} />
                   </g>
                 ))}
               </g>

@@ -511,7 +511,7 @@ export function Analytics({ embedded = false }: { embedded?: boolean }) {
         }
       >
         {chartSeries.length ? (
-          <LineChart labels={labels} series={chartSeries} height={260} ariaLabel={copy.growthTitle} format={(n) => n.toLocaleString()} />
+          <LineChart labels={labels} series={chartSeries} height={260} scaleToggle ariaLabel={copy.growthTitle} format={(n) => n.toLocaleString()} />
         ) : (
           <p className="mx-auto max-w-md py-16 text-center text-meta text-subtle">{selectedEmptyReason ?? copy.noSnapshotsYet}</p>
         )}
