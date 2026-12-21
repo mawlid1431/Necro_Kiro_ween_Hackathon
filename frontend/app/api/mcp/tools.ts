@@ -240,9 +240,7 @@ function instructions(scope: "read" | "write") {
         "file (split -b 46080 -d -a 4 video.mp4 part_), write each piece's base64 to a text file with no newline (base64 -w0 part_0000 " +
         "> part_0000.b64), and call upload_video_chunk with index and content: sha256:<sha256 of that .b64 file>:<its absolute path>, " +
         "for every piece; then finish_video_upload → videoId, and schedule_video (or draft_post + schedule_post) with that videoId. " +
-        "An 8 MB video is about 190 pieces: just keep going. If your app refuses to send the file's data at all (claude.ai does, even " +
-        "as content), use your own Google Drive connector: create the file in the user's Drive yourself, share it as 'Anyone with the " +
-        "link', pass that link as videoUrl to schedule_video, and unshare or delete it after Necro has it. The user still does nothing. " +
+        "An 8 MB video is about 190 pieces: just keep going. " +
         "2. The video is only online: videoUrl (a public https link; Google Drive " +
         "or Dropbox shared as 'Anyone with the link', up to 100 MB). 3. Only when the user has the file and you don't: " +
         "request_upload_link (they open a link and pick the file). create_video_from_script makes a new video from a recipe. Media is " +
