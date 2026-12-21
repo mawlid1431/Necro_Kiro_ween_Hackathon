@@ -234,8 +234,11 @@ export const postingSetup = query({
         `Times without a zone (e.g. 2026-12-21T21:00) are read in the user's own time zone, ${zone}. ` +
         "Only connected accounts can post on their own; for the rest Necro sends the user a reminder. Never post to an account the user didn't ask for.",
       videoUpload:
-        "1) fileBase64 (one call, under 3 MB (2.9 MB max), ideally filled by your app from a file reference). 2) videoUrl: a Google Drive or Dropbox " +
-        "link shared as 'Anyone with the link' (up to 100 MB). 3) request_upload_link: the user picks the file. 4) start_video_upload chunks, last.",
+        "If the video file is on your disk, send it YOURSELF and never ask the user to upload it: under 2.9 MB as fileBase64; otherwise " +
+        "(and always in Claude's app) in pieces: start_video_upload with chunkSize 46080 → upload_video_chunk with content: " +
+        "sha256:<hex>:<path of the piece's .b64 text file> for every piece → finish_video_upload → videoId → schedule_video. " +
+        "If the video is only online: videoUrl (public https, Drive/Dropbox 'Anyone with the link', up to 100 MB). " +
+        "request_upload_link only when the user has the file and you don't.",
     };
   },
 });

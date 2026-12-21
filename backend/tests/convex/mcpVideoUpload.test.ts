@@ -805,3 +805,31 @@ describe("chunks sent as 'content' file references (Claude's app)", () => {
     expect(both.data.message).toMatch(/exactly one of dataBase64 or content/);
   });
 });
+
+// The user's rule: their agent makes the video and sends it to Necro itself. Necro never steers it to "ask the user to upload".
+describe("the agent sends its own video (never asks the user to upload)", () => {
+  it("instructions, get_posting_setup and every upload tool say so, and the upload link is only for a file the agent doesn't have", async () => {
+    const { call, make } = await connect();
+    const { Client } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+    const { InMemoryTransport } = await import("../../../frontend/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await make().connect(b);
+    const client = new Client({ name: "agent", version: "1" });
+    await client.connect(a);
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toMatch(/send it YOURSELF.*NEVER ask the user to upload it/);
+    expect(instructions.indexOf("upload_video_chunk with index and content")).toBeLessThan(instructions.indexOf("request_upload_link (they open"));
+
+    const tools = (await client.listTools()).tools;
+    const desc = (n: string) => tools.find((t) => t.name === n)!;
+    expect(desc("request_upload_link").title).toMatch(/only for a file you don't have/);
+    expect(desc("request_upload_link").description).toMatch(/^ONLY when the file is on the user's device and NOT on yours/);
+    expect(desc("request_upload_link").description).not.toMatch(/PREFERRED/i);
+    expect(desc("upload_post_video").description).toMatch(/never ask the user to upload it/);
+    expect(Object.keys((desc("upload_video_chunk").inputSchema as { properties: object }).properties)).toContain("content");
+
+    const setup = (await call("get_posting_setup")).data;
+    expect(setup.videoUpload).toMatch(/^If the video file is on your disk, send it YOURSELF and never ask the user to upload it/);
+    expect(setup.videoUpload.indexOf("upload_video_chunk with content")).toBeLessThan(setup.videoUpload.indexOf("request_upload_link"));
+  });
+});

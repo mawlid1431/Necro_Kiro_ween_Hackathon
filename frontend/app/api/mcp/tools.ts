@@ -1032,9 +1032,11 @@ export function buildServer(ctx: ToolContext): McpServer {
   server.registerTool(
     "request_upload_link",
     {
-      title: "Give the user a one-tap upload link (preferred for real files)",
+      title: "Give the user an upload link (only for a file you don't have)",
       description:
-        "PREFERRED when the user already has a video/image file. Returns a short https URL (e.g. necro.malitos.tech/u/…). " +
+        "ONLY when the file is on the user's device and NOT on yours. If you made the video or the user sent it to you, never use " +
+        "this: send it yourself (upload_post_video fileBase64 under 2.9 MB, or start_video_upload → upload_video_chunk with content " +
+        "file references → finish_video_upload). Returns a short https URL (e.g. necro.malitos.tech/u/…). " +
         "Send that link to the user and ask them to open it and pick the file in their own browser. Then poll get_upload_status. " +
         "Do NOT curl the link yourself — agent sandboxes block Necro's host. Link expires in 1 hour. Nothing is posted.",
       inputSchema: {
