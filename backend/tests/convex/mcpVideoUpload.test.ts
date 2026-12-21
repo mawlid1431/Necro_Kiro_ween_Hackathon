@@ -833,3 +833,47 @@ describe("the agent sends its own video (never asks the user to upload)", () => 
     expect(setup.videoUpload.indexOf("upload_video_chunk with content")).toBeLessThan(setup.videoUpload.indexOf("request_upload_link"));
   });
 });
+
+// Agents whose shell can reach Necro (Cursor, Claude Code, Gemini CLI…) send the file over HTTPS: no bytes through the model.
+const direct = vi.hoisted(() => ({ bridge: null as unknown }));
+vi.mock("@/lib/server/convex", () => ({
+  convexServer: () => direct.bridge,
+  serverSecret: (name: string) => process.env[name] ?? "",
+}));
+vi.mock("@/lib/server/mcpOAuth", () => ({
+  CORS: {},
+  originOf: () => "https://necro.example",
+  preflight: () => new Response(null, { status: 204 }),
+}));
+
+describe("get_direct_upload: a ticket + curl over HTTPS for agents with network access", () => {
+  it("start → raw PUT chunks → finish gives a videoId for this user only; a bad ticket is refused", async () => {
+    const { t, call } = await connect();
+    type Run = (ref: unknown, args: unknown) => Promise<unknown>;
+    const loose = t as unknown as { query: Run; mutation: Run; action: Run };
+    direct.bridge = { query: loose.query, mutation: loose.mutation, action: loose.action };
+    const route = await import("../../../frontend/app/api/mcp/media/route");
+
+    const got = await call("get_direct_upload");
+    expect(got.isError, JSON.stringify(got.data)).toBe(false);
+    expect(got.data.url).toMatch(/\/api\/mcp\/media\?ticket=/);
+    expect(got.data.steps.join("\n")).toMatch(/curl -sS -X PUT/);
+    const url = got.data.url.replace(/^https?:\/\/[^/]+/, "https://necro.example");
+
+    const size = 16384;
+    const start = await route.POST(new Request(url, { method: "POST", body: JSON.stringify({ phase: "start", fileName: "v.mp4", mimeType: "video/mp4", totalBytes: VERTICAL_720.length, sha256: sha(VERTICAL_720), chunkSize: size }) }));
+    const s = await start.json();
+    expect(start.status, JSON.stringify(s)).toBe(200);
+    for (let i = 0; i < s.chunkCount; i++) {
+      const put = await route.PUT(new Request(`${url}&uploadId=${s.uploadId}&index=${i}`, { method: "PUT", body: VERTICAL_720.slice(i * size, (i + 1) * size) }));
+      expect(put.status, await put.clone().text()).toBe(200);
+    }
+    const fin = await route.POST(new Request(url, { method: "POST", body: JSON.stringify({ phase: "finish", uploadId: s.uploadId }) }));
+    const f = await fin.json();
+    expect(fin.status, JSON.stringify(f)).toBe(200);
+    expect(f.videoId).toEqual(expect.any(String));
+
+    const bad = await route.POST(new Request("https://necro.example/api/mcp/media?ticket=forged.sig", { method: "POST", body: "{}" }));
+    expect(bad.status).toBe(401);
+  });
+});

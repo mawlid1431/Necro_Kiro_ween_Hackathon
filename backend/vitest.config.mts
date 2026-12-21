@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
+      // Frontend server helpers (the MCP media route imports these); the backend has no lib/server of its own.
+      "@/lib/server": fileURLToPath(new URL("../frontend/lib/server", import.meta.url)),
       "@": fileURLToPath(new URL("./", import.meta.url)),
       // The MCP tool layer (frontend/app/api/mcp/tools.ts) imports the backend this way; tests/mcp drive it end to end.
       "@backend": fileURLToPath(new URL("./", import.meta.url)),

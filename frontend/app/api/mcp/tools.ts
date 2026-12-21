@@ -10,6 +10,7 @@ import type { Id } from "@backend/convex/_generated/dataModel";
 import { zoned } from "@backend/lib/social/time";
 import { CHUNK_BASE64_MAX, CHUNK_BYTES, VIDEO_NEXT } from "@backend/lib/media/videoUpload";
 import { renderPage } from "./pageImage";
+import { issueMediaTicket } from "../../../lib/server/mcpMediaTicket";
 // Relative: the backend tests import this file.
 import { PAGES, PAGE_IDS, avatarOf, screenshotPages, type PageId, type PageRequest, type Shot, type ShotOptions } from "../../../lib/server/screenshot";
 
@@ -34,7 +35,7 @@ export const WRITE_TOOLS = new Set([
   "mark_read", "mark_unread", "star", "unstar", "mark_all_read",
   "set_omens", "set_interests", "set_voice", "update_settings", "set_briefing_time",
   "create_video_from_script", "get_render_status", "request_upload_link", "get_upload_status",
-  "upload_post_image", "upload_post_video", "start_video_upload", "upload_video_chunk", "finish_video_upload", "draft_post", "generate_post_from_item", "schedule_post", "schedule_video", "reschedule_post",
+  "upload_post_image", "upload_post_video", "get_direct_upload", "start_video_upload", "upload_video_chunk", "finish_video_upload", "draft_post", "generate_post_from_item", "schedule_post", "schedule_video", "reschedule_post",
   "update_post", "publish_post", "cancel_post", "retry_post", "refine_post",
 ]);
 
@@ -231,7 +232,9 @@ function instructions(scope: "read" | "write") {
         "GETTING A VIDEO IN, in this order (your sandbox CANNOT reach necro.malitos.tech, api.cloudinary.com, ImageKit or *.convex.cloud; " +
         "MCP tool calls are separate from your sandbox network; NEVER ask the user to change network allowlists): " +
         "1. The video file is on your own disk (you made it, or the user sent it): send it YOURSELF, any size up to 90 MB, and NEVER " +
-        "ask the user to upload it, use an upload link or Drive instead. If it is under 2.9 MB and your app fills file references into " +
+        "ask the user to upload it, use an upload link or Drive instead. FASTEST, if your shell can reach https://necro.malitos.tech " +
+        "(Cursor, Claude Code, Gemini CLI, Codex and other agents on a computer): get_direct_upload, then run the curl commands it " +
+        "returns (the bytes go straight to Necro, never through you). If your sandbox can't reach it (claude.ai, ChatGPT): if it is under 2.9 MB and your app fills file references into " +
         "fileBase64, pass fileBase64: sha256:<hex>:<absolute path>. Otherwise (and always in Claude's app, which fills file references " +
         "only into fields named like content, up to 64 KB a call) send it in pieces: start_video_upload with chunkSize 46080; split the " +
         "file (split -b 46080 -d -a 4 video.mp4 part_), write each piece's base64 to a text file with no newline (base64 -w0 part_0000 " +
@@ -1120,6 +1123,40 @@ export function buildServer(ctx: ToolContext): McpServer {
 
   // Last-resort chunked upload through MCP tool calls (no extra host). Prefer create_video_from_script / request_upload_link.
   const KIB = CHUNK_BYTES / 1024;
+  server.registerTool(
+    "get_direct_upload",
+    {
+      title: "Upload a video file straight from your shell (fastest)",
+      description:
+        "For agents whose shell can reach Necro's site (Cursor, Claude Code, Gemini CLI, Codex, any agent on a computer): returns a " +
+        "one-hour upload ticket and the exact curl commands to send a video file over HTTPS — 1) POST start, 2) PUT each raw chunk, " +
+        "3) POST finish → videoId. The bytes go straight to Necro: nothing passes through you, any size up to 100 MB. Then use the " +
+        "videoId with schedule_video or draft_post. If your sandbox can't reach Necro's site (claude.ai, ChatGPT), use " +
+        "start_video_upload → upload_video_chunk (content file references) → finish_video_upload instead. Nothing is posted.",
+      inputSchema: {},
+      annotations: WRITE_ONCE,
+    },
+    () =>
+      wr("get_direct_upload", async () => {
+        const base = ctx.origin ?? "https://necro.malitos.tech";
+        const ticket = issueMediaTicket(ctx.secret, { userId: ctx.userId, keyId: ctx.keyId });
+        const url = `${base}/api/mcp/media?ticket=${encodeURIComponent(ticket)}`;
+        const chunk = CHUNK_BYTES;
+        return {
+          url,
+          expiresInMinutes: 60,
+          chunkSize: chunk,
+          steps: [
+            `F=/path/to/video.mp4; U='${url}'; SIZE=$(stat -c%s "$F" 2>/dev/null || stat -f%z "$F"); SHA=$(sha256sum "$F" 2>/dev/null | cut -d' ' -f1 || shasum -a 256 "$F" | cut -d' ' -f1)`,
+            `curl -sS -X POST "$U" -H 'Content-Type: application/json' -d "{\"phase\":\"start\",\"fileName\":\"$(basename "$F")\",\"mimeType\":\"video/mp4\",\"totalBytes\":$SIZE,\"sha256\":\"$SHA\"}"   # → uploadId, chunkCount`,
+            `split -b ${chunk} -d -a 4 "$F" /tmp/necro-part- && i=0; for p in /tmp/necro-part-*; do curl -sS -X PUT "$U&uploadId=UPLOAD_ID&index=$i" -H 'Content-Type: application/octet-stream' --data-binary @"$p"; i=$((i+1)); done`,
+            `curl -sS -X POST "$U" -H 'Content-Type: application/json' -d '{"phase":"finish","uploadId":"UPLOAD_ID"}'   # → videoId`,
+          ],
+          next: "Replace UPLOAD_ID with the uploadId from step 2. With the videoId from step 4, call schedule_video (or draft_post). Use video/quicktime for .mov and video/webm for .webm.",
+        };
+      }),
+  );
+
   server.registerTool(
     "start_video_upload",
     {
