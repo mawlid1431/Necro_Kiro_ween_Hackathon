@@ -237,6 +237,8 @@ export const postingSetup = query({
         "If the video file is on your disk, send it YOURSELF and never ask the user to upload it: under 2.9 MB as fileBase64; otherwise " +
         "(and always in Claude's app) in pieces: start_video_upload with chunkSize 46080 → upload_video_chunk with content: " +
         "sha256:<hex>:<path of the piece's .b64 text file> for every piece → finish_video_upload → videoId → schedule_video. " +
+        "From a sandbox (claude.ai), get_direct_upload + curl works once necro.malitos.tech is allowed (org owner: Organization settings → " +
+        "Capabilities → Domain allowlist → Additional allowed domains); if curl is blocked, tell the user that one-time setting. " +
         "If the video is only online: videoUrl (public https, Drive/Dropbox 'Anyone with the link', up to 100 MB). " +
         "request_upload_link only when the user has the file and you don't.",
     };
