@@ -271,6 +271,7 @@ describe("chunked video upload over MCP only (no request to *.convex.cloud)", ()
     expect(done.isError, JSON.stringify(done.data)).toBe(false);
     expect(done.data.previewUrl).toMatch(/^https:\/\/res\.cloudinary\.test\/necro-test\/video\/upload\//);
     expect([...cloud.assets.values()].map((a) => a.bytes)).toEqual([VERTICAL_720]);
+    await t.finishAllScheduledFunctions(() => {}); // the chunks are purged in background rounds
     expect(await stored()).toEqual({ uploads: [{ cloud: true, status: "ready", url: "kept" }], chunks: 0, convexFiles: 0 });
 
     // 2. Scheduled for later: it stays on Cloudinary, even through the hourly sweep a day later.
@@ -500,6 +501,7 @@ describe("unfinished uploads are deleted after 1 hour", () => {
       await ctx.db.insert("videoUploadChunks", { uploadId, index: 0, size: 10, data: new ArrayBuffer(10) });
     });
     await t.mutation(internal.mcpVideo.sweepExpired, {});
+    await t.finishAllScheduledFunctions(() => {}); // the chunks are purged in background rounds
     expect(await t.run(async (ctx) => [(await ctx.db.query("videoUploads").collect()).length, (await ctx.db.query("videoUploadChunks").collect()).length])).toEqual([0, 0]);
   });
 });
@@ -858,6 +860,9 @@ describe("get_direct_upload: a ticket + curl over HTTPS for agents with network 
     expect(got.isError, JSON.stringify(got.data)).toBe(false);
     expect(got.data.url).toMatch(/\/api\/mcp\/media\?ticket=/);
     expect(got.data.steps.join("\n")).toMatch(/curl -sS -X PUT/);
+    // The start command must be valid shell + JSON as printed (no backslashes lost in the template).
+    expect(got.data.steps[1]).toContain(`-d '{"phase":"start","fileName":"'"$(basename "$F")"'"`);
+    expect(got.data.steps[1]).not.toMatch(/-d "\{"phase/);
     const url = got.data.url.replace(/^https?:\/\/[^/]+/, "https://necro.example");
 
     const size = 16384;

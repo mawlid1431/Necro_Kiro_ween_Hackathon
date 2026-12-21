@@ -37,7 +37,9 @@ import { clip } from "../lib/text";
 const keyed = { secret: v.string(), userId: v.id("users"), keyId: mcpKeyId };
 const HOUR = 3_600_000;
 /** Chunks deleted per transaction (16 × 512 KiB stays well inside Convex's per-mutation write limit). */
-const PURGE_BATCH = 16;
+// Chunks are up to 512 KiB each and Convex allows 16 MiB read per function (a delete reads the row too), so purge in small
+// rounds of their own: 6 × 512 KiB = 3 MiB a round, never inside the mutation that finishes, expires or drops an upload.
+const PURGE_BATCH = 6;
 
 const GONE = "No upload with that uploadId. Unfinished uploads are deleted 1 hour after start_video_upload: start again.";
 
@@ -89,7 +91,12 @@ export async function videoResult(ctx: QueryCtx | MutationCtx, row: Doc<"uploads
   };
 }
 
+/** Deletes an upload's chunks in the background (its own small rounds), so a large video never hits the read limit here. */
 async function purgeFirst(ctx: MutationCtx, uploadId: Id<"videoUploads">) {
+  await ctx.scheduler.runAfter(0, internal.mcpVideo.purgeChunks, { uploadId });
+}
+
+async function purgeRound(ctx: MutationCtx, uploadId: Id<"videoUploads">) {
   const rows = await ctx.db.query("videoUploadChunks").withIndex("by_upload_index", (q) => q.eq("uploadId", uploadId)).take(PURGE_BATCH);
   for (const r of rows) await ctx.db.delete(r._id);
   if (rows.length === PURGE_BATCH) await ctx.scheduler.runAfter(0, internal.mcpVideo.purgeChunks, { uploadId });
@@ -326,7 +333,7 @@ export const sweepExpired = internalMutation({
 
 export const purgeChunks = internalMutation({
   args: { uploadId: v.id("videoUploads") },
-  handler: (ctx, { uploadId }) => purgeFirst(ctx, uploadId),
+  handler: (ctx, { uploadId }) => purgeRound(ctx, uploadId),
 });
 
 // ---------- upload_post_video with videoUrl (the download runs in mcpVideoNode.storeVideoFromUrl) ----------
