@@ -1,6 +1,7 @@
 import "server-only";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { createHash } from "node:crypto";
 import { ConvexError } from "convex/values";
 import type { ConvexHttpClient } from "convex/browser";
 import { z } from "zod";
@@ -230,7 +231,11 @@ function instructions(scope: "read" | "write") {
         "GETTING A VIDEO IN, in this order (your sandbox CANNOT reach necro.malitos.tech, api.cloudinary.com, ImageKit or *.convex.cloud; " +
         "MCP tool calls are separate from your sandbox network; NEVER ask the user to change network allowlists): " +
         "1. fileBase64 on upload_post_video / schedule_video: the whole file in one call (under 3 MB (2.9 MB max)). If your app supports file " +
-        "references, pass sha256:<hex>:<absolute path> and it fills in the file. 2. videoUrl: a public https link. If you can't send the " +
+        "references, pass sha256:<hex>:<absolute path> and it fills in the file. If your app only fills file references into fields named " +
+        "like content (Claude's app: up to 64 KB a call), use chunks instead, fully inside MCP: start_video_upload with chunkSize 46080; " +
+        "for each piece write its base64 to a text file with no newline (head -c / dd, then base64 -w0 > part_N.b64); pass it to " +
+        "upload_video_chunk as content: sha256:<hex of that .b64 file>:<absolute path>; then finish_video_upload and schedule_video with " +
+        "the videoId. 2. videoUrl: a public https link. If you can't send the " +
         "file directly, upload it to the user's Google Drive (or Dropbox), share it as 'Anyone with the link', and pass that link (up to " +
         "100 MB). 3. request_upload_link, only if both are impossible: the user opens a link and picks the file. 4. Last resort: " +
         "start_video_upload → upload_video_chunk → finish_video_upload. create_video_from_script makes a new video from a recipe. Media is " +
@@ -238,6 +243,25 @@ function instructions(scope: "read" | "write") {
       : "This connection is READ ONLY: it cannot post, schedule or change anything. If the user wants that, tell them to turn on " +
         "\"Allow posting\" for this connection in Necro Settings → MCP keys / Connected apps, then reconnect.")
   );
+}
+
+/**
+ * The chunk's base64 from a `content` argument. Apps that fill a file reference (sha256:<hex>:<path>) send the file's text,
+ * sometimes still after its "sha256:<hex>:" prefix: that hash is the text file's, so it is checked here. A reference the app
+ * did not fill (still a path) is explained instead of failing as bad base64.
+ */
+export function chunkFromContent(raw: string): string {
+  let text = raw;
+  const ref = /^sha256:([0-9a-fA-F]{64}):/.exec(text);
+  if (ref) {
+    text = text.slice(ref[0].length);
+    if (/^(\/|[A-Za-z]:[\\/]|~\/)/.test(text) && text.length < 1024 && !/^[A-Za-z0-9+/=\s]*$/.test(text)) {
+      throw bad("Your app didn't attach the file for content (it is still a path). Check the reference points at the chunk's .b64 text file, or send the base64 itself.");
+    }
+    const ok = (t: string) => createHash("sha256").update(t, "utf8").digest("hex") === ref[1].toLowerCase();
+    if (!ok(text) && !ok(text.trimEnd())) throw bad("This chunk's text arrived damaged (its SHA-256 doesn't match the file reference). Send it again.");
+  }
+  return text.replace(/\s+/g, "");
 }
 
 export function buildServer(ctx: ToolContext): McpServer {
@@ -1126,17 +1150,29 @@ export function buildServer(ctx: ToolContext): McpServer {
         "Give chunkSha256 (hex SHA-256 of this chunk's bytes) so a damaged chunk is refused at once. Returns received (chunks Necro " +
         "has), nextIndex (the next chunk to send, null when all are in), bytesSoFar and missing. Nothing is posted. If your app supports " +
         "file references, split the file into chunkSize pieces first (e.g. split -b 524288 video.mp4 part_) and pass each piece as " +
-        "sha256:<hex>:<absolute path> in dataBase64, so its bytes never pass through you.",
+        "sha256:<hex>:<absolute path> in dataBase64, so its bytes never pass through you. Apps that only fill file references into " +
+        "fields named like content (Claude's app, up to 64 KB): start with chunkSize 46080, save each chunk's base64 as a text file " +
+        "(base64 -w0, no newline) and pass content: sha256:<hex of that text file>:<absolute path>. Give exactly one of dataBase64 or content.",
       inputSchema: {
         uploadId: z.string().min(1).max(64).describe("The uploadId from start_video_upload"),
         index: z.number().int().min(0).describe("Which chunk: 0, 1, 2 …"),
-        dataBase64: z.string().min(1).max(CHUNK_BASE64_MAX + CHUNK_BASE64_MAX / 16).describe(`The chunk's bytes as base64 (at most ${KIB} KiB of raw bytes)`),
+        dataBase64: z.string().min(1).max(CHUNK_BASE64_MAX + CHUNK_BASE64_MAX / 16).optional().describe(`The chunk's bytes as base64 (at most ${KIB} KiB of raw bytes)`),
+        content: z
+          .string()
+          .min(1)
+          .max(CHUNK_BASE64_MAX + CHUNK_BASE64_MAX / 16 + 200)
+          .optional()
+          .describe("Same as dataBase64, for apps that fill file references only into 'content': sha256:<hex>:<path> of a text file holding this chunk's base64"),
         chunkSha256: z.string().max(100).optional().describe("Hex SHA-256 of this chunk's bytes: a damaged chunk is refused at once, so you resend only it"),
         sha256: z.string().max(100).optional().describe("Same as chunkSha256 (older name)"),
       },
       annotations: WRITE,
     },
-    (a) => wr("upload_video_chunk", () => c.mutation(api.mcpVideo.chunk, { ...k, ...a })),
+    ({ content, dataBase64, ...a }) =>
+      wr("upload_video_chunk", async () => {
+        if (!!content === !!dataBase64) throw bad("Give exactly one of dataBase64 or content (the chunk's base64).");
+        return await c.mutation(api.mcpVideo.chunk, { ...k, ...a, dataBase64: dataBase64 ?? chunkFromContent(content!) });
+      }),
   );
 
   server.registerTool(

@@ -777,3 +777,31 @@ describe("one-call video posting from a sandbox with no network to Necro", () =>
     delete process.env.TIKTOK_APP_AUDITED;
   });
 });
+
+// Claude's app fills file references only into arguments named like "content" (up to 64 KB a call), never "dataBase64".
+describe("chunks sent as 'content' file references (Claude's app)", () => {
+  it("46,080-byte chunks as filled 'content' references become a video; a damaged or unfilled one is explained", async () => {
+    const { call } = await connect();
+    const size = 46080;
+    const start = await call("start_video_upload", { fileName: "algo.mp4", mimeType: "video/mp4", totalBytes: VERTICAL_720.length, sha256: sha(VERTICAL_720), chunkSize: size });
+    expect(start.isError, JSON.stringify(start.data)).toBe(false);
+    const asRef = (text: string) => `sha256:${createHash("sha256").update(text).digest("hex")}:${text}`; // as the app fills it
+    for (let i = 0; i < start.data.chunkCount; i++) {
+      const text = b64(VERTICAL_720.subarray(i * size, (i + 1) * size));
+      expect(text.length).toBeLessThanOrEqual(64 * 1024);
+      const r = await call("upload_video_chunk", { uploadId: start.data.uploadId, index: i, content: i % 2 ? asRef(text) : `${asRef(text)}\n` });
+      expect(r.isError, JSON.stringify(r.data)).toBe(false);
+    }
+    const done = await call("finish_video_upload", { uploadId: start.data.uploadId });
+    expect(done.isError, JSON.stringify(done.data)).toBe(false);
+    expect(done.data.videoId).toEqual(expect.any(String));
+
+    const s2 = await call("start_video_upload", { fileName: "b.mp4", mimeType: "video/mp4", totalBytes: VERTICAL_720.length, sha256: sha(VERTICAL_720), chunkSize: size });
+    const bad = await call("upload_video_chunk", { uploadId: s2.data.uploadId, index: 0, content: `sha256:${"0".repeat(64)}:${b64(VERTICAL_720.subarray(0, size))}` });
+    expect(bad.data.message).toMatch(/arrived damaged/);
+    const unfilled = await call("upload_video_chunk", { uploadId: s2.data.uploadId, index: 0, content: `sha256:${"a".repeat(64)}:/mnt/user-data/outputs/part_00.b64` });
+    expect(unfilled.data.message).toMatch(/didn't attach the file/);
+    const both = await call("upload_video_chunk", { uploadId: s2.data.uploadId, index: 0, content: "AAAA", dataBase64: "AAAA" });
+    expect(both.data.message).toMatch(/exactly one of dataBase64 or content/);
+  });
+});
